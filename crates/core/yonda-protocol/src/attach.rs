@@ -1,0 +1,803 @@
+//! The two-way channel a client opens to work with the host's windows (`yonda host attach`).
+//!
+//! Unlike the port stream, both sides talk, and video does not fit in JSON lines. So the
+//! channel carries frames: a 4-byte big-endian length, one byte saying what kind of frame it
+//! is, then the payload. Control frames hold one JSON message; video frames are binary.
+
+use std::io::{self, Read, Write};
+
+use serde::{Deserialize, Serialize};
+
+/// A frame whose payload is one JSON message ([`ClientMessage`] or [`ServerMessage`]).
+pub const FRAME_CONTROL: u8 = 1;
+/// A frame whose payload is one encoded picture ([`VideoFrame`]).
+pub const FRAME_VIDEO: u8 = 2;
+
+/// Larger frames are treated as a broken stream, not allocated.
+pub const MAX_FRAME_LENGTH: usize = 32 * 1024 * 1024;
+
+/// Writes one frame. The caller flushes.
+pub fn write_frame(writer: &mut impl Write, kind: u8, payload: &[u8]) -> io::Result<()> {
+    let length = u32::try_from(payload.len() + 1).map_err(|_| io::Error::other("frame too large"))?;
+    writer.write_all(&length.to_be_bytes())?;
+    writer.write_all(&[kind])?;
+    writer.write_all(payload)
+}
+
+/// Reads one frame: its kind and payload. `Ok(None)` means the other side closed the channel
+/// between frames; closing in the middle of one is an error.
+pub fn read_frame(reader: &mut impl Read) -> io::Result<Option<(u8, Vec<u8>)>> {
+    let mut header = [0u8; 4];
+    let mut filled = 0;
+    while filled < header.len() {
+        match reader.read(&mut header[filled..]) {
+            Ok(0) if filled == 0 => return Ok(None),
+            Ok(0) => return Err(io::ErrorKind::UnexpectedEof.into()),
+            Ok(count) => filled += count,
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+            Err(error) => return Err(error),
+        }
+    }
+    let length = u32::from_be_bytes(header) as usize;
+    if length == 0 || length > MAX_FRAME_LENGTH {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("frame of {length} bytes"),
+        ));
+    }
+    let mut body = vec![0u8; length];
+    reader.read_exact(&mut body)?;
+    let kind = body.remove(0);
+    Ok(Some((kind, body)))
+}
+
+/// What a [`WindowInfo`] describes.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum WindowKind {
+    /// One window of one application.
+    #[default]
+    Window,
+    /// Everything one display shows: all its windows, the menu bar, the desktop behind them.
+    Display,
+}
+
+/// Something on the host that can be opened and worked in: a window, or a whole display.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WindowInfo {
+    pub id: u32,
+    pub title: String,
+    /// The application the window belongs to. For a display, a word that groups displays.
+    pub app: String,
+    /// Size in points, as the host lays it out.
+    pub width: u32,
+    pub height: u32,
+    /// Left out by hosts that only know windows.
+    #[serde(default)]
+    pub kind: WindowKind,
+}
+
+/// How the client wants a window delivered. Every field is a wish; the host does what it can.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CaptureOptions {
+    /// Largest picture, in pixels, the client can make use of.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_width: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_height: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frames_per_second: Option<u32>,
+    /// Bits per second to hold to, whatever the connection does. Left out, the host works
+    /// out what the connection carries and keeps adjusting: that is the normal way.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bitrate: Option<u32>,
+}
+
+/// Something the person did to the window.
+///
+/// Positions are fractions of the picture, (0, 0) at the top left and (1, 1) at the bottom
+/// right, so they mean the same whatever size either side shows the window at. Keys are USB
+/// HID keyboard usages (see [`crate::keys`]): the one numbering no platform owns.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum InputEvent {
+    PointerMove {
+        x: f64,
+        y: f64,
+    },
+    /// `button`: 0 primary, 1 secondary, 2 middle. `clicks`: 2 for a double click.
+    PointerDown {
+        x: f64,
+        y: f64,
+        button: u8,
+        clicks: u8,
+    },
+    PointerUp {
+        x: f64,
+        y: f64,
+        button: u8,
+    },
+    /// `dx`, `dy` in points; positive `dy` moves the content down.
+    Scroll {
+        x: f64,
+        y: f64,
+        dx: f64,
+        dy: f64,
+    },
+    /// `modifiers` is a set of [`crate::keys::modifier`] bits held while the key changed.
+    Key {
+        usage: u16,
+        down: bool,
+        modifiers: u8,
+    },
+    /// Text to type as if it came from the keyboard — how composed input (Chinese, emoji)
+    /// reaches the host without the host's input method being involved.
+    Text {
+        text: String,
+    },
+}
+
+/// Client → host.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum ClientMessage {
+    /// Ask for the windows that can be opened.
+    List,
+    /// Start receiving one window. A connection shows one window at a time; opening another
+    /// closes the current one.
+    Open {
+        window: u32,
+        #[serde(default)]
+        options: CaptureOptions,
+    },
+    Close,
+    Input {
+        event: InputEvent,
+    },
+    /// Ask for a picture this side can go on from. With `mend`, frames were lost on the
+    /// way and one that builds only on frames this side said it decoded will do
+    /// ([`VideoFrame::mends`]); without, nothing but a keyframe will, as when a decoder
+    /// could make nothing of what it was given. A host from before `mend` sends a keyframe
+    /// either way.
+    Keyframe {
+        #[serde(default, skip_serializing_if = "is_false")]
+        mend: bool,
+    },
+    /// The frame carrying this timestamp has been shown. Tells the host how late its video is
+    /// arriving, which is what it adjusts the stream by. Hosts that do not know it ignore it.
+    Shown {
+        #[serde(rename = "timestampUs")]
+        timestamp_us: u64,
+    },
+    /// The first thing said on the direct connection a host offered with
+    /// [`ServerMessage::Direct`]: the token from that offer, which shows this is the client
+    /// the offer was made to.
+    Direct {
+        token: String,
+    },
+    /// The frame carrying this timestamp arrived whole when the client's own clock read
+    /// `at_us` microseconds. That clock starts anywhere: only the time between two arrivals
+    /// means anything, and set against the time between the two frames being sent it says
+    /// whether a queue is building on the path. Hosts that do not know it ignore it.
+    ///
+    /// `decoded`: this side can decode it, because it is a keyframe, or mends, or follows
+    /// frames it could decode. Frames after it may be built on it, which is what lets a
+    /// host mend with less than a keyframe. Not said by a client from before there was
+    /// such a thing, which is then never sent a frame that mends.
+    Arrived {
+        #[serde(rename = "timestampUs")]
+        timestamp_us: u64,
+        #[serde(rename = "atUs")]
+        at_us: u64,
+        #[serde(default, skip_serializing_if = "is_false")]
+        decoded: bool,
+    },
+    /// A frame sent in datagrams will not arrive whole: `received` of its `pieces` did.
+    /// Both are 0, and there is no timestamp, when nothing of it arrived. `gaps` is which
+    /// did not, each run of them as the first piece and how many (see
+    /// [`crate::datagram::Arrival::Incomplete`]). Says what kind of loss the path has,
+    /// which the host keeps on record. Hosts that do not know it ignore it, and ones from
+    /// before `gaps` pass over that.
+    Incomplete {
+        #[serde(rename = "timestampUs", default, skip_serializing_if = "Option::is_none")]
+        timestamp_us: Option<u64>,
+        received: u16,
+        pieces: u16,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        gaps: Vec<(u16, u16)>,
+    },
+    /// Ask for the record of the latest stream this host sent, to this client or another,
+    /// or of the one `back` streams before it: see [`crate::record`]. Hosts that keep no
+    /// record do not know this and say nothing.
+    Report {
+        #[serde(default, skip_serializing_if = "is_zero")]
+        back: u32,
+    },
+    /// A datagram of a probe arrived, the `index`th of `cluster`, when the client's own
+    /// clock read `at_us` microseconds: the clock of [`ClientMessage::Arrived`]. How fast
+    /// a probe's datagrams arrive, set against how fast they were sent, says what the path
+    /// carries. Hosts that send no probes are never told this.
+    Probed {
+        cluster: u32,
+        index: u16,
+        #[serde(rename = "atUs")]
+        at_us: u64,
+    },
+    /// Have this host pace its streams by `pacing`, carry its direct connections with
+    /// `transport`, or answer a loss with `repair`, from now until it is started again: a
+    /// strategy by name with what is set on it, as [`crate::strategy::Choice`] reads it.
+    /// Without any, only ask what it uses. Answered with [`ServerMessage::Chosen`]; hosts
+    /// that do not know this say nothing, and ones from before `transport` or `repair`
+    /// answer without it.
+    Choose {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pacing: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        transport: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        repair: Option<String>,
+    },
+}
+
+fn is_zero(number: &u32) -> bool {
+    *number == 0
+}
+
+fn is_false(said: &bool) -> bool {
+    !*said
+}
+
+/// Host → client.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum ServerMessage {
+    Hello {
+        version: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        hostname: Option<String>,
+    },
+    Windows {
+        windows: Vec<WindowInfo>,
+    },
+    /// Video frames for `window` follow. `width` and `height` are the picture's, in pixels.
+    /// `stream` is the number its frames carry when they come in datagrams, which do not
+    /// keep their place among messages: a frame with another number belongs to a window
+    /// opened before or after this one.
+    Opened {
+        window: u32,
+        width: u32,
+        height: u32,
+        codec: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        stream: Option<u8>,
+    },
+    /// The window's stream ended: it was closed here or on the host, or could not be captured.
+    Closed {
+        reason: String,
+    },
+    /// A request could not be carried out. The connection stays usable.
+    Error {
+        message: String,
+    },
+    /// The host also listens for a direct connection (QUIC, over UDP) on `port`, at the
+    /// address this connection reached it at. A client that can get there says so with
+    /// [`ClientMessage::Direct`] on that connection, and from then on video comes over it,
+    /// in datagrams (see [`crate::datagram`]), and what the client says about the stream
+    /// may go over it too. `certificate` is the one the host will present there, in
+    /// hexadecimal DER: no other is to be trusted. A client that cannot, or does not know
+    /// this message, carries on as before.
+    Direct {
+        port: u16,
+        certificate: String,
+        token: String,
+    },
+    /// How the stream is doing, about once a second while a client reports what it shows:
+    /// how long frames take to be shown, and what the host is aiming for because of it.
+    Stats {
+        /// The host sends these every second whatever happens, so a client that hears none
+        /// for a few seconds knows the connection has stopped carrying. Older hosts sent
+        /// them only in answer to reports, and went quiet whenever the picture did.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        steady: bool,
+        #[serde(rename = "delayMs")]
+        delay_ms: u32,
+        /// Bits per second the host is aiming for.
+        bitrate: u32,
+        /// Bits per second it has actually been sending, which is less while little changes
+        /// on screen and can be more when a great deal does.
+        #[serde(rename = "sentBitrate", default)]
+        sent_bitrate: u32,
+        #[serde(rename = "framesPerSecond")]
+        frames_per_second: u32,
+    },
+    /// The record asked for with [`ClientMessage::Report`], as the text of
+    /// [`crate::record`]; none if there has been no such stream.
+    Report {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        record: Option<String>,
+    },
+    /// What this host paces its streams by and carries its direct connections with, after
+    /// [`ClientMessage::Choose`]; no `transport` from a host that offers no such connection.
+    /// With a `problem`, something asked for could not be had and that did not change.
+    Chosen {
+        pacing: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        transport: Option<String>,
+        /// What a loss is answered with; not said by a host from before there was a choice.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        repair: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        problem: Option<String>,
+    },
+}
+
+impl ClientMessage {
+    pub fn encode(&self) -> Vec<u8> {
+        serde_json::to_vec(self).unwrap_or_default()
+    }
+
+    /// `None` for messages this version does not understand.
+    pub fn decode(payload: &[u8]) -> Option<Self> {
+        serde_json::from_slice(payload).ok()
+    }
+}
+
+impl ServerMessage {
+    pub fn encode(&self) -> Vec<u8> {
+        serde_json::to_vec(self).unwrap_or_default()
+    }
+
+    /// `None` for messages this version does not understand.
+    pub fn decode(payload: &[u8]) -> Option<Self> {
+        serde_json::from_slice(payload).ok()
+    }
+}
+
+/// One encoded picture. For the `h264` codec, `data` is an Annex B byte stream, and a
+/// keyframe carries its parameter sets, so a decoder can start at any keyframe.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VideoFrame {
+    pub keyframe: bool,
+    /// The frame builds only on frames the client has said it decoded
+    /// ([`ClientMessage::Arrived`]): a client that could not use the frames before it can
+    /// go on from this one, as it can from a keyframe, and for the bits of any other
+    /// frame. Never said to a client that has not said what it decoded.
+    pub mends: bool,
+    /// When the picture was captured, in microseconds on the host's clock.
+    pub timestamp_us: u64,
+    pub data: Vec<u8>,
+}
+
+impl VideoFrame {
+    const HEADER: usize = 9;
+
+    pub fn encode(&self) -> Vec<u8> {
+        let mut payload = Vec::with_capacity(Self::HEADER + self.data.len());
+        payload.push(u8::from(self.keyframe) | u8::from(self.mends) << 1);
+        payload.extend_from_slice(&self.timestamp_us.to_be_bytes());
+        payload.extend_from_slice(&self.data);
+        payload
+    }
+
+    pub fn decode(mut payload: Vec<u8>) -> Option<Self> {
+        if payload.len() < Self::HEADER {
+            return None;
+        }
+        let keyframe = payload[0] & 1 == 1;
+        let mends = payload[0] & 2 == 2;
+        let timestamp_us = u64::from_be_bytes(payload[1..Self::HEADER].try_into().ok()?);
+        payload.drain(..Self::HEADER);
+        Some(VideoFrame {
+            keyframe,
+            mends,
+            timestamp_us,
+            data: payload,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn frames_survive_a_round_trip_back_to_back() {
+        let mut wire = Vec::new();
+        write_frame(&mut wire, FRAME_CONTROL, b"{}").unwrap();
+        write_frame(&mut wire, FRAME_VIDEO, &[]).unwrap();
+        write_frame(&mut wire, FRAME_VIDEO, &[7; 70_000]).unwrap();
+
+        let mut reader = wire.as_slice();
+        assert_eq!(read_frame(&mut reader).unwrap(), Some((FRAME_CONTROL, b"{}".to_vec())));
+        assert_eq!(read_frame(&mut reader).unwrap(), Some((FRAME_VIDEO, Vec::new())));
+        assert_eq!(read_frame(&mut reader).unwrap(), Some((FRAME_VIDEO, vec![7; 70_000])));
+        assert_eq!(read_frame(&mut reader).unwrap(), None);
+    }
+
+    /// Hands out one byte per read, as a slow connection may.
+    struct Trickle<'a>(&'a [u8]);
+
+    impl Read for Trickle<'_> {
+        fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+            let Some((first, rest)) = self.0.split_first() else {
+                return Ok(0);
+            };
+            buffer[0] = *first;
+            self.0 = rest;
+            Ok(1)
+        }
+    }
+
+    #[test]
+    fn a_frame_arriving_in_pieces_is_still_one_frame() {
+        let mut wire = Vec::new();
+        write_frame(&mut wire, FRAME_CONTROL, b"hello").unwrap();
+        assert_eq!(
+            read_frame(&mut Trickle(&wire)).unwrap(),
+            Some((FRAME_CONTROL, b"hello".to_vec()))
+        );
+    }
+
+    #[test]
+    fn a_stream_cut_mid_frame_is_an_error_not_an_end() {
+        let mut wire = Vec::new();
+        write_frame(&mut wire, FRAME_CONTROL, b"hello").unwrap();
+        assert!(read_frame(&mut &wire[..2]).is_err());
+        assert!(read_frame(&mut &wire[..7]).is_err());
+    }
+
+    #[test]
+    fn absurd_lengths_are_rejected_before_allocating() {
+        assert!(read_frame(&mut &[0xFF, 0xFF, 0xFF, 0xFF, 1][..]).is_err());
+        assert!(read_frame(&mut &[0, 0, 0, 0][..]).is_err());
+    }
+
+    #[test]
+    fn messages_read_as_documented() {
+        assert_eq!(
+            String::from_utf8(ClientMessage::List.encode()).unwrap(),
+            r#"{"type":"list"}"#
+        );
+        assert_eq!(
+            ClientMessage::decode(br#"{"type":"open","window":42}"#),
+            Some(ClientMessage::Open {
+                window: 42,
+                options: CaptureOptions::default()
+            })
+        );
+        let open = ClientMessage::Open {
+            window: 42,
+            options: CaptureOptions {
+                max_width: Some(1920),
+                max_height: None,
+                frames_per_second: Some(30),
+                bitrate: None,
+            },
+        };
+        assert_eq!(
+            String::from_utf8(open.encode()).unwrap(),
+            r#"{"type":"open","window":42,"options":{"maxWidth":1920,"framesPerSecond":30}}"#
+        );
+        assert_eq!(ClientMessage::decode(&open.encode()), Some(open));
+
+        let click = ClientMessage::Input {
+            event: InputEvent::PointerDown {
+                x: 0.5,
+                y: 0.25,
+                button: 0,
+                clicks: 2,
+            },
+        };
+        assert_eq!(
+            String::from_utf8(click.encode()).unwrap(),
+            r#"{"type":"input","event":{"kind":"pointerDown","x":0.5,"y":0.25,"button":0,"clicks":2}}"#
+        );
+        assert_eq!(ClientMessage::decode(&click.encode()), Some(click));
+
+        let text = ClientMessage::Input {
+            event: InputEvent::Text {
+                text: "你好".to_string(),
+            },
+        };
+        assert_eq!(ClientMessage::decode(&text.encode()), Some(text));
+    }
+
+    #[test]
+    fn a_display_is_told_apart_and_older_hosts_list_only_windows() {
+        let display = WindowInfo {
+            id: 9,
+            title: "Built-in Display".into(),
+            app: "Desktop".into(),
+            width: 1728,
+            height: 1117,
+            kind: WindowKind::Display,
+        };
+        let text = String::from_utf8(
+            ServerMessage::Windows {
+                windows: vec![display.clone()],
+            }
+            .encode(),
+        )
+        .unwrap();
+        assert!(text.contains(r#""kind":"display""#), "{text}");
+        assert_eq!(
+            ServerMessage::decode(text.as_bytes()),
+            Some(ServerMessage::Windows { windows: vec![display] })
+        );
+
+        let older = br#"{"type":"windows","windows":[{"id":7,"title":"t","app":"a","width":1,"height":1}]}"#;
+        let Some(ServerMessage::Windows { windows }) = ServerMessage::decode(older) else {
+            panic!("expected windows")
+        };
+        assert_eq!(windows[0].kind, WindowKind::Window);
+    }
+
+    #[test]
+    fn pacing_messages_have_the_expected_shape() {
+        let shown = ClientMessage::Shown { timestamp_us: 42 };
+        assert_eq!(
+            String::from_utf8(shown.encode()).unwrap(),
+            r#"{"type":"shown","timestampUs":42}"#
+        );
+        assert_eq!(ClientMessage::decode(&shown.encode()), Some(shown));
+        let stats = ServerMessage::Stats {
+            steady: false,
+            delay_ms: 120,
+            bitrate: 4_000_000,
+            sent_bitrate: 900_000,
+            frames_per_second: 30,
+        };
+        assert_eq!(
+            String::from_utf8(stats.encode()).unwrap(),
+            r#"{"type":"stats","delayMs":120,"bitrate":4000000,"sentBitrate":900000,"framesPerSecond":30}"#
+        );
+        assert_eq!(ServerMessage::decode(&stats.encode()), Some(stats));
+        let steady = ServerMessage::Stats {
+            steady: true,
+            delay_ms: 1,
+            bitrate: 2,
+            sent_bitrate: 3,
+            frames_per_second: 4,
+        };
+        assert_eq!(
+            String::from_utf8(steady.encode()).unwrap(),
+            r#"{"type":"stats","steady":true,"delayMs":1,"bitrate":2,"sentBitrate":3,"framesPerSecond":4}"#
+        );
+    }
+
+    #[test]
+    fn a_record_is_asked_for_and_handed_over_as_text() {
+        let latest = ClientMessage::Report { back: 0 };
+        assert_eq!(String::from_utf8(latest.encode()).unwrap(), r#"{"type":"report"}"#);
+        assert_eq!(ClientMessage::decode(&latest.encode()), Some(latest));
+        let before = ClientMessage::Report { back: 2 };
+        assert_eq!(
+            String::from_utf8(before.encode()).unwrap(),
+            r#"{"type":"report","back":2}"#
+        );
+        assert_eq!(ClientMessage::decode(&before.encode()), Some(before));
+
+        let arrived = ClientMessage::Arrived {
+            timestamp_us: 42,
+            at_us: 1_000_500,
+            decoded: false,
+        };
+        assert_eq!(
+            String::from_utf8(arrived.encode()).unwrap(),
+            r#"{"type":"arrived","timestampUs":42,"atUs":1000500}"#
+        );
+        assert_eq!(ClientMessage::decode(&arrived.encode()), Some(arrived));
+
+        // What a client can decode and that it would be mended are said in fields a host
+        // from before them passes over: it reads the same messages as it always did.
+        let decoded = ClientMessage::Arrived {
+            timestamp_us: 42,
+            at_us: 1_000_500,
+            decoded: true,
+        };
+        assert_eq!(
+            String::from_utf8(decoded.encode()).unwrap(),
+            r#"{"type":"arrived","timestampUs":42,"atUs":1000500,"decoded":true}"#
+        );
+        assert_eq!(ClientMessage::decode(&decoded.encode()), Some(decoded));
+        assert_eq!(
+            String::from_utf8(ClientMessage::Keyframe { mend: false }.encode()).unwrap(),
+            r#"{"type":"keyframe"}"#
+        );
+        let mend = ClientMessage::Keyframe { mend: true };
+        assert_eq!(
+            String::from_utf8(mend.encode()).unwrap(),
+            r#"{"type":"keyframe","mend":true}"#
+        );
+        assert_eq!(ClientMessage::decode(&mend.encode()), Some(mend));
+        // A message that is its name alone, as `keyframe` was, is read with more beside it.
+        assert_eq!(
+            ClientMessage::decode(br#"{"type":"list","mend":true}"#),
+            Some(ClientMessage::List)
+        );
+
+        let incomplete = ClientMessage::Incomplete {
+            timestamp_us: Some(42),
+            received: 3,
+            pieces: 5,
+            gaps: vec![(1, 2)],
+        };
+        assert_eq!(
+            String::from_utf8(incomplete.encode()).unwrap(),
+            r#"{"type":"incomplete","timestampUs":42,"received":3,"pieces":5,"gaps":[[1,2]]}"#
+        );
+        assert_eq!(ClientMessage::decode(&incomplete.encode()), Some(incomplete));
+        assert_eq!(
+            ClientMessage::decode(br#"{"type":"incomplete","received":0,"pieces":0}"#),
+            Some(ClientMessage::Incomplete {
+                timestamp_us: None,
+                received: 0,
+                pieces: 0,
+                gaps: Vec::new(),
+            })
+        );
+
+        let probed = ClientMessage::Probed {
+            cluster: 3,
+            index: 4,
+            at_us: 5,
+        };
+        assert_eq!(
+            String::from_utf8(probed.encode()).unwrap(),
+            r#"{"type":"probed","cluster":3,"index":4,"atUs":5}"#
+        );
+        assert_eq!(ClientMessage::decode(&probed.encode()), Some(probed));
+
+        let ask = ClientMessage::Choose {
+            pacing: None,
+            transport: None,
+            repair: None,
+        };
+        assert_eq!(String::from_utf8(ask.encode()).unwrap(), r#"{"type":"choose"}"#);
+        assert_eq!(ClientMessage::decode(&ask.encode()), Some(ask));
+        let choose = ClientMessage::Choose {
+            pacing: Some("gcc:start=1000000".to_string()),
+            transport: None,
+            repair: None,
+        };
+        assert_eq!(
+            String::from_utf8(choose.encode()).unwrap(),
+            r#"{"type":"choose","pacing":"gcc:start=1000000"}"#
+        );
+        assert_eq!(ClientMessage::decode(&choose.encode()), Some(choose));
+        let carry = ClientMessage::Choose {
+            pacing: None,
+            transport: Some("none".to_string()),
+            repair: None,
+        };
+        assert_eq!(
+            String::from_utf8(carry.encode()).unwrap(),
+            r#"{"type":"choose","transport":"none"}"#
+        );
+        assert_eq!(ClientMessage::decode(&carry.encode()), Some(carry));
+        let chosen = ServerMessage::Chosen {
+            pacing: "steps".to_string(),
+            transport: None,
+            repair: None,
+            problem: None,
+        };
+        assert_eq!(
+            String::from_utf8(chosen.encode()).unwrap(),
+            r#"{"type":"chosen","pacing":"steps"}"#
+        );
+        assert_eq!(ServerMessage::decode(&chosen.encode()), Some(chosen));
+        let carried = ServerMessage::Chosen {
+            pacing: "steps".to_string(),
+            transport: Some("bbr".to_string()),
+            repair: None,
+            problem: None,
+        };
+        assert_eq!(
+            String::from_utf8(carried.encode()).unwrap(),
+            r#"{"type":"chosen","pacing":"steps","transport":"bbr"}"#
+        );
+        assert_eq!(ServerMessage::decode(&carried.encode()), Some(carried));
+        let mended = ClientMessage::Choose {
+            pacing: None,
+            transport: None,
+            repair: Some("ltr".to_string()),
+        };
+        assert_eq!(
+            String::from_utf8(mended.encode()).unwrap(),
+            r#"{"type":"choose","repair":"ltr"}"#
+        );
+        assert_eq!(ClientMessage::decode(&mended.encode()), Some(mended));
+        let mending = ServerMessage::Chosen {
+            pacing: "steps".to_string(),
+            transport: None,
+            repair: Some("keyframe".to_string()),
+            problem: None,
+        };
+        assert_eq!(
+            String::from_utf8(mending.encode()).unwrap(),
+            r#"{"type":"chosen","pacing":"steps","repair":"keyframe"}"#
+        );
+        assert_eq!(ServerMessage::decode(&mending.encode()), Some(mending));
+
+        let none = ServerMessage::Report { record: None };
+        assert_eq!(String::from_utf8(none.encode()).unwrap(), r#"{"type":"report"}"#);
+        assert_eq!(ServerMessage::decode(&none.encode()), Some(none));
+        let some = ServerMessage::Report {
+            record: Some("{\"yonda_record\":1}\n".to_string()),
+        };
+        assert_eq!(ServerMessage::decode(&some.encode()), Some(some));
+    }
+
+    #[test]
+    fn server_messages_survive_a_round_trip() {
+        let messages = [
+            ServerMessage::Hello {
+                version: 1,
+                hostname: Some("pro".to_string()),
+            },
+            ServerMessage::Windows {
+                windows: vec![WindowInfo {
+                    id: 7,
+                    title: "main.rs — yonda".into(),
+                    app: "Zed".into(),
+                    width: 1440,
+                    height: 900,
+                    kind: WindowKind::Window,
+                }],
+            },
+            ServerMessage::Opened {
+                window: 7,
+                width: 2880,
+                height: 1800,
+                codec: "h264".into(),
+                stream: None,
+            },
+            ServerMessage::Closed {
+                reason: "the window was closed".into(),
+            },
+            ServerMessage::Error {
+                message: "no such window".into(),
+            },
+        ];
+        for message in messages {
+            assert_eq!(ServerMessage::decode(&message.encode()), Some(message));
+        }
+    }
+
+    #[test]
+    fn unknown_messages_are_ignored() {
+        assert_eq!(ClientMessage::decode(br#"{"type":"something-newer"}"#), None);
+        assert_eq!(ServerMessage::decode(br#"{"type":"something-newer"}"#), None);
+        assert_eq!(ServerMessage::decode(b"not json"), None);
+    }
+
+    #[test]
+    fn video_frames_survive_a_round_trip() {
+        let frame = VideoFrame {
+            keyframe: true,
+            mends: false,
+            timestamp_us: 1_234_567_890_123,
+            data: vec![0, 0, 0, 1, 0x67, 0x42],
+        };
+        assert_eq!(VideoFrame::decode(frame.encode()), Some(frame));
+        let empty = VideoFrame {
+            keyframe: false,
+            mends: false,
+            timestamp_us: 0,
+            data: Vec::new(),
+        };
+        // Whether it mends rides in the byte that says whether it is a keyframe, where a
+        // reader from before there was such a thing looks at the one bit it knows.
+        let mending = VideoFrame {
+            keyframe: false,
+            mends: true,
+            timestamp_us: 9,
+            data: vec![1],
+        };
+        assert_eq!(mending.encode()[0], 2);
+        assert_eq!(VideoFrame::decode(mending.encode()), Some(mending));
+        assert_eq!(VideoFrame::decode(empty.encode()), Some(empty));
+        assert_eq!(VideoFrame::decode(vec![1, 2, 3]), None);
+    }
+}

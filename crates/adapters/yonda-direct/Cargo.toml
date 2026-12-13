@@ -1,0 +1,15 @@
+[package]
+name = "yonda-direct"
+description = "The direct connection between a Yonda client and host: QUIC over UDP, for what must not wait behind anything else."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+yonda-protocol.workspace = true
+yonda-host.workspace = true
+yonda-client.workspace = true
+quinn = { version = "0.11", default-features = false, features = ["runtime-tokio", "rustls-ring"] }
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time"] }
+rcgen = "0.14"
+quinn-proto = { version = "0.11", default-features = false }

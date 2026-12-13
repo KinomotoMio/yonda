@@ -1,0 +1,533 @@
+//! The Yonda core as an app in another language sees it.
+//!
+//! Nothing is decided here. Each type mirrors one in the core crates, and each function
+//! passes straight through; the mirroring exists so the core crates stay free of binding
+//! machinery. Bindings are generated from this crate with UniFFI.
+//!
+//! Two halves, matching the two programs an Apple platform needs:
+//! - a host program implements [`WindowProvider`] (capture, encoding, input) and hands it to
+//!   [`HostServer`];
+//! - a viewer implements [`WindowObserver`] (decoding, drawing) and drives a
+//!   [`WindowConnection`].
+
+use std::sync::Arc;
+
+use yonda_host::share as host;
+use yonda_protocol::attach;
+
+pub mod picture;
+pub mod viewer;
+use viewer::ConnectionFailure;
+
+uniffi::setup_scaffolding!();
+
+#[derive(Debug, thiserror::Error, uniffi::Error)]
+pub enum YondaError {
+    #[error("{message}")]
+    Failed { message: String },
+}
+
+impl YondaError {
+    fn new(message: impl ToString) -> Self {
+        YondaError::Failed {
+            message: message.to_string(),
+        }
+    }
+}
+
+/// What a foreign implementation's unexpected failure (a crash in a callback) turns into.
+impl From<uniffi::UnexpectedUniFFICallbackError> for YondaError {
+    fn from(error: uniffi::UnexpectedUniFFICallbackError) -> Self {
+        YondaError::new(error.reason)
+    }
+}
+
+/// The version of the core this app was built with.
+#[uniffi::export]
+pub fn core_version() -> String {
+    env!("CARGO_PKG_VERSION").to_string()
+}
+
+/// The USB HID usage for a macOS virtual key code (`NSEvent.keyCode`), if it has one.
+#[uniffi::export]
+pub fn usage_for_mac_key(key_code: u16) -> Option<u16> {
+    yonda_protocol::keys::usage_for_mac_key(key_code)
+}
+
+/// The macOS virtual key code for a USB HID usage, if the Mac has such a key.
+#[uniffi::export]
+pub fn mac_key_for_usage(usage: u16) -> Option<u16> {
+    yonda_protocol::keys::mac_key_for_usage(usage)
+}
+
+// ---- Shared vocabulary ---------------------------------------------------------------
+
+/// What a [`WindowInfo`] describes: one window, or everything one display shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum WindowKind {
+    Window,
+    Display,
+}
+
+/// A window or a whole display on the host that can be opened. Sizes are in points.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct WindowInfo {
+    pub id: u32,
+    pub title: String,
+    pub app: String,
+    pub width: u32,
+    pub height: u32,
+    pub kind: WindowKind,
+}
+
+/// How the client wants a window delivered. Every field is a wish.
+#[derive(Debug, Clone, Default, uniffi::Record)]
+pub struct CaptureOptions {
+    pub max_width: Option<u32>,
+    pub max_height: Option<u32>,
+    pub frames_per_second: Option<u32>,
+    /// Bits per second to hold to. Nil lets the host adjust to the connection.
+    pub bitrate: Option<u32>,
+}
+
+/// Something the person did to the window. Positions are fractions of the picture, (0, 0) at
+/// the top left. Keys are USB HID usages; `modifiers` is a set of the `MODIFIER_*` bits.
+#[derive(Debug, Clone, uniffi::Enum)]
+pub enum InputEvent {
+    PointerMove {
+        x: f64,
+        y: f64,
+    },
+    /// `button`: 0 primary, 1 secondary, 2 middle. `clicks`: 2 for a double click.
+    PointerDown {
+        x: f64,
+        y: f64,
+        button: u8,
+        clicks: u8,
+    },
+    PointerUp {
+        x: f64,
+        y: f64,
+        button: u8,
+    },
+    /// `dx`, `dy` in points; positive `dy` moves the content down.
+    Scroll {
+        x: f64,
+        y: f64,
+        dx: f64,
+        dy: f64,
+    },
+    Key {
+        usage: u16,
+        down: bool,
+        modifiers: u8,
+    },
+    /// Text to type as if it came from the keyboard.
+    Text {
+        text: String,
+    },
+}
+
+/// The bits of `InputEvent.Key.modifiers`.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct ModifierBits {
+    pub shift: u8,
+    pub control: u8,
+    pub alt: u8,
+    pub meta: u8,
+    pub caps_lock: u8,
+    pub function: u8,
+}
+
+#[uniffi::export]
+pub fn modifier_bits() -> ModifierBits {
+    use yonda_protocol::keys::modifier;
+    ModifierBits {
+        shift: modifier::SHIFT,
+        control: modifier::CONTROL,
+        alt: modifier::ALT,
+        meta: modifier::META,
+        caps_lock: modifier::CAPS_LOCK,
+        function: modifier::FUNCTION,
+    }
+}
+
+impl From<attach::WindowInfo> for WindowInfo {
+    fn from(window: attach::WindowInfo) -> Self {
+        let kind = match window.kind {
+            attach::WindowKind::Window => WindowKind::Window,
+            attach::WindowKind::Display => WindowKind::Display,
+        };
+        WindowInfo {
+            id: window.id,
+            title: window.title,
+            app: window.app,
+            width: window.width,
+            height: window.height,
+            kind,
+        }
+    }
+}
+
+impl From<WindowInfo> for attach::WindowInfo {
+    fn from(window: WindowInfo) -> Self {
+        let kind = match window.kind {
+            WindowKind::Window => attach::WindowKind::Window,
+            WindowKind::Display => attach::WindowKind::Display,
+        };
+        attach::WindowInfo {
+            id: window.id,
+            title: window.title,
+            app: window.app,
+            width: window.width,
+            height: window.height,
+            kind,
+        }
+    }
+}
+
+impl From<attach::CaptureOptions> for CaptureOptions {
+    fn from(options: attach::CaptureOptions) -> Self {
+        CaptureOptions {
+            max_width: options.max_width,
+            max_height: options.max_height,
+            frames_per_second: options.frames_per_second,
+            bitrate: options.bitrate,
+        }
+    }
+}
+
+impl From<CaptureOptions> for attach::CaptureOptions {
+    fn from(options: CaptureOptions) -> Self {
+        attach::CaptureOptions {
+            max_width: options.max_width,
+            max_height: options.max_height,
+            frames_per_second: options.frames_per_second,
+            bitrate: options.bitrate,
+        }
+    }
+}
+
+impl From<attach::InputEvent> for InputEvent {
+    fn from(event: attach::InputEvent) -> Self {
+        match event {
+            attach::InputEvent::PointerMove { x, y } => InputEvent::PointerMove { x, y },
+            attach::InputEvent::PointerDown { x, y, button, clicks } => {
+                InputEvent::PointerDown { x, y, button, clicks }
+            }
+            attach::InputEvent::PointerUp { x, y, button } => InputEvent::PointerUp { x, y, button },
+            attach::InputEvent::Scroll { x, y, dx, dy } => InputEvent::Scroll { x, y, dx, dy },
+            attach::InputEvent::Key { usage, down, modifiers } => InputEvent::Key { usage, down, modifiers },
+            attach::InputEvent::Text { text } => InputEvent::Text { text },
+        }
+    }
+}
+
+impl From<InputEvent> for attach::InputEvent {
+    fn from(event: InputEvent) -> Self {
+        match event {
+            InputEvent::PointerMove { x, y } => attach::InputEvent::PointerMove { x, y },
+            InputEvent::PointerDown { x, y, button, clicks } => {
+                attach::InputEvent::PointerDown { x, y, button, clicks }
+            }
+            InputEvent::PointerUp { x, y, button } => attach::InputEvent::PointerUp { x, y, button },
+            InputEvent::Scroll { x, y, dx, dy } => attach::InputEvent::Scroll { x, y, dx, dy },
+            InputEvent::Key { usage, down, modifiers } => attach::InputEvent::Key { usage, down, modifiers },
+            InputEvent::Text { text } => attach::InputEvent::Text { text },
+        }
+    }
+}
+
+// ---- Host side -----------------------------------------------------------------------
+
+/// What the provider will send for a window it agreed to capture: the picture's size in
+/// pixels and how it is encoded. `codec` is `h264` for
+/// real windows: an Annex B stream whose keyframes carry their parameter sets.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct PictureFormat {
+    pub width: u32,
+    pub height: u32,
+    pub codec: String,
+}
+
+/// Where a provider delivers one capture. May be called from any thread.
+#[derive(uniffi::Object)]
+pub struct FrameSink(Arc<dyn host::FrameSink>);
+
+#[uniffi::export]
+impl FrameSink {
+    /// `mends`: the frame was asked for with `request_mend` and builds only on frames the
+    /// client was said to have decoded.
+    pub fn frame(&self, keyframe: bool, mends: bool, timestamp_us: u64, data: Vec<u8>) {
+        self.0.frame(attach::VideoFrame {
+            keyframe,
+            mends,
+            timestamp_us,
+            data,
+        });
+    }
+
+    /// The capture is over without `stop` having been called: the window closed, or
+    /// capturing failed.
+    pub fn ended(&self, reason: String) {
+        self.0.ended(reason);
+    }
+}
+
+/// A platform's way of showing windows to a client and acting on them, implemented by the
+/// host app. `capture` names one `start`; stop calling the sink once `stop` returns.
+#[uniffi::export(with_foreign)]
+pub trait WindowProvider: Send + Sync {
+    fn list_windows(&self) -> Result<Vec<WindowInfo>, YondaError>;
+    fn start(
+        &self,
+        capture: u64,
+        window: u32,
+        options: CaptureOptions,
+        sink: Arc<FrameSink>,
+    ) -> Result<PictureFormat, YondaError>;
+    fn stop(&self, capture: u64);
+    fn input(&self, capture: u64, event: InputEvent) -> Result<(), YondaError>;
+    /// Make the next frame one a decoder can start from.
+    fn request_keyframe(&self, capture: u64);
+    /// A loss on this capture will be answered by asking to mend: keep frames for long from
+    /// now on, so that frames the client decodes while nothing is lost can be built on.
+    fn will_mend(&self, capture: u64);
+    /// The client decoded the frame with this timestamp: frames after it may be built on it.
+    fn decoded(&self, capture: u64, timestamp_us: u64);
+    /// Make the next frame one a client that could not use the frames before it can go on
+    /// from: built only on frames it was said to have decoded, and delivered as one that
+    /// mends; a keyframe where that cannot be done.
+    fn request_mend(&self, capture: u64);
+    /// Aim for this many bits and frames a second from now on. Called when a capture starts
+    /// and whenever the connection turns out to carry more or less than was being sent.
+    fn set_rate(&self, capture: u64, bitrate: u32, frames_per_second: u32);
+}
+
+struct ProviderBridge(Arc<dyn WindowProvider>);
+
+impl host::WindowProvider for ProviderBridge {
+    fn list_windows(&self) -> Result<Vec<attach::WindowInfo>, String> {
+        let windows = self.0.list_windows().map_err(|error| error.to_string())?;
+        Ok(windows.into_iter().map(Into::into).collect())
+    }
+
+    fn start(
+        &self,
+        capture: u64,
+        window: u32,
+        options: attach::CaptureOptions,
+        sink: Arc<dyn host::FrameSink>,
+    ) -> Result<host::Picture, String> {
+        let picture = self
+            .0
+            .start(capture, window, options.into(), Arc::new(FrameSink(sink)))
+            .map_err(|error| error.to_string())?;
+        Ok(host::Picture {
+            width: picture.width,
+            height: picture.height,
+            codec: picture.codec,
+        })
+    }
+
+    fn stop(&self, capture: u64) {
+        self.0.stop(capture);
+    }
+
+    fn input(&self, capture: u64, event: attach::InputEvent) -> Result<(), String> {
+        self.0.input(capture, event.into()).map_err(|error| error.to_string())
+    }
+
+    fn request_keyframe(&self, capture: u64) {
+        self.0.request_keyframe(capture);
+    }
+
+    fn will_mend(&self, capture: u64) {
+        self.0.will_mend(capture);
+    }
+
+    fn decoded(&self, capture: u64, timestamp_us: u64) {
+        self.0.decoded(capture, timestamp_us);
+    }
+
+    fn request_mend(&self, capture: u64) {
+        self.0.request_mend(capture);
+    }
+
+    fn set_rate(&self, capture: u64, bitrate: u32, frames_per_second: u32) {
+        self.0.set_rate(capture, bitrate, frames_per_second);
+    }
+}
+
+/// The host program's service: clients that run `yonda host attach` over SSH end up here.
+#[derive(uniffi::Object)]
+pub struct HostServer {
+    socket_path: String,
+    #[cfg(unix)]
+    stopper: yonda_unix::attach::Stopper,
+}
+
+#[uniffi::export]
+impl HostServer {
+    /// Starts serving on `socket_path`, or the default (`~/.yonda/host.sock`) when it is nil.
+    /// Fails if another host program is already serving there.
+    #[uniffi::constructor]
+    pub fn start(socket_path: Option<String>, provider: Arc<dyn WindowProvider>) -> Result<Arc<Self>, YondaError> {
+        #[cfg(unix)]
+        {
+            let path = socket_path
+                .map(std::path::PathBuf::from)
+                .unwrap_or_else(yonda_unix::attach::default_socket_path);
+            // What the environment asks for that cannot be done is left out; the host's own
+            // trace says so where it matters.
+            let settings = yonda_unix::settings::host(|_| {});
+            let server = yonda_unix::attach::AttachServer::bind(&path, Arc::new(ProviderBridge(provider)), &settings)
+                .map_err(YondaError::new)?;
+            let stopper = server.stopper();
+            std::thread::spawn(move || server.run());
+            Ok(Arc::new(HostServer {
+                socket_path: path.to_string_lossy().into_owned(),
+                stopper,
+            }))
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = (socket_path, ProviderBridge(provider));
+            Err(YondaError::new("this platform cannot act as a host yet"))
+        }
+    }
+
+    pub fn socket_path(&self) -> String {
+        self.socket_path.clone()
+    }
+
+    /// Stops serving: clients being served are disconnected and the socket is removed.
+    pub fn stop(&self) {
+        #[cfg(unix)]
+        self.stopper.stop();
+    }
+}
+
+// ---- Client side ---------------------------------------------------------------------
+
+/// What the viewer is told, in the order things arrived, on the connection's reading thread.
+#[uniffi::export(with_foreign)]
+pub trait WindowObserver: Send + Sync {
+    /// The host answered. Nothing else is reported before this.
+    fn connected(&self, hostname: Option<String>);
+    fn windows(&self, windows: Vec<WindowInfo>);
+    /// Frames for `window` follow, `width` × `height` pixels, starting with a keyframe.
+    fn opened(&self, window: u32, width: u32, height: u32, codec: String);
+    fn frame(&self, keyframe: bool, timestamp_us: u64, data: Vec<u8>);
+    /// The window's stream ended; the connection is still usable.
+    fn closed(&self, reason: String);
+    /// A request could not be carried out; the connection is still usable.
+    fn failed(&self, message: String);
+    /// The connection is gone. `failure` is nil when this side ended it.
+    fn disconnected(&self, failure: Option<ConnectionFailure>);
+    /// How the stream is doing, about once a second while `shown` is being called: how long
+    /// frames take to be shown, the bits and frames a second the host is aiming for, and the
+    /// bits a second it has actually been sending.
+    fn stats(&self, steady: bool, delay_ms: u32, bitrate: u32, sent_bitrate: u32, frames_per_second: u32);
+}
+
+struct ObserverBridge(Arc<dyn WindowObserver>);
+
+impl yonda_client::WindowObserver for ObserverBridge {
+    fn connected(&self, hostname: Option<String>) {
+        self.0.connected(hostname);
+    }
+    fn windows(&self, windows: Vec<attach::WindowInfo>) {
+        self.0.windows(windows.into_iter().map(Into::into).collect());
+    }
+    fn opened(&self, window: u32, width: u32, height: u32, codec: String) {
+        self.0.opened(window, width, height, codec);
+    }
+    fn frame(&self, frame: attach::VideoFrame) {
+        self.0.frame(frame.keyframe, frame.timestamp_us, frame.data);
+    }
+    fn closed(&self, reason: String) {
+        self.0.closed(reason);
+    }
+    fn failed(&self, message: String) {
+        self.0.failed(message);
+    }
+    fn disconnected(&self, failure: Option<ConnectionFailure>) {
+        self.0.disconnected(failure);
+    }
+    fn stats(&self, steady: bool, delay_ms: u32, bitrate: u32, sent_bitrate: u32, frames_per_second: u32) {
+        self.0.stats(steady, delay_ms, bitrate, sent_bitrate, frames_per_second);
+    }
+}
+
+/// One connection to a host's windows.
+#[derive(uniffi::Object)]
+pub struct WindowConnection {
+    client: Arc<yonda_client::WindowClient>,
+}
+
+#[uniffi::export]
+impl WindowConnection {
+    /// Connects through the system `ssh`, sharing `yonda up`'s connection when one is open.
+    /// `host` is anything `ssh <host>` accepts. Returns at once; the observer hears
+    /// `connected`, or `disconnected` with the reason.
+    #[uniffi::constructor]
+    pub fn connect(
+        host: String,
+        ssh_args: Vec<String>,
+        remote_yonda: Option<String>,
+        observer: Arc<dyn WindowObserver>,
+    ) -> Result<Arc<Self>, YondaError> {
+        #[cfg(unix)]
+        {
+            use yonda_unix::ssh_control::SshControl;
+            let control = SshControl::new(&host, &ssh_args, &SshControl::default_state_directory());
+            let client = yonda_unix::connect::over_system_ssh(
+                &control,
+                remote_yonda.as_deref(),
+                Arc::new(ObserverBridge(observer)),
+                &yonda_unix::settings::client(),
+            )
+            .map_err(|error| YondaError::new(format!("could not start ssh: {error}")))?;
+            Ok(Arc::new(WindowConnection { client }))
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = (host, ssh_args, remote_yonda, ObserverBridge(observer));
+            Err(YondaError::new("connecting is not available on this platform yet"))
+        }
+    }
+
+    pub fn list(&self) -> Result<(), YondaError> {
+        self.client.list().map_err(YondaError::new)
+    }
+
+    /// Starts receiving `window`, replacing the one being received, if any.
+    pub fn open(&self, window: u32, options: CaptureOptions) -> Result<(), YondaError> {
+        self.client.open(window, options.into()).map_err(YondaError::new)
+    }
+
+    pub fn close_window(&self) -> Result<(), YondaError> {
+        self.client.close_window().map_err(YondaError::new)
+    }
+
+    pub fn input(&self, event: InputEvent) -> Result<(), YondaError> {
+        self.client.input(event.into()).map_err(YondaError::new)
+    }
+
+    /// Ask for a frame a decoder can start from, after losing or failing to decode some.
+    pub fn request_keyframe(&self) -> Result<(), YondaError> {
+        self.client.request_keyframe().map_err(YondaError::new)
+    }
+
+    /// Tell the host that the frame carrying `timestamp_us` has been shown: what it paces
+    /// the stream by.
+    pub fn shown(&self, timestamp_us: u64) -> Result<(), YondaError> {
+        self.client.shown(timestamp_us).map_err(YondaError::new)
+    }
+
+    /// Ends the connection. The observer hears `disconnected(nil)`.
+    pub fn disconnect(&self) {
+        self.client.disconnect();
+    }
+}

@@ -1,0 +1,174 @@
+use std::io::Write;
+use std::time::Duration;
+
+use yonda_host::PortWatcher;
+use yonda_protocol::HostMessage;
+
+use crate::support::{fail, say};
+
+#[cfg(unix)]
+fn watcher(include_all: bool) -> PortWatcher {
+    yonda_unix::ports::watcher(include_all).unwrap_or_else(|| fail("this platform cannot act as a host yet", 1))
+}
+
+#[cfg(not(unix))]
+fn watcher(_include_all: bool) -> PortWatcher {
+    fail("this platform cannot act as a host yet", 1)
+}
+
+/// `yonda host ports`: what this machine would offer to a client right now.
+pub fn run_ports(include_all: bool, json: bool) {
+    let ports = watcher(include_all).current_ports();
+    if json {
+        say(HostMessage::snapshot(ports).encoded_line().trim_end());
+        return;
+    }
+    if ports.is_empty() {
+        say(if include_all {
+            "No listening TCP ports."
+        } else {
+            "No project ports. Use --all to include every listening port."
+        });
+        return;
+    }
+    let mut rows = vec![["PORT", "PROJECT", "PROCESS", "DIRECTORY"].map(String::from)];
+    for port in &ports {
+        rows.push([
+            port.port.to_string(),
+            port.project.clone().unwrap_or_else(|| "-".to_string()),
+            port.process.clone(),
+            port.cwd.clone().unwrap_or_else(|| "-".to_string()),
+        ]);
+    }
+    let width = |column: usize| rows.iter().map(|row| row[column].chars().count()).max().unwrap_or(0);
+    let widths = [width(0), width(1), width(2)];
+    for row in &rows {
+        let mut line = String::new();
+        for (cell, width) in row.iter().zip(widths) {
+            line.push_str(cell);
+            line.extend(std::iter::repeat_n(' ', width - cell.chars().count() + 2));
+        }
+        line.push_str(&row[3]);
+        say(&line);
+    }
+}
+
+/// `yonda host watch`: the stream a client reads over SSH, one JSON object per line.
+pub fn run_watch(include_all: bool, interval: Duration) -> ! {
+    let mut watcher = watcher(include_all);
+    watcher.interval = interval;
+    // A closed connection shows up as a failed write, which ends the process. (Rust programs
+    // start with SIGPIPE ignored, so the write fails instead of killing us mid-line.)
+    watcher.run(|message| {
+        let mut out = std::io::stdout().lock();
+        out.write_all(message.encoded_line().as_bytes())
+            .and_then(|()| out.flush())
+            .is_ok()
+    });
+    std::process::exit(0)
+}
+
+/// `yonda host attach`: joins this command's input and output to the host program's socket,
+/// so a client that ran it over SSH is talking to the host program. Carries bytes, nothing more.
+#[cfg(unix)]
+pub fn run_attach(socket: Option<&str>) -> ! {
+    use yonda_protocol::attach::{FRAME_CONTROL, ServerMessage, write_frame};
+    use yonda_unix::attach::{default_socket_path, join_standard_streams};
+
+    let path = socket.map(std::path::PathBuf::from).unwrap_or_else(default_socket_path);
+    if join_standard_streams(&path).is_ok() {
+        std::process::exit(0)
+    }
+    // Said in the channel's own terms, so the client can show it to the person.
+    let name = yonda_unix::system::hostname().unwrap_or_else(|| "the host".to_string());
+    let message = ServerMessage::Error {
+        message: format!("{name} is not sharing its windows. Open Yonda there and switch on sharing in its settings."),
+    };
+    let mut out = std::io::stdout().lock();
+    let _ = write_frame(&mut out, FRAME_CONTROL, &message.encode()).and_then(|()| out.flush());
+    std::process::exit(3)
+}
+
+/// `yonda host report`: the record of the latest stream this machine sent, asked of the
+/// host program here.
+#[cfg(unix)]
+pub fn run_report(socket: Option<&str>, back: u32, output: Option<&str>, every: u64) {
+    let path = socket
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(yonda_unix::attach::default_socket_path);
+    crate::window_commands::run_report_here(&path, back, output, every);
+}
+
+/// `yonda host pacing|transport|repair [<strategy>]`: what the host program here paces
+/// its streams by, carries its direct connections with and answers a loss with, after
+/// choosing `strategy` for that `layer` if one is given.
+#[cfg(unix)]
+pub fn run_choose(socket: Option<&str>, layer: &str, strategy: Option<&str>) {
+    use crate::window_commands::Asked;
+    let path = socket
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(yonda_unix::attach::default_socket_path);
+    let asked = match layer {
+        "pacing" => Asked {
+            pacing: strategy,
+            ..Asked::default()
+        },
+        "transport" => Asked {
+            transport: strategy,
+            ..Asked::default()
+        },
+        _ => Asked {
+            repair: strategy,
+            ..Asked::default()
+        },
+    };
+    crate::window_commands::run_choose_here(&path, &asked);
+}
+
+/// `yonda host serve --demo`: a host program with made-up windows, for checking the window
+/// channel without a screen. The real one is a platform app, because capturing windows needs
+/// the desktop session and its permissions.
+#[cfg(unix)]
+pub fn run_serve(demo: bool, socket: Option<&str>) -> ! {
+    use std::sync::Arc;
+
+    use yonda_host::demo::DemoProvider;
+    use yonda_unix::attach::{AttachServer, default_socket_path};
+
+    if !demo {
+        fail(
+            "only `yonda host serve --demo` exists here; real windows are shared by the Yonda app",
+            2,
+        );
+    }
+    let path = socket.map(std::path::PathBuf::from).unwrap_or_else(default_socket_path);
+    let settings = yonda_unix::settings::host(|problem| crate::support::warn(&format!("yonda: {problem}")));
+    match AttachServer::bind(&path, Arc::new(DemoProvider::default()), &settings) {
+        Ok(server) => {
+            say(&format!("yonda: serving demo windows at {}", path.display()));
+            server.run();
+            std::process::exit(0)
+        }
+        Err(error) => fail(&format!("cannot serve at {}: {error}", path.display()), 1),
+    }
+}
+
+#[cfg(not(unix))]
+pub fn run_attach(_: Option<&str>) -> ! {
+    fail("this platform cannot act as a host yet", 1)
+}
+
+#[cfg(not(unix))]
+pub fn run_report(_: Option<&str>, _: u32, _: Option<&str>, _: u64) {
+    fail("this platform cannot act as a host yet", 1)
+}
+
+#[cfg(not(unix))]
+pub fn run_choose(_: Option<&str>, _: &str, _: Option<&str>) {
+    fail("this platform cannot act as a host yet", 1)
+}
+
+#[cfg(not(unix))]
+pub fn run_serve(_: bool, _: Option<&str>) -> ! {
+    fail("this platform cannot act as a host yet", 1)
+}

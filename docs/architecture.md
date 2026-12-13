@@ -1,0 +1,434 @@
+# Architecture
+
+Yonda runs the same Rust core in the CLI and the macOS applications. The core
+decides what to share, how to handle viewer actions and how to respond to
+network conditions. Adapters provide the SSH and QUIC connections, window
+capture, video codecs and input handling.
+
+This page describes the implementation. See [applications across platforms](platforms.md)
+for the product split, platform coverage and proposed ports. Start with
+[installation](../README.md#install), [contributing](../CONTRIBUTING.md) or
+[streaming](streaming.md) for a specific task.
+
+## Work continuity
+
+On the host, the project, dev server and applications continue running
+when a client disconnects. Closing a stream stops capture for that stream
+and leaves the original window open. On the client, the viewer manages its
+own window connection. Separately, `yonda up` keeps port forwards alive
+while the command runs. Quitting the viewer does not stop that command.
+
+See the [product vision](vision.md) for why these lifetimes matter.
+
+## Three rings
+
+An arrow means *depends on*. Both Rust programs call the core directly and
+select adapters. The native products use the generated Swift bindings. The
+`yonda-bindgen` build tool generates code and stays out of the running programs.
+
+```mermaid
+flowchart TB
+    subgraph apps["Programs · Swift and crates/apps"]
+        swift["macOS products<br/>YondaCore bindings"] --> ffi["yonda-ffi"]
+        cli["yonda-cli"]
+    end
+    subgraph adapters["crates/adapters · system and transport"]
+        unix["yonda-unix<br/>SSH, sockets, ports"]
+        direct["yonda-direct<br/>QUIC"]
+        unix --> direct
+    end
+    subgraph core["crates/core · portable decisions and data"]
+        host["yonda-host<br/>ports · share · pacing · repair · records"]
+        client["yonda-client<br/>mirroring · window channel · viewer state"]
+        protocol["yonda-protocol<br/>messages, formats"]
+        host --> protocol
+        client --> protocol
+    end
+    apps --> adapters
+    apps --> core
+    adapters --> core
+```
+
+| Ring | What belongs here | Examples |
+|---|---|---|
+| **Core** in `crates/core` | Portable decisions, messages and the interfaces the core calls | Port selection, session protocol, pacing and loss repair |
+| **Adapters** in `crates/adapters` and the native kits | Access to a system or technology | OpenSSH, Unix sockets, QUIC, ScreenCaptureKit, video codecs and input injection |
+| **Programs** in `crates/apps` and the native entry points | Select adapters, compose products and present results | CLI arguments, FFI types, app lifecycle, settings and menus |
+
+The `crates/rules` tests enforce Rust dependency boundaries and check the table below.
+When the targets are installed, `make check` also builds the core for Windows and
+WebAssembly. CI installs both targets.
+
+## The seams: what the core asks for
+
+A seam is not an idea; it is a line of code. Each is a trait, a type or a function of the
+core, with `Seam (kind):` in its documentation, so that
+
+```bash
+grep -rn "Seam (" crates/core
+```
+
+lists every one. There are no others: this is the whole surface between the core and
+everything else. The table below is the same list, and a test (`crates/rules`) fails when
+the two differ, or when something named in the last column is not where the table says.
+
+| Kind | What it is | Who writes one |
+|---|---|---|
+| platform | A trait the core calls. | Each platform, once. |
+| technology | A trait or type for a way of carrying things. | Whoever brings the technology; platforms share it. |
+| strategy | A trait with several implementations to choose from. | Anyone with a better way; it runs on every platform. |
+| entry | A function of the core (or a trait it implements) that an adapter calls to hand something over. | Nobody: an adapter calls it. |
+
+<!-- seams:begin -->
+| Search for | Kind | Declared in | What the core asks for | On macOS it is |
+|---|---|---|---|---|
+| `PortSource` | platform | `crates/core/yonda-host/src/ports/mod.rs` | The listening ports and whose they are. | `LibprocPortSource` in `crates/adapters/yonda-unix/src/ports_macos.rs` |
+| `MirrorPolicy::new` | entry | `crates/core/yonda-host/src/ports/policy.rs` | The user's home directory, and where the ports the system hands out begin. | `policy` in `crates/adapters/yonda-unix/src/ports.rs`, from `home_directory` and `ephemeral_start` in `crates/adapters/yonda-unix/src/system.rs` |
+| `ProjectResolver::new` | entry | `crates/core/yonda-host/src/ports/project.rs` | Whether a directory is a repository's root. | `resolver` in `crates/adapters/yonda-unix/src/ports.rs` |
+| `PortWatcher::new` | entry | `crates/core/yonda-host/src/ports/watcher.rs` | The three above, and the machine's name. | `watcher` in `crates/adapters/yonda-unix/src/ports.rs`, with `hostname` in `crates/adapters/yonda-unix/src/system.rs` |
+| `WindowProvider` | platform | `crates/core/yonda-host/src/share/mod.rs` | Listing windows, capturing and encoding one, injecting input. | `ScreenWindowProvider` in `platforms/darwin/Sources/macOS/YondaHostKit/ScreenWindowProvider.swift`, through `ProviderBridge` in `crates/apps/yonda-ffi/src/lib.rs` |
+| `FrameSink` | entry | `crates/core/yonda-host/src/share/mod.rs` | Each encoded frame, handed to the session. | called by `ScreenWindowProvider` in `platforms/darwin/Sources/macOS/YondaHostKit/ScreenWindowProvider.swift` |
+| `serve` | entry | `crates/core/yonda-host/src/share/mod.rs` | Each client's connection, as a reader and a writer. | `AttachServer` in `crates/adapters/yonda-unix/src/attach.rs` (a socket that `sshd` leads to) |
+| `Offers` | technology | `crates/core/yonda-host/src/share/direct.rs` | A second way to a client, on offer. | `Listener` in `crates/adapters/yonda-direct/src/lib.rs` |
+| `Link` | technology | `crates/core/yonda-host/src/share/direct.rs` | One client's connection of that kind. | `Link` in `crates/adapters/yonda-direct/src/lib.rs` |
+| `Pacer` | strategy | `crates/core/yonda-host/src/pacing/mod.rs` | How many bits and frames a second, and whether to send at all. | `Steps` in `crates/core/yonda-host/src/pacing/steps.rs` |
+| `HostSettings::from_lookup` | entry | `crates/core/yonda-host/src/settings.rs` | Where named settings are found. | `host` in `crates/adapters/yonda-unix/src/settings.rs` (the environment) |
+| `listen` | entry | `crates/core/yonda-host/src/trace.rs` | Where the trace goes. | `trace_to_file` in `crates/adapters/yonda-unix/src/settings.rs` |
+| `PortForwarder` | platform | `crates/core/yonda-client/src/session.rs` | Making a host port reachable here. | `SshControl` in `crates/adapters/yonda-unix/src/ssh_control.rs` (the `ssh` program) |
+| `WindowClient::over` | entry | `crates/core/yonda-client/src/window.rs` | The connection to the host, as a reader and a writer. | `over_system_ssh` in `crates/adapters/yonda-unix/src/connect.rs` |
+| `ViewerState::after` | entry | `crates/core/yonda-client/src/viewer.rs` | Which attempt is current, which window was requested and which is open. | `next_viewer_state` in `crates/apps/yonda-ffi/src/viewer.rs` |
+| `ViewerState::silent_seconds` | entry | `crates/core/yonda-client/src/viewer.rs` | Whether elapsed time without frames or statistics indicates a stall. | `viewer_silent_seconds` in `crates/apps/yonda-ffi/src/viewer.rs` |
+| `PicturePreset::options` | entry | `crates/core/yonda-client/src/picture.rs` | Capture limits for a viewer preset, rate and available pixels. | `viewer_capture_options` in `crates/apps/yonda-ffi/src/picture.rs` |
+| `PicturePreset::should_resize` | entry | `crates/core/yonda-client/src/picture.rs` | Whether a change of available space warrants another request. | `viewer_should_resize` in `crates/apps/yonda-ffi/src/picture.rs` |
+| `WindowObserver` | platform | `crates/core/yonda-client/src/window.rs` | Decoding and showing frames, receiving statistics and typed disconnects. | `Listener` in `platforms/darwin/Sources/macOS/YondaViewerKit/Listener.swift`, through `ObserverBridge` in `crates/apps/yonda-ffi/src/lib.rs` |
+| `Shortcut` | technology | `crates/core/yonda-client/src/window.rs` | A second way to the host. | `Direct` in `crates/adapters/yonda-direct/src/lib.rs` |
+| `Connector` | technology | `crates/core/yonda-client/src/window.rs` | Taking the host up on its offer of one. | `connector` in `crates/adapters/yonda-direct/src/lib.rs` |
+| `remote_name` | entry | `crates/core/yonda-client/src/drop.rs` | The local time, for the name of a dropped file. | `send` in `crates/adapters/yonda-unix/src/drop.rs`, with `local` in `crates/adapters/yonda-unix/src/system.rs` |
+| `ClientSettings::from_lookup` | entry | `crates/core/yonda-client/src/settings.rs` | Where named settings are found. | `client` in `crates/adapters/yonda-unix/src/settings.rs` (the environment) |
+<!-- seams:end -->
+
+`yonda-ffi` stands between the core and Swift: `ProviderBridge` and `ObserverBridge` forward the
+callbacks used by the app. Some callbacks, including `WindowObserver::report`, are
+available only to Rust clients.
+
+## What a platform is made of
+
+A platform can implement the *platform* rows and call the *entry* rows in
+several languages. On macOS the Rust and Swift adapters work together.
+
+| Part | Where | What it answers | Uses |
+|---|---|---|---|
+| Unix integration | `crates/adapters/yonda-unix` | `PortForwarder`, SSH setup, serving, settings and system values | OpenSSH, sockets, libc and the environment |
+| macOS port discovery | `crates/adapters/yonda-unix/src/ports_macos.rs` | `PortSource` | libproc |
+| Direct connection | `crates/adapters/yonda-direct` | `Offers`, `Link`, `Shortcut` and `Connector` | QUIC over UDP |
+| Native window integration | `platforms/darwin/Sources/macOS/YondaHostKit`, `YondaViewerKit` and `YondaVideo` | `WindowProvider` and `WindowObserver` through the FFI | ScreenCaptureKit, VideoToolbox, CoreGraphics and AppKit |
+
+See [platform coverage](platforms.md#what-runs-where) for the limits of each
+implementation. Replaying a record requires no host connection.
+
+## macOS build products
+
+`make app` combines `YondaHostKit` and `YondaViewerKit` in `Yonda.app`.
+`make viewer` uses the same viewer in `YondaViewer.app` with its own bundle ID.
+`make host` builds `YondaHost`, a foreground Terminal program. It has no
+window of its own. Sharing real windows still requires a graphical macOS
+session and capture permission.
+
+Both host products include the `yonda` command. SSH runs `yonda host attach`
+as a separate process to reach the running window service. Port mirroring
+uses `yonda host watch` independently of that service. `make cli` builds
+the command alone with Cargo. It has no dependency on the native viewer.
+
+In the [Swift package](../platforms/darwin/Package.swift), the two kits,
+`YondaHostUI` and three entry points live under `Sources/macOS`.
+Only the full app uses [the sharing controls](../platforms/darwin/Sources/macOS/YondaHostUI/Sharing.swift).
+They take a host service from the app and leave its lifetime to the app
+delegate. The two kits are independent.
+Their common dependencies are `YondaVideo` for codec work, `YondaSupport` for
+arguments, errors and logging, and the generated `YondaCore` bindings.
+These three modules live in `Sources/Shared`. `YondaSupport` uses
+`YondaCore`. `YondaVideo` has no local dependencies.
+`YondaCore` links `yonda_coreFFI`, which contains the Rust static library.
+The two kits share that library even in single-role products. The split
+governs the native code each product uses, without promising that unused
+Rust symbols have been stripped.
+
+Both viewer entry points supply a session to the same
+[window and commands](../platforms/darwin/Sources/macOS/YondaViewerKit/ViewerWindow.swift).
+The [session](../platforms/darwin/Sources/macOS/YondaViewerKit/Session.swift)
+owns the connection and the state shown in the window. Its
+[listener](../platforms/darwin/Sources/macOS/YondaViewerKit/Listener.swift)
+serializes incoming events, decodes frames off the main thread and hands
+updates to the main thread. The app delegates decide when to quit.
+
+## Viewer behavior
+
+The macOS host [tracks window identities](../platforms/darwin/Sources/macOS/YondaHostKit/WindowCatalog.swift)
+for the lifetime of sharing. Each refresh starts from current, eligible
+ScreenCaptureKit windows. With Accessibility allowed, a window previously
+listed under the same process and window ID keeps its place when the host
+switches Spaces, even if Accessibility temporarily omits it. A previously
+unseen offscreen window still needs an Accessibility frame match. Without
+that permission the host lists only onscreen windows. A missing or ineligible
+window leaves the list on the next successful refresh. Titles and sizes
+always come from the new snapshot.
+
+The [viewer state](../crates/core/yonda-client/src/viewer.rs) holds the
+current attempt number and connection phase. A new attempt supersedes the
+old one even when the destination stays the same. Cancellation invalidates
+the attempt immediately. Swift discards a late handle and resumes its
+callback queue with the listener detached. Only a reply from the host
+moves the active attempt to the connected phase.
+
+The same value tracks the open window and any pending replacement. A viewer
+computes the next state before sending an open request. It skips duplicate
+requests and adopts the change only if the write succeeds. The old picture
+stays selected until a new one opens or the old stream closes. Closing the
+old stream preserves a pending request. Ending the connection clears both.
+
+Once per second the viewer samples the time since the most recent frame
+or statistics report. With a window open, the core reports whole seconds
+of silence starting at 2.5 seconds, and only for a host that has declared
+periodic feedback. An older host can stay quiet on a static picture.
+
+The [picture policy](../crates/core/yonda-client/src/picture.rs) converts
+viewer choices to capture options. Automatic mode requests the available
+pixels at 30 fps and lets the host adapt the bitrate. Custom mode offers
+15, 30 or 60 fps at 1–50 Mbit/s and a choice of fitting the window, full
+size, 1080p or 720p. Only automatic and fit follow a resize. After a change
+of more than 5% along either axis, the viewer asks again if the delivered
+picture reached either previous limit within two pixels or no longer fits
+by more than two pixels. Display scale, saved preferences and the delay
+while a user resizes the window remain native.
+
+When a window channel ends, [the client](../crates/core/yonda-client/src/window.rs)
+sends the observer an optional `ConnectionFailure`. A local disconnect has
+no failure. A transport diagnosis takes precedence over an incomplete last
+frame. Without a transport diagnosis, a read error and a clean end of input
+have distinct categories. The [SSH adapter](../crates/adapters/yonda-unix/src/connect.rs)
+maps exit status 126 or 127 to `HelperUnavailable`. This says the remote command
+could not be run. It cannot establish whether the app is installed.
+The category is local to the client and independent of the message shown
+to the user. Existing observers in a fork need to accept the optional
+failure record in place of a reason string and read its `message` field.
+
+## Installation and updates
+
+The [installer](distribution.md#installer-assets) runs on Apple silicon with macOS
+26 or later. `Scripts/prepare-installer.sh` turns `Scripts/install.sh` into a
+standalone script with a fixed release URL and SHA-256 hashes. Wrangler serves
+that exact script at `/install`. GitHub Releases hosts the archives.
+
+Choose `--app`, `--host`, `--viewer` or `--cli`, or use the terminal menu.
+The script verifies one ZIP before extraction. With `--from-source` it verifies
+the source ZIP and invokes the matching Make target instead. Each component
+lives in its own directory under `~/.local/share/yonda/installs`. Links in
+`~/Applications` and `~/.local/bin` expose it to Finder, shells and SSH.
+The app, host and CLI each provide the same command, so only one of the three
+can manage that link. The viewer can coexist with any of them.
+
+After selection the installer checks the component's `.yonda-install` marker
+and the destinations of existing links. Reinstalling replaces the selected
+component after validation. `--uninstall` removes its managed files and links
+while leaving user settings intact. A running host also needs a helper that
+the remote SSH command can find. See [troubleshooting](../README.md#connections-and-troubleshooting).
+
+## Building and packaging
+
+Ordinary builds use ad hoc signatures. The CLI relies on the system linker. For the
+three Swift products and their bundled helpers, `Scripts/build-apple.sh`
+passes `-` to `codesign` unless `YONDA_SIGN_IDENTITY` is set explicitly.
+Source builds do not look up a certificate or require a notary profile.
+
+`Scripts/build-apple.sh` defaults to the full app. Its `--bindings-only`
+mode prepares SwiftPM for development and CI. `make release` stages all four products
+separately from the development app, using the version reported by `yonda version`.
+`Scripts/package-apple.sh` archives only those products and verifies the extracted
+copies before writing the [local test archives](distribution.md#local-test-archives).
+
+`make notarize` uses the same staging process with hardened runtime and secure
+timestamps. `Scripts/notarize-apple.sh` selects a valid Developer ID Application
+identity (`YONDA_SIGN_IDENTITY` when supplied) and uses the keychain profile named
+by `YONDA_NOTARY_PROFILE` to submit the extracted products together to Apple.
+After acceptance the packager rebuilds the two app archives with stapled tickets,
+checks the standalone executables online, and writes checksums for the final ZIPs
+under `build/notarized/`. Local builds never submit to the notary service.
+
+For both builds, `Scripts/package-licenses.py` adds the project licenses, Rust
+standard library notices and third-party notices to each ZIP before checksums
+are calculated. These files sit outside the signed products. The packager
+checks that the existing archive members have the same contents after this step.
+
+## What Yonda does, and what carries each thing
+
+SSH authenticates the host and carries setup messages. The optional direct
+connection carries latency-sensitive traffic once it is established.
+
+| What | Carried by | Why that | State |
+|---|---|---|---|
+| Reaching the host, and knowing it is the right one | `ssh <host>` | OpenSSH uses the configured destination, host key checks and credentials. | works |
+| Mirroring the host's dev servers | forwards on the SSH connection | A port is a byte stream, and every dev tool works through one. | works (command only) |
+| Dropping a file on the host | the SSH connection | Rare, and has to arrive whole. | works (command only) |
+| Listing, opening and closing windows; the offer of a direct connection | the SSH connection | Rare, ordered, and has to arrive. | works |
+| Video of a window | datagrams on a direct QUIC connection over UDP; inside SSH where UDP does not get through | A late picture is worth nothing, so nothing may wait for a lost packet. | works (macOS) |
+| Input and client feedback about frame processing | a stream of the direct connection or SSH | Must arrive in order without queuing behind video. | works (macOS) |
+| Other programs and agents using Yonda | the `yonda` command | `yonda host ports --json` and `yonda strategies --json` provide structured output. | CLI only |
+| Numeric stream records | a separate SSH connection, even during a stream | Fetch a complete record for [analysis and pacing replay](streaming.md#finding-out-why-a-stream-behaves-as-it-does). | works (command only) |
+| Sound, clipboard, notifications | — | | not built |
+
+When a new thing is added, its row is decided first: what it needs from a connection
+(ordered or not, whole or not, how late is too late) and which connection gives it that.
+
+## A window, from one machine to the other
+
+1. The viewer asks the platform's adapter for a host (`yonda-unix::connect`). It runs
+   `yonda host attach` over SSH, which joins the connection to a socket only that user can
+   reach on the host, where the sharing app listens (`yonda-unix::attach`). Each
+   connection is handed to the core as a reader and a writer (`share::serve`).
+2. The session says hello, and if it was given an `Offers`, offers a direct connection: a
+   UDP port, the certificate it will present there, and a token. The client's `Connector`
+   tries the address `ssh` connects to. If it gets through, the client has a `Shortcut`;
+   if not, it tries again every so often, and everything stays inside SSH meanwhile.
+3. The client asks for the windows, and opens one. The session makes a `Pacer` (the chosen
+   strategy, or the default), asks the `WindowProvider` to start capturing at the pacer's
+   rate, and tells the client what is coming.
+4. The provider captures and encodes, and hands each frame to its `FrameSink`. The session
+   asks the pacer whether anything may be sent at all, sends the frame (over the `Link`, or
+   as one frame inside SSH), and tells the pacer what was sent.
+5. The client puts datagrams back together (`datagram::Assembler`) and hands frames to
+   the `WindowObserver`. The [macOS viewer](../platforms/darwin/Sources/macOS/YondaViewerKit/Listener.swift)
+   sends `shown` after attempting to decode a frame, even on failure. Drawing happens
+   separately, so this feedback cannot confirm that a picture appeared on screen.
+   A frame that cannot be completed is dropped along with frames that depend on it.
+   The client reports missing pieces and asks for repair. The host normally sends
+   a keyframe. With `ltr`, it can instead send
+   a frame based on a long-term reference the client reported handing to the decoder.
+   A decoder failure still calls for a keyframe.
+6. The reports go to the pacer. When it wants another rate, the session tells the provider
+   (`set_rate`) and the client (`Stats`).
+7. What you do to the picture goes the other way as `Input`, over the shortcut when there
+   is one, and the provider carries it out.
+
+The core coordinates negotiation, pacing and repair. Adapters establish
+connections and handle capture, playback and input on each platform.
+
+## Settings
+
+Set these variables in the environment of the relevant process before launch.
+The Unix adapter reads connection and host settings in `settings.rs` and
+resolves state paths in `system.rs`. The Swift app reads `YONDA_DEBUG` in
+`YondaSupport`.
+
+| Variable | Side | What it does |
+|---|---|---|
+| `YONDA_PACING` | host | A pacing strategy by name, with what is set on it: `steps:start=1000000`. |
+| `YONDA_TRANSPORT` | host | A transport strategy the same way: `bbr`, or `none` to leave it all to the pacer. |
+| `YONDA_REPAIR` | host | Selects `keyframe` recovery or experimental `ltr` recovery using a long-term reference frame. |
+| `YONDA_DIRECT=off` | either side | Keeps video, input and feedback inside SSH. |
+| `YONDA_TRACE=<file>` | host; on a client, set to anything | Host traces go to the named file. Client diagnostics go to standard error and can include SSH proxy configuration. |
+| `YONDA_HOME` | host and client | Where Yonda keeps its sockets, instead of `~/.yonda`. |
+| `YONDA_DEBUG` | the app | Logs input events including key codes and pointer actions, and when pictures arrive. Keep this output private. |
+
+`yonda strategies` lists the choices, parameters and defaults. By default the host
+uses `steps` for pacing, `cubic` for QUIC transport and `keyframe` for repair.
+On the host, `yonda host pacing` shows the active choices. The commands
+`yonda host pacing <strategy>`, `yonda host transport <strategy>` and
+`yonda host repair <strategy>` apply to running and future streams until the host
+restarts. A viewer's *Custom* rate stays fixed. See
+[streaming.md](streaming.md#how-much-is-sent) for how a switch starts a new record.
+
+The build and test scripts describe their own variables.
+
+## Where a change belongs
+
+Ask in this order, and stop at the first yes.
+
+1. **Would another platform have to make the same decision?** Then it is core. Write it
+   so that it is told what it needs (a value, the time, an interface) and test it there,
+   with no platform in the test.
+2. **Is it something one system or one technology does?** Then it is an adapter, behind an
+   interface of the core. If the core has no interface for it, the interface is the change
+   to make first, and it is a core change.
+3. **Is it how a person or a program asks for it?** Then it is a program: arguments,
+   printing, bindings.
+
+And the cases that come up:
+
+- **A new platform** starts with a role and the interfaces it requires.
+  Reuse working adapters and supply missing capabilities in the platform's
+  own code. See [adding a platform](platforms.md#adding-a-platform).
+- **A new way of pacing** is a `Pacer` in `yonda-host::pacing`, entered in the list there
+  with its description and source. A new way of sending packets is a controller in
+  `yonda-direct`, entered the same way. Neither changes anything outside its module.
+- **A new thing Yonda does** starts with its row in the table of what carries what. Its
+  messages go in `yonda-protocol`, its decisions in the core, and what carries it behind
+  an interface.
+- **A new setting** gets its meaning in the core (`settings.rs`) and is found by the
+  platform.
+- **A change to a seam or to a message** is a change for every adapter and for every
+  version already installed. Every adapter is brought along in the same commit, the tables
+  here are corrected in it, and an older host or client must keep working with a newer
+  one: a message one side does not know is skipped, and a field added later is optional.
+- **A module does one thing.** When a file is two things, it becomes two files before it
+  grows further.
+- **Words.** *Host* and *client* (the app calls them sharing and viewing). *Direct
+  connection* for the QUIC one. *Strategy* for a choice of pacing, transport or repair;
+  *algorithm* only for what a paper or a standard calls one. *Core*, *adapter* and
+  *program* for the three rings.
+
+## What is checked, and what is not
+
+| Rule | Checked by |
+|---|---|
+| Core depends only on the protocol, `serde` and `serde_json`; host and client not on each other | `crates/rules` |
+| Core avoids platform configuration and direct system access | `crates/rules` plus Windows and WebAssembly builds |
+| A pacer is told the time | `crates/rules` |
+| Every public trait of the core is a marked seam; the table of seams and the marks in the code are the same; what the table names is where it says | `crates/rules` |
+| Adapters do not depend on programs; programs hold no platform code | `crates/rules` |
+| Only the full app includes both kits and the sharing UI. The sharing UI can use the host kit without pulling in a viewer. Each standalone product includes its own kit. | [Native module checks](../Scripts/check-darwin.py) traverse SwiftPM dependencies, including indirect paths |
+| Codecs stay independent of generated bindings and app utilities. | The same dependency check starts at `YondaVideo` |
+| Native libraries cannot depend on executables or tests. Local Swift imports must be reachable in the target graph. | SwiftPM and the compiler's import list in the [same checks](../Scripts/check-darwin.py) |
+| Shared Swift modules may only reach other shared Swift modules and the generated bindings. | The [Darwin checks](../Scripts/check-darwin.py) follow indirect dependencies and compile the shared sources against installed iOS device and simulator SDKs. |
+| Formatting, lints | `cargo fmt --check`, `cargo clippy -- -D warnings` |
+| An older side works with a newer one | `Scripts/integration-test.sh` with `YONDA_REMOTE_BIN` |
+| Both viewers follow the same connection, window, silence and picture rules | [Session tests](../platforms/darwin/Tests/YondaViewerTests/SessionTests.swift) and [picture tests](../platforms/darwin/Tests/YondaViewerTests/PictureTests.swift) exercise the Rust decisions through Swift bindings. |
+| The viewer can reopen a picture and identify an unavailable remote helper. | [Session loopback](../platforms/darwin/Tests/YondaViewerTests/SessionLoopbackTests.swift) runs against the temporary SSH server in `make check-all`. |
+| A strategy's description is true | nobody: by measuring |
+
+[GitHub Actions](../.github/workflows/check.yml) runs `make check` and a separate Swift
+build and test job on pull requests and pushes to `main`. The Swift job and
+`make check-all` run the [native module checks](../CONTRIBUTING.md#native-module-checks)
+after generating bindings. The Rust checks have no Swift dependency.
+Run `make check-all` locally on macOS for the end-to-end test.
+It rebuilds and replaces `build/Yonda.app`, which
+disconnects viewers using that copy. The test shares a generated pattern. Real window
+capture still needs a manual check with permission to record the screen.
+
+## Current limits
+
+- **Platforms.** Only macOS has been run. Linux still needs a port source and
+  window support. Windows has no adapter. Its system SSH client needs testing
+  for the connection sharing and port forwarding used by Yonda. A client
+  without a usable SSH program would need an SSH implementation in an adapter.
+- **Tests.** The Rust window channel tests use Unix socket pairs. The viewer
+  state and picture policy tests require no transport or display.
+- **Pacing.** The pacer uses client feedback. It does not see QUIC delay,
+  packet loss or congestion window measurements. The [recorded comparisons](streaming.md#steps-and-gcc-on-the-same-path)
+  used `bbr` for both pacers. The `cubic` and `bbr` measurements used different
+  relays, so they cannot establish which transport performs better on the same path.
+- **Evidence.** The [CLI probe](../crates/apps/yonda-cli/src/window_commands.rs)
+  counts incoming frames without decoding them. `yonda report` fetches numeric
+  events. The latest record can belong to any client, and a strategy change
+  can split a stream across records. Neither command saves pictures.
+  [Pacing replay](streaming.md#playing-one-back) holds feedback constant.
+  Measuring how a different decision affects later frames requires a network
+  model or another run on a comparable path.
+- **Loss recovery.** Both `keyframe` and experimental `ltr` wait for client
+  feedback. A new viewer needs a complete first keyframe. There is no
+  retransmission of individual pieces or forward error correction.
+- **Session state.** Restarting the host disconnects viewers, clears the three
+  in-memory stream records and discards runtime strategy changes. Viewers
+  must reconnect manually.
+- **Controls.** The app offers automatic or custom picture settings. Strategy
+  selection, record export, port mirroring and file drop use the CLI.
+  Agents can invoke the CLI directly. There is no MCP server.

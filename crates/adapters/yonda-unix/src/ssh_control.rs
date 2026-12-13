@@ -1,0 +1,235 @@
+//! Drives the system `ssh` through one multiplexed connection (a ControlMaster).
+//!
+//! Everything Yonda sends to the host rides on this connection, so the user's own
+//! `~/.ssh/config` — keys, jump hosts, `ProxyCommand` — decides how the host is reached.
+//! Yonda itself never opens a socket to the host.
+
+use std::os::unix::fs::DirBuilderExt;
+use std::os::unix::process::ExitStatusExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitStatus, Stdio};
+
+use yonda_client::{Forward, PortForwarder};
+
+use crate::system;
+
+/// What a short `ssh` invocation left behind.
+pub struct RunResult {
+    pub status: i32,
+    pub stdout: String,
+    pub stderr: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct SshControl {
+    pub host: String,
+    pub extra_args: Vec<String>,
+    pub control_path: PathBuf,
+}
+
+impl SshControl {
+    /// A Unix socket address holds 104 bytes including the terminator, and ssh appends a
+    /// 17-character temporary suffix while creating the socket.
+    pub const MAX_CONTROL_PATH_LENGTH: usize = 104 - 1 - 17;
+
+    pub fn new(host: &str, extra_args: &[String], state_directory: &Path) -> Self {
+        // The name is a short hash because Unix socket paths are tightly limited.
+        let mut key = host.to_string();
+        for arg in extra_args {
+            key.push('\u{1F}');
+            key.push_str(arg);
+        }
+        SshControl {
+            host: host.to_string(),
+            extra_args: extra_args.to_vec(),
+            control_path: state_directory.join(format!("cm-{:x}", fnv1a(&key))),
+        }
+    }
+
+    /// `$YONDA_HOME`, or `~/.yonda`.
+    pub fn default_state_directory() -> PathBuf {
+        system::state_directory()
+    }
+
+    pub fn prepare_state_directory(&self) -> Result<(), String> {
+        if self.control_path.as_os_str().len() > Self::MAX_CONTROL_PATH_LENGTH {
+            return Err(format!(
+                "{} is too long for a control socket; set YONDA_HOME to a shorter directory",
+                self.control_path.display()
+            ));
+        }
+        let directory = self.control_path.parent().unwrap_or(Path::new("/"));
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(directory)
+            .map_err(|error| error.to_string())
+    }
+
+    /// Arguments for the long-lived master connection that also runs `remote_command`.
+    pub fn master_arguments(&self, remote_command: &str) -> Vec<String> {
+        let mut arguments = self.extra_args.clone();
+        arguments.extend(["-M", "-S"].map(String::from));
+        arguments.push(self.control_path_text());
+        arguments.extend(
+            [
+                "-o",
+                "ControlPersist=no",
+                "-o",
+                "ServerAliveInterval=5",
+                "-o",
+                "ServerAliveCountMax=3",
+                "-T",
+            ]
+            .map(String::from),
+        );
+        arguments.push(self.host.clone());
+        arguments.push(remote_command.to_string());
+        arguments
+    }
+
+    /// Arguments for a one-off command that reuses the master when it is up and connects
+    /// normally when it is not.
+    pub fn session_arguments(&self, remote_command: &str) -> Vec<String> {
+        let mut arguments = self.extra_args.clone();
+        arguments.extend(["-o", "ControlMaster=no", "-o"].map(String::from));
+        arguments.push(format!("ControlPath={}", self.control_path_text()));
+        arguments.push("-T".to_string());
+        arguments.push(self.host.clone());
+        arguments.push(remote_command.to_string());
+        arguments
+    }
+
+    pub fn is_master_alive(&self) -> bool {
+        self.control("check", &[]).is_ok()
+    }
+
+    /// Removes a socket file left behind by a master that died without cleaning up.
+    pub fn remove_stale_socket(&self) {
+        if self.control_path.exists() && !self.is_master_alive() {
+            let _ = std::fs::remove_file(&self.control_path);
+        }
+    }
+
+    /// Closes the master connection, and with it every forward.
+    pub fn stop_master(&self) {
+        let _ = self.control("exit", &[]);
+    }
+
+    /// Runs `ssh -O <command>` against the master. `Err` carries ssh's explanation.
+    fn control(&self, command: &str, more: &[String]) -> Result<(), String> {
+        let mut arguments = self.extra_args.clone();
+        arguments.extend([
+            "-S".to_string(),
+            self.control_path_text(),
+            "-O".to_string(),
+            command.to_string(),
+        ]);
+        arguments.extend_from_slice(more);
+        arguments.push(self.host.clone());
+        let result = Self::run(&arguments, Stdio::null());
+        if result.status == 0 {
+            return Ok(());
+        }
+        let message = result.stderr.trim();
+        Err(if message.is_empty() {
+            format!("ssh exited with status {}", result.status)
+        } else {
+            message.to_string()
+        })
+    }
+
+    /// Runs `ssh` to completion. Meant for short commands with small output.
+    pub fn run(arguments: &[String], stdin: Stdio) -> RunResult {
+        match Command::new("ssh").args(arguments).stdin(stdin).output() {
+            Ok(output) => RunResult {
+                status: exit_code(output.status),
+                stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+                stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+            },
+            Err(error) => RunResult {
+                status: 127,
+                stdout: String::new(),
+                stderr: format!("could not start ssh: {error}"),
+            },
+        }
+    }
+
+    fn control_path_text(&self) -> String {
+        self.control_path.to_string_lossy().into_owned()
+    }
+}
+
+impl PortForwarder for SshControl {
+    fn add(&self, forward: &Forward) -> Result<(), String> {
+        self.control("forward", &["-L".to_string(), forward_spec(forward)])
+    }
+
+    fn cancel(&self, forward: &Forward) {
+        let _ = self.control("cancel", &["-L".to_string(), forward_spec(forward)]);
+    }
+}
+
+/// The `-L` argument OpenSSH expects for a forward.
+pub fn forward_spec(forward: &Forward) -> String {
+    if forward.connect_host.contains(':') {
+        format!(
+            "{}:[{}]:{}",
+            forward.local_port, forward.connect_host, forward.remote_port
+        )
+    } else {
+        format!(
+            "{}:{}:{}",
+            forward.local_port, forward.connect_host, forward.remote_port
+        )
+    }
+}
+
+/// The exit status as a shell would report it: 128 + the signal number when killed by one.
+pub(crate) fn exit_code(status: ExitStatus) -> i32 {
+    status.code().unwrap_or_else(|| 128 + status.signal().unwrap_or(0))
+}
+
+fn fnv1a(text: &str) -> u64 {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in text.bytes() {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    hash
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_forward_to_a_version_6_address_is_bracketed() {
+        assert_eq!(
+            forward_spec(&Forward::new(3000, "127.0.0.1", 3000)),
+            "3000:127.0.0.1:3000"
+        );
+        assert_eq!(forward_spec(&Forward::new(5173, "::1", 15173)), "15173:[::1]:5173");
+    }
+
+    #[test]
+    fn control_path_fits_in_a_unix_socket_address() {
+        let state = Path::new("/Users/someone/.yonda");
+        let control = SshControl::new(&"very-long-host-name.".repeat(20), &[], state);
+        assert!(control.control_path.as_os_str().len() <= SshControl::MAX_CONTROL_PATH_LENGTH);
+        assert_ne!(control.control_path, SshControl::new("other", &[], state).control_path);
+    }
+
+    #[test]
+    fn the_master_is_recognisable_by_its_arguments() {
+        let extra = ["-F".to_string(), "/tmp/config".to_string()];
+        let control = SshControl::new("pro", &extra, Path::new("/s"));
+        let arguments = control.master_arguments("true").join(" ");
+        let path = control.control_path.display();
+        assert!(
+            arguments.starts_with(&format!("-F /tmp/config -M -S {path} ")),
+            "{arguments}"
+        );
+        assert!(arguments.ends_with(" -T pro true"), "{arguments}");
+    }
+}

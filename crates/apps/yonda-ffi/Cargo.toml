@@ -1,0 +1,22 @@
+[package]
+name = "yonda-ffi"
+description = "The Yonda core as other languages see it: the interface apps in Swift (and later Kotlin) are generated from."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+# The name the generated bindings carry: `yonda_core.swift`, module `yonda_coreFFI`.
+name = "yonda_core"
+crate-type = ["staticlib", "lib"]
+
+[dependencies]
+yonda-protocol.workspace = true
+yonda-host.workspace = true
+yonda-client.workspace = true
+uniffi = "0.33"
+thiserror = "2"
+
+# The platform the core is assembled with for an app. Another platform gets its own line.
+[target.'cfg(unix)'.dependencies]
+yonda-unix.workspace = true

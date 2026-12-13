@@ -1,0 +1,143 @@
+import AppKit
+import CoreVideo
+import YondaCore
+
+/// Shows the host window's picture and turns what the person does over it into input for
+/// the host. While this view has the keyboard, keys go to the host, not to this app.
+final class VideoView: NSView {
+    /// Where input goes. Called on the main thread.
+    var send: ((InputEvent) -> Void)?
+
+    private var picture: CVPixelBuffer?
+    private var pressed: Set<UInt8> = []
+    private let bits = modifierBits()
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.backgroundColor = NSColor.black.cgColor
+        layer?.contentsGravity = .resizeAspect
+        // Drawn as a window, so with a window's corners.
+        layer?.cornerRadius = 10
+        layer?.cornerCurve = .continuous
+        layer?.masksToBounds = true
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    func show(_ picture: CVPixelBuffer?) {
+        // Holding on to the picture keeps the decoder from reusing its memory while it is shown.
+        self.picture = picture
+        layer?.contents = picture
+    }
+
+    override var acceptsFirstResponder: Bool { true }
+
+    override func updateTrackingAreas() {
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(
+            NSTrackingArea(rect: .zero, options: [.mouseMoved, .activeInKeyWindow, .inVisibleRect], owner: self))
+    }
+
+    /// Where the picture sits inside the view (it keeps its shape, so there may be bars).
+    private var pictureRect: CGRect? {
+        guard let picture, bounds.width > 0, bounds.height > 0 else { return nil }
+        let size = CGSize(width: CVPixelBufferGetWidth(picture), height: CVPixelBufferGetHeight(picture))
+        let scale = min(bounds.width / size.width, bounds.height / size.height)
+        let fitted = CGSize(width: size.width * scale, height: size.height * scale)
+        return CGRect(
+            x: bounds.midX - fitted.width / 2, y: bounds.midY - fitted.height / 2, width: fitted.width, height: fitted.height)
+    }
+
+    /// The pointer's position as fractions of the picture, origin at the top left.
+    private func position(of event: NSEvent) -> (x: Double, y: Double)? {
+        guard let rect = pictureRect else { return nil }
+        let point = convert(event.locationInWindow, from: nil)
+        let x = (point.x - rect.minX) / rect.width
+        let y = 1 - (point.y - rect.minY) / rect.height
+        return (min(max(x, 0), 1), min(max(y, 0), 1))
+    }
+
+    private func pointer(_ event: NSEvent, _ make: (Double, Double) -> InputEvent) {
+        guard let position = position(of: event) else { return }
+        send?(make(position.x, position.y))
+    }
+
+    private func down(_ event: NSEvent, button: UInt8) {
+        window?.makeFirstResponder(self)
+        // A drag may leave the picture and is held at its edge, but a press that is not on
+        // the picture is not a press on the host's window: pass nothing on.
+        guard let rect = pictureRect, rect.contains(convert(event.locationInWindow, from: nil)) else { return }
+        pressed.insert(button)
+        pointer(event) { .pointerDown(x: $0, y: $1, button: button, clicks: UInt8(min(max(event.clickCount, 1), 3))) }
+    }
+
+    /// Only a button the host saw go down is reported coming up.
+    private func up(_ event: NSEvent, button: UInt8) {
+        guard pressed.remove(button) != nil else { return }
+        pointer(event) { .pointerUp(x: $0, y: $1, button: button) }
+    }
+
+    override func mouseDown(with event: NSEvent) { down(event, button: 0) }
+    override func rightMouseDown(with event: NSEvent) { down(event, button: 1) }
+    override func otherMouseDown(with event: NSEvent) { down(event, button: 2) }
+    override func mouseUp(with event: NSEvent) { up(event, button: 0) }
+    override func rightMouseUp(with event: NSEvent) { up(event, button: 1) }
+    override func otherMouseUp(with event: NSEvent) { up(event, button: 2) }
+    override func mouseMoved(with event: NSEvent) { pointer(event) { .pointerMove(x: $0, y: $1) } }
+    override func mouseDragged(with event: NSEvent) { pointer(event) { .pointerMove(x: $0, y: $1) } }
+    override func rightMouseDragged(with event: NSEvent) { pointer(event) { .pointerMove(x: $0, y: $1) } }
+    override func otherMouseDragged(with event: NSEvent) { pointer(event) { .pointerMove(x: $0, y: $1) } }
+
+    override func scrollWheel(with event: NSEvent) {
+        // A mouse wheel reports lines; a trackpad reports points.
+        let scale: CGFloat = event.hasPreciseScrollingDeltas ? 1 : 10
+        pointer(event) { .scroll(x: $0, y: $1, dx: event.scrollingDeltaX * scale, dy: event.scrollingDeltaY * scale) }
+    }
+
+    private func modifiers(_ flags: NSEvent.ModifierFlags) -> UInt8 {
+        var result: UInt8 = 0
+        if flags.contains(.shift) { result |= bits.shift }
+        if flags.contains(.control) { result |= bits.control }
+        if flags.contains(.option) { result |= bits.alt }
+        if flags.contains(.command) { result |= bits.meta }
+        if flags.contains(.capsLock) { result |= bits.capsLock }
+        if flags.contains(.function) { result |= bits.function }
+        return result
+    }
+
+    private func key(_ event: NSEvent, down: Bool) {
+        guard let usage = usageForMacKey(keyCode: event.keyCode) else { return }
+        send?(.key(usage: usage, down: down, modifiers: modifiers(event.modifierFlags)))
+    }
+
+    override func keyDown(with event: NSEvent) { key(event, down: true) }
+    override func keyUp(with event: NSEvent) { key(event, down: false) }
+
+    override func flagsChanged(with event: NSEvent) {
+        // The event names the modifier key that changed; whether it went down is in the flags.
+        let flag: NSEvent.ModifierFlags? =
+            switch event.keyCode {
+            case 0x38, 0x3C: .shift
+            case 0x3B, 0x3E: .control
+            case 0x3A, 0x3D: .option
+            case 0x37, 0x36: .command
+            case 0x39: .capsLock
+            default: nil
+            }
+        guard let flag else { return }
+        key(event, down: event.modifierFlags.contains(flag))
+    }
+
+    /// Command shortcuts are offered to every view before anything else. While this view has
+    /// the keyboard they belong to the host — except ⌘Q, which must stay a way out. The system
+    /// never reports the key going up while Command is held, so both are sent here.
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        guard window?.firstResponder === self, event.type == .keyDown, event.modifierFlags.contains(.command),
+            event.charactersIgnoringModifiers?.lowercased() != "q"
+        else { return super.performKeyEquivalent(with: event) }
+        key(event, down: true)
+        key(event, down: false)
+        return true
+    }
+}

@@ -1,0 +1,830 @@
+//! The client side of the window channel: one connection to a host, over which windows are
+//! listed, one is watched, and input is sent back.
+//!
+//! Decoding and showing the video, and turning a person's gestures into [`InputEvent`]s, is
+//! the app's part. This is everything between the app and the host, whatever carries it:
+//! a two-way byte stream, and beside it a [`Shortcut`] for what must not wait, when there
+//! is one. Making those is a transport's part (see `connect`).
+
+use std::io::{self, Read, Write};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use yonda_protocol::attach::{
+    CaptureOptions, ClientMessage, FRAME_CONTROL, FRAME_VIDEO, InputEvent, ServerMessage, VideoFrame, WindowInfo,
+    read_frame, write_frame,
+};
+use yonda_protocol::datagram::Arrival;
+
+/// The evidence available when a window channel ends unexpectedly.
+/// The display message is kept separately so callers never need to parse it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConnectionFailureKind {
+    /// The remote command could not be run. The app may still be installed.
+    HelperUnavailable,
+    Transport,
+    ChannelRead,
+    HostClosed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConnectionFailure {
+    pub kind: ConnectionFailureKind,
+    pub message: String,
+}
+
+impl ConnectionFailure {
+    fn at_end(ended_here: bool, transport: Option<Self>, broken: Option<String>) -> Option<Self> {
+        if ended_here {
+            return None;
+        }
+        // A transport can report the cause of a truncated final frame.
+        if transport.is_some() {
+            return transport;
+        }
+        Some(match broken {
+            Some(message) => Self {
+                kind: ConnectionFailureKind::ChannelRead,
+                message,
+            },
+            None => Self {
+                kind: ConnectionFailureKind::HostClosed,
+                message: "the host closed the connection".to_string(),
+            },
+        })
+    }
+}
+
+/// What the app is told. Called from the connection's reading thread, in the order things
+/// arrived.
+///
+/// Seam (platform): decoding, drawing and reacting, implemented once for each platform.
+pub trait WindowObserver: Send + Sync {
+    /// The host answered. Nothing else is reported before this.
+    fn connected(&self, hostname: Option<String>);
+    fn windows(&self, windows: Vec<WindowInfo>);
+    /// Frames for `window` follow, `width` × `height` pixels, starting with a keyframe.
+    fn opened(&self, window: u32, width: u32, height: u32, codec: String);
+    fn frame(&self, frame: VideoFrame);
+    /// The window's stream ended; the connection is still usable.
+    fn closed(&self, reason: String);
+    /// A request could not be carried out; the connection is still usable.
+    fn failed(&self, message: String);
+    /// The connection is gone. `failure` is `None` when this side ended it.
+    fn disconnected(&self, failure: Option<ConnectionFailure>);
+    /// How the stream is doing: how long frames take to be shown, and the bits and frames a
+    /// second the host is aiming for. A `steady` host sends this every second whatever
+    /// happens, so hearing nothing from it for a few seconds means the connection has
+    /// stopped carrying; an older one only answers calls to `shown`.
+    fn stats(&self, steady: bool, delay_ms: u32, bitrate: u32, sent_bitrate: u32, frames_per_second: u32) {
+        let _ = (steady, delay_ms, bitrate, sent_bitrate, frames_per_second);
+    }
+    /// What the host paces its streams by, carries its direct connections with and answers
+    /// a loss with, after [`WindowClient::choose`]; no `transport` from a host that offers
+    /// no such connection, and neither that nor `repair` from one that cannot say. With a
+    /// `problem`, something asked for could not be had.
+    fn chosen(&self, pacing: String, transport: Option<String>, repair: Option<String>, problem: Option<String>) {
+        let _ = (pacing, transport, repair, problem);
+    }
+    /// The record asked for with [`WindowClient::report`], as text to be kept as it is
+    /// (`yonda_protocol::record`); `None` if the host has sent no such stream.
+    fn report(&self, record: Option<String>) {
+        let _ = record;
+    }
+}
+
+/// A second way to the host, beside the connection it was reached on: one where nothing
+/// waits behind anything else. What must not be late goes this way while it is there.
+///
+/// Seam (technology): implemented by whatever carries such a connection (QUIC, in `yonda-direct`).
+pub trait Shortcut: Send + Sync {
+    /// `false` if the message could not go this way, and has to go the other.
+    fn send(&self, message: &ClientMessage) -> bool;
+}
+
+/// What a host said about the direct connection it offers (`ServerMessage::Direct`).
+#[derive(Clone)]
+pub struct Offer {
+    pub port: u16,
+    pub certificate: String,
+    pub token: String,
+}
+
+/// Takes a host up on its offer, if this client can get there. What arrives that way is to
+/// be handed to [`WindowClient::arrived`]. May take a few seconds; runs on its own thread,
+/// and is tried again while there is no direct connection: it may fail on a network that
+/// has only just come up, and one that was made is lost when the network changes.
+///
+/// Seam (technology): made by whatever carries such a connection (QUIC, in `yonda-direct`).
+pub type Connector =
+    Arc<dyn Fn(Offer, &Arc<WindowClient>, Arc<dyn WindowObserver>) -> Option<Box<dyn Shortcut>> + Send + Sync>;
+
+/// Frames that came in datagrams, which do not keep their place among the messages that say
+/// which window is open: each carries the number of the stream it belongs to.
+#[derive(Default)]
+struct Streams {
+    /// The stream the app has been told about.
+    current: Option<u8>,
+    /// Frames of a stream the app has not been told about yet.
+    held: Vec<(u8, VideoFrame)>,
+}
+
+/// More frames than this held for a window that is never announced are not kept.
+const MOST_HELD: usize = 120;
+/// A keyframe asked for is not asked for again before there has been time for it to come.
+const KEYFRAME_PATIENCE: Duration = Duration::from_millis(300);
+
+/// One connection to a host's windows.
+pub struct WindowClient {
+    writer: Mutex<Option<Box<dyn Write + Send>>>,
+    shortcut: Mutex<Option<Box<dyn Shortcut>>>,
+    streams: Mutex<Streams>,
+    asked_for_keyframe: Mutex<Option<Instant>>,
+    /// Where this side's clock starts: what the host is told of arrivals counts from here.
+    began: Instant,
+}
+
+impl WindowClient {
+    /// Runs the channel over an existing two-way byte stream. Dropping `writer` must close
+    /// that direction, which is how the host learns this side is done. `finish` is called
+    /// once the host's side has closed, and says why if the transport knows. With a
+    /// `connector`, the host is taken up on a direct connection if it offers one.
+    ///
+    /// Seam (entry): a platform hands over the connection to the host as a reader and a writer.
+    pub fn over(
+        reader: impl Read + Send + 'static,
+        writer: impl Write + Send + 'static,
+        observer: Arc<dyn WindowObserver>,
+        finish: impl FnOnce() -> Option<ConnectionFailure> + Send + 'static,
+        connector: Option<Connector>,
+    ) -> Arc<Self> {
+        let client = Arc::new(WindowClient {
+            writer: Mutex::new(Some(Box::new(writer))),
+            shortcut: Mutex::new(None),
+            streams: Mutex::default(),
+            asked_for_keyframe: Mutex::new(None),
+            began: Instant::now(),
+        });
+        let reading = Arc::clone(&client);
+        std::thread::spawn(move || {
+            let broken = read_all(reader, &observer, &reading, connector);
+            reading.shortcut.lock().unwrap().take();
+            let ended_here = reading.writer.lock().unwrap().take().is_none();
+            observer.disconnected(ConnectionFailure::at_end(ended_here, finish(), broken));
+        });
+        client
+    }
+
+    pub fn list(&self) -> io::Result<()> {
+        self.send(&ClientMessage::List)
+    }
+
+    /// Starts receiving `window`, replacing the one being received, if any.
+    pub fn open(&self, window: u32, options: CaptureOptions) -> io::Result<()> {
+        self.send(&ClientMessage::Open { window, options })
+    }
+
+    pub fn close_window(&self) -> io::Result<()> {
+        self.send(&ClientMessage::Close)
+    }
+
+    pub fn input(&self, event: InputEvent) -> io::Result<()> {
+        self.send(&ClientMessage::Input { event })
+    }
+
+    /// Ask for a frame a decoder can start from, after failing to decode some: nothing
+    /// built on what this side has will do. (Frames lost on the way are asked after here,
+    /// where a frame that mends will do.)
+    pub fn request_keyframe(&self) -> io::Result<()> {
+        self.send(&ClientMessage::Keyframe { mend: false })
+    }
+
+    /// Tell the host that frames were lost on the way and this side cannot go on from what
+    /// it has: a frame that mends will do. Said by itself when datagrams go missing; this
+    /// is for a client that finds out some other way, or that checks what a host answers.
+    pub fn lost_frames(&self) -> io::Result<()> {
+        self.send(&ClientMessage::Keyframe { mend: true })
+    }
+
+    /// Tell the host that the frame carrying `timestamp_us` has been shown. This is what the
+    /// host paces the stream by; without it the stream stays at a modest fixed rate.
+    pub fn shown(&self, timestamp_us: u64) -> io::Result<()> {
+        self.send(&ClientMessage::Shown { timestamp_us })
+    }
+
+    /// Ask for the record of the latest stream the host sent, to this client or to another,
+    /// or of the one `back` streams before it. The observer hears `report`; from a host
+    /// that keeps no records, nothing.
+    pub fn report(&self, back: u32) -> io::Result<()> {
+        self.send(&ClientMessage::Report { back })
+    }
+
+    /// Have the host pace its streams by `pacing`, carry its direct connections with
+    /// `transport`, or answer a loss with `repair`, from now until it is started again,
+    /// running ones included; without any, ask what it uses. The observer hears `chosen`;
+    /// from a host that does not know this it hears nothing.
+    pub fn choose(&self, pacing: Option<String>, transport: Option<String>, repair: Option<String>) -> io::Result<()> {
+        self.send(&ClientMessage::Choose {
+            pacing,
+            transport,
+            repair,
+        })
+    }
+
+    /// Ends the connection. The observer hears `disconnected(None)` once the host has let go.
+    pub fn disconnect(&self) {
+        self.shortcut.lock().unwrap().take();
+        self.writer.lock().unwrap().take();
+    }
+
+    /// The direct connection is gone: everything goes the first way again.
+    pub fn lost_shortcut(&self) {
+        self.shortcut.lock().unwrap().take();
+    }
+
+    /// Tells the host that a frame has arrived whole, and when by this side's clock.
+    /// `decoded`: it is handed on to be decoded, which a frame that builds on one that
+    /// never arrived is not.
+    fn tell_arrived(&self, timestamp_us: u64, decoded: bool) {
+        let at_us = self.began.elapsed().as_micros() as u64;
+        let _ = self.send(&ClientMessage::Arrived {
+            timestamp_us,
+            at_us,
+            decoded,
+        });
+    }
+
+    /// Something came of a datagram on the direct connection.
+    pub fn arrived(&self, arrival: Arrival, observer: &dyn WindowObserver) {
+        match arrival {
+            Arrival::Frame { stream, frame } => {
+                self.tell_arrived(frame.timestamp_us, true);
+                // Held while handing on, so that a window being announced on the other
+                // thread does not slip in between its frames.
+                let mut streams = self.streams.lock().unwrap();
+                if streams.current == Some(stream) {
+                    observer.frame(frame);
+                } else {
+                    if streams.held.len() >= MOST_HELD || streams.held.first().is_some_and(|(held, _)| *held != stream)
+                    {
+                        streams.held.clear();
+                    }
+                    streams.held.push((stream, frame));
+                }
+            }
+            // It got here, which is what the host paces by, though there is nothing to show.
+            Arrival::Unusable { timestamp_us, .. } => {
+                self.tell_arrived(timestamp_us, false);
+                let _ = self.shown(timestamp_us);
+            }
+            // What kind of loss the path has, for the host to keep on record.
+            Arrival::Incomplete {
+                timestamp_us,
+                received,
+                pieces,
+                gaps,
+            } => {
+                let _ = self.send(&ClientMessage::Incomplete {
+                    timestamp_us,
+                    received,
+                    pieces,
+                    gaps,
+                });
+            }
+            // How fast a probe's datagrams arrive is what the host sent them to find out.
+            Arrival::Probe { cluster, index, .. } => {
+                let _ = self.send(&ClientMessage::Probed {
+                    cluster,
+                    index,
+                    at_us: self.began.elapsed().as_micros().min(u128::from(u64::MAX)) as u64,
+                });
+            }
+            Arrival::Missing => {
+                let mut asked = self.asked_for_keyframe.lock().unwrap();
+                if asked.is_none_or(|when| when.elapsed() >= KEYFRAME_PATIENCE) {
+                    *asked = Some(Instant::now());
+                    drop(asked);
+                    // Lost on the way: a frame built on what did arrive will do.
+                    let _ = self.send(&ClientMessage::Keyframe { mend: true });
+                }
+            }
+        }
+    }
+
+    /// The app is being told that `stream` is what it is watching now.
+    fn announce(&self, stream: Option<u8>, observer: &dyn WindowObserver) {
+        let mut streams = self.streams.lock().unwrap();
+        streams.current = stream;
+        for (held, frame) in std::mem::take(&mut streams.held) {
+            if Some(held) == stream {
+                observer.frame(frame);
+            }
+        }
+    }
+
+    fn send(&self, message: &ClientMessage) -> io::Result<()> {
+        // What says how the stream is doing, and what the person does to the window, must
+        // not wait behind anything. The rest is rare and must not be lost.
+        if matches!(
+            message,
+            ClientMessage::Input { .. }
+                | ClientMessage::Shown { .. }
+                | ClientMessage::Keyframe { .. }
+                | ClientMessage::Arrived { .. }
+                | ClientMessage::Incomplete { .. }
+                | ClientMessage::Probed { .. }
+        ) && self
+            .shortcut
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|shortcut| shortcut.send(message))
+        {
+            return Ok(());
+        }
+        let mut writer = self.writer.lock().unwrap();
+        let Some(stream) = writer.as_mut() else {
+            return Err(io::Error::new(io::ErrorKind::NotConnected, "not connected"));
+        };
+        let sent = write_frame(stream, FRAME_CONTROL, &message.encode()).and_then(|()| stream.flush());
+        if sent.is_err() {
+            *writer = None;
+        }
+        sent
+    }
+}
+
+/// How long after a direct connection could not be made it is tried again: at first, and
+/// at most.
+const RETRY: Duration = Duration::from_secs(2);
+const RETRY_MOST: Duration = Duration::from_secs(30);
+
+/// Sees to it that there is a direct connection for as long as this side is connected:
+/// makes one, and another when that is lost.
+fn keep_shortcut(client: &Arc<WindowClient>, offer: &Offer, connector: &Connector, observer: &Arc<dyn WindowObserver>) {
+    let connected = || client.writer.lock().unwrap().is_some();
+    let mut wait = RETRY;
+    while connected() {
+        if client.shortcut.lock().unwrap().is_some() {
+            wait = RETRY;
+        } else if let Some(shortcut) = connector(offer.clone(), client, Arc::clone(observer)) {
+            // Not if this side hung up while that was going on.
+            if connected() {
+                *client.shortcut.lock().unwrap() = Some(shortcut);
+            }
+            wait = RETRY;
+        } else {
+            wait = (wait * 2).min(RETRY_MOST);
+        }
+        // In short steps, so as not to outlast the connection by much.
+        let until = Instant::now() + wait;
+        while connected() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(250));
+        }
+    }
+}
+
+/// Returns why reading stopped, when it was not a clean end.
+fn read_all(
+    mut reader: impl Read,
+    observer: &Arc<dyn WindowObserver>,
+    client: &Arc<WindowClient>,
+    connector: Option<Connector>,
+) -> Option<String> {
+    loop {
+        match read_frame(&mut reader) {
+            Ok(Some((FRAME_VIDEO, payload))) => {
+                if let Some(frame) = VideoFrame::decode(payload) {
+                    // This way nothing is lost: what the host sends it sends in order,
+                    // and after leaving frames out it goes on from one that can be.
+                    client.tell_arrived(frame.timestamp_us, true);
+                    observer.frame(frame);
+                }
+            }
+            Ok(Some((FRAME_CONTROL, payload))) => match ServerMessage::decode(&payload) {
+                Some(ServerMessage::Hello { hostname, .. }) => observer.connected(hostname),
+                Some(ServerMessage::Windows { windows }) => observer.windows(windows),
+                Some(ServerMessage::Opened {
+                    window,
+                    width,
+                    height,
+                    codec,
+                    stream,
+                }) => {
+                    observer.opened(window, width, height, codec);
+                    client.announce(stream, observer.as_ref());
+                }
+                Some(ServerMessage::Closed { reason }) => {
+                    client.announce(None, observer.as_ref());
+                    observer.closed(reason)
+                }
+                Some(ServerMessage::Direct {
+                    port,
+                    certificate,
+                    token,
+                }) => {
+                    if let Some(connector) = connector.clone() {
+                        let (client, observer) = (Arc::clone(client), Arc::clone(observer));
+                        let offer = Offer {
+                            port,
+                            certificate,
+                            token,
+                        };
+                        std::thread::spawn(move || keep_shortcut(&client, &offer, &connector, &observer));
+                    }
+                }
+                Some(ServerMessage::Error { message }) => observer.failed(message),
+                Some(ServerMessage::Stats {
+                    steady,
+                    delay_ms,
+                    bitrate,
+                    sent_bitrate,
+                    frames_per_second,
+                }) => observer.stats(steady, delay_ms, bitrate, sent_bitrate, frames_per_second),
+                Some(ServerMessage::Report { record }) => observer.report(record),
+                Some(ServerMessage::Chosen {
+                    pacing,
+                    transport,
+                    repair,
+                    problem,
+                }) => observer.chosen(pacing, transport, repair, problem),
+                None => {}
+            },
+            Ok(Some(_)) => {}
+            Ok(None) => return None,
+            Err(error) => return Some(format!("the connection broke: {error}")),
+        }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use std::os::unix::net::UnixStream;
+    use std::sync::mpsc::{Receiver, Sender, channel};
+    use std::time::Duration;
+
+    use super::*;
+
+    /// Turns callbacks into a list of things that happened, for tests to read in order.
+    struct Recorder(Mutex<Sender<String>>);
+
+    impl Recorder {
+        fn new() -> (Arc<Self>, Receiver<String>) {
+            let (sender, receiver) = channel();
+            (Arc::new(Recorder(Mutex::new(sender))), receiver)
+        }
+
+        fn note(&self, what: String) {
+            let _ = self.0.lock().unwrap().send(what);
+        }
+    }
+
+    impl WindowObserver for Recorder {
+        fn connected(&self, hostname: Option<String>) {
+            self.note(format!("connected {hostname:?}"));
+        }
+        fn windows(&self, windows: Vec<WindowInfo>) {
+            self.note(format!(
+                "windows {:?}",
+                windows.iter().map(|window| window.id).collect::<Vec<_>>()
+            ));
+        }
+        fn opened(&self, window: u32, width: u32, height: u32, codec: String) {
+            self.note(format!("opened {window} {width}x{height} {codec}"));
+        }
+        fn frame(&self, frame: VideoFrame) {
+            self.note(format!(
+                "frame {} key={} {} bytes",
+                frame.timestamp_us,
+                frame.keyframe,
+                frame.data.len()
+            ));
+        }
+        fn closed(&self, reason: String) {
+            self.note(format!("closed {reason}"));
+        }
+        fn failed(&self, message: String) {
+            self.note(format!("failed {message}"));
+        }
+        fn disconnected(&self, failure: Option<ConnectionFailure>) {
+            let reason = failure.map(|failure| failure.message);
+            self.note(format!("disconnected {reason:?}"));
+        }
+        fn chosen(&self, pacing: String, transport: Option<String>, repair: Option<String>, problem: Option<String>) {
+            self.note(format!("chosen {pacing} {transport:?} {repair:?} {problem:?}"));
+        }
+        fn report(&self, record: Option<String>) {
+            self.note(format!("report {record:?}"));
+        }
+    }
+
+    /// The host's end of a connection, driven by hand.
+    struct Host(UnixStream);
+
+    impl Host {
+        fn says(&mut self, message: ServerMessage) {
+            write_frame(&mut self.0, FRAME_CONTROL, &message.encode()).unwrap();
+        }
+
+        fn hears(&mut self) -> ClientMessage {
+            let (kind, payload) = read_frame(&mut self.0).unwrap().expect("a message");
+            assert_eq!(kind, FRAME_CONTROL);
+            ClientMessage::decode(&payload).expect("a known message")
+        }
+    }
+
+    /// The sending half of a socket: closes its direction when dropped, as a pipe would.
+    struct SendingHalf(UnixStream);
+
+    impl Write for SendingHalf {
+        fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
+            self.0.write(buffer)
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            self.0.flush()
+        }
+    }
+
+    impl Drop for SendingHalf {
+        fn drop(&mut self) {
+            let _ = self.0.shutdown(std::net::Shutdown::Write);
+        }
+    }
+
+    fn connect() -> (Arc<WindowClient>, Host, Receiver<String>) {
+        let (ours, theirs) = UnixStream::pair().unwrap();
+        theirs.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let (recorder, events) = Recorder::new();
+        let client = WindowClient::over(ours.try_clone().unwrap(), SendingHalf(ours), recorder, || None, None);
+        (client, Host(theirs), events)
+    }
+
+    fn next(events: &Receiver<String>) -> String {
+        events
+            .recv_timeout(Duration::from_secs(5))
+            .expect("an event within the timeout")
+    }
+
+    #[test]
+    fn reports_what_the_host_says_in_order() {
+        let (client, mut host, events) = connect();
+        host.says(ServerMessage::Hello {
+            version: 1,
+            hostname: Some("pro".into()),
+        });
+        assert_eq!(next(&events), r#"connected Some("pro")"#);
+
+        client.list().unwrap();
+        assert_eq!(host.hears(), ClientMessage::List);
+        host.says(ServerMessage::Windows {
+            windows: vec![WindowInfo {
+                id: 7,
+                title: "t".into(),
+                app: "a".into(),
+                width: 1,
+                height: 1,
+                kind: Default::default(),
+            }],
+        });
+        assert_eq!(next(&events), "windows [7]");
+
+        client
+            .open(
+                7,
+                CaptureOptions {
+                    max_width: Some(1280),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            host.hears(),
+            ClientMessage::Open {
+                window: 7,
+                options: CaptureOptions {
+                    max_width: Some(1280),
+                    ..Default::default()
+                }
+            }
+        );
+        host.says(ServerMessage::Opened {
+            window: 7,
+            width: 1280,
+            height: 800,
+            codec: "h264".into(),
+            stream: None,
+        });
+        let frame = VideoFrame {
+            keyframe: true,
+            mends: false,
+            timestamp_us: 5,
+            data: vec![1, 2, 3],
+        };
+        write_frame(&mut host.0, FRAME_VIDEO, &frame.encode()).unwrap();
+        host.says(ServerMessage::Error { message: "nope".into() });
+        host.says(ServerMessage::Closed { reason: "gone".into() });
+        assert_eq!(next(&events), "opened 7 1280x800 h264");
+        assert_eq!(next(&events), "frame 5 key=true 3 bytes");
+        assert_eq!(next(&events), "failed nope");
+        assert_eq!(next(&events), "closed gone");
+    }
+
+    #[test]
+    fn sends_input_and_requests() {
+        let (client, mut host, _events) = connect();
+        client
+            .input(InputEvent::Scroll {
+                x: 0.5,
+                y: 0.5,
+                dx: 0.0,
+                dy: -12.0,
+            })
+            .unwrap();
+        client.request_keyframe().unwrap();
+        client.close_window().unwrap();
+        assert_eq!(
+            host.hears(),
+            ClientMessage::Input {
+                event: InputEvent::Scroll {
+                    x: 0.5,
+                    y: 0.5,
+                    dx: 0.0,
+                    dy: -12.0
+                }
+            }
+        );
+        assert_eq!(host.hears(), ClientMessage::Keyframe { mend: false });
+        assert_eq!(host.hears(), ClientMessage::Close);
+    }
+
+    #[test]
+    fn says_what_it_hands_on_to_be_decoded_and_asks_to_be_mended_after_a_loss() {
+        let (client, mut host, _events) = connect();
+        let (recorder, _) = Recorder::new();
+        let frame = |timestamp_us| VideoFrame {
+            keyframe: timestamp_us == 1,
+            mends: false,
+            timestamp_us,
+            data: vec![1],
+        };
+        let arrived = |host: &mut Host| match host.hears() {
+            ClientMessage::Arrived {
+                timestamp_us, decoded, ..
+            } => (timestamp_us, decoded),
+            other => panic!("expected word of an arrival, heard {other:?}"),
+        };
+        // A frame that can be decoded is said to be one frames after it may build on.
+        client.arrived(
+            Arrival::Frame {
+                stream: 0,
+                frame: frame(1),
+            },
+            recorder.as_ref(),
+        );
+        assert_eq!(arrived(&mut host), (1, true));
+        // Frames are missing: a frame that mends is asked for, once for the while one takes
+        // to come, and what builds on the missing ones arrived but is not decoded.
+        client.arrived(Arrival::Missing, recorder.as_ref());
+        client.arrived(Arrival::Missing, recorder.as_ref());
+        assert_eq!(host.hears(), ClientMessage::Keyframe { mend: true });
+        client.arrived(
+            Arrival::Unusable {
+                stream: 0,
+                timestamp_us: 3,
+            },
+            recorder.as_ref(),
+        );
+        assert_eq!(arrived(&mut host), (3, false));
+        assert_eq!(host.hears(), ClientMessage::Shown { timestamp_us: 3 });
+        // A decoder that can make nothing of what it was given asks for a keyframe and no less.
+        client.request_keyframe().unwrap();
+        assert_eq!(host.hears(), ClientMessage::Keyframe { mend: false });
+    }
+
+    #[test]
+    fn tells_the_host_how_much_of_a_frame_arrived_when_not_all_of_it_did() {
+        let (client, mut host, _events) = connect();
+        let (recorder, _) = Recorder::new();
+        client.arrived(
+            Arrival::Incomplete {
+                timestamp_us: Some(5),
+                received: 2,
+                pieces: 3,
+                gaps: vec![(1, 1)],
+            },
+            recorder.as_ref(),
+        );
+        assert_eq!(
+            host.hears(),
+            ClientMessage::Incomplete {
+                timestamp_us: Some(5),
+                received: 2,
+                pieces: 3,
+                gaps: vec![(1, 1)],
+            }
+        );
+    }
+
+    #[test]
+    fn asks_for_a_record_and_hands_on_what_comes() {
+        let (client, mut host, events) = connect();
+        client.report(1).unwrap();
+        assert_eq!(host.hears(), ClientMessage::Report { back: 1 });
+        host.says(ServerMessage::Report {
+            record: Some("a record".into()),
+        });
+        host.says(ServerMessage::Report { record: None });
+        assert_eq!(next(&events), r#"report Some("a record")"#);
+        assert_eq!(next(&events), "report None");
+
+        client
+            .choose(
+                Some("gcc".to_string()),
+                Some("none".to_string()),
+                Some("ltr".to_string()),
+            )
+            .unwrap();
+        assert_eq!(
+            host.hears(),
+            ClientMessage::Choose {
+                pacing: Some("gcc".to_string()),
+                transport: Some("none".to_string()),
+                repair: Some("ltr".to_string()),
+            }
+        );
+        host.says(ServerMessage::Chosen {
+            pacing: "gcc".to_string(),
+            transport: Some("none".to_string()),
+            repair: Some("ltr".to_string()),
+            problem: None,
+        });
+        assert_eq!(next(&events), r#"chosen gcc Some("none") Some("ltr") None"#);
+    }
+
+    #[test]
+    fn ignores_what_it_does_not_understand() {
+        let (_client, mut host, events) = connect();
+        write_frame(&mut host.0, FRAME_CONTROL, br#"{"type":"from-the-future"}"#).unwrap();
+        write_frame(&mut host.0, 99, b"a frame kind from the future").unwrap();
+        host.says(ServerMessage::Closed {
+            reason: "still listening".into(),
+        });
+        assert_eq!(next(&events), "closed still listening");
+    }
+
+    #[test]
+    fn a_transport_diagnosis_takes_precedence_over_a_truncated_frame() {
+        let (recorder, events) = Recorder::new();
+        let truncated = io::Cursor::new([0, 0]);
+        let _client = WindowClient::over(
+            truncated,
+            io::sink(),
+            recorder,
+            || {
+                Some(ConnectionFailure {
+                    kind: ConnectionFailureKind::Transport,
+                    message: "transport stopped".into(),
+                })
+            },
+            None,
+        );
+        assert_eq!(next(&events), r#"disconnected Some("transport stopped")"#);
+    }
+
+    #[test]
+    fn failure_carries_the_source_even_when_the_text_is_ambiguous() {
+        let clean = ConnectionFailure::at_end(false, None, None).unwrap();
+        assert_eq!(clean.kind, ConnectionFailureKind::HostClosed);
+        let broken = ConnectionFailure::at_end(false, None, Some(clean.message.clone())).unwrap();
+        assert_eq!(broken.kind, ConnectionFailureKind::ChannelRead);
+        let helper = ConnectionFailure {
+            kind: ConnectionFailureKind::HelperUnavailable,
+            message: clean.message,
+        };
+        assert_eq!(
+            ConnectionFailure::at_end(false, Some(helper.clone()), Some(broken.message.clone())),
+            Some(helper.clone())
+        );
+        assert_eq!(
+            ConnectionFailure::at_end(true, Some(helper), Some(broken.message)),
+            None
+        );
+    }
+
+    #[test]
+    fn says_who_ended_the_connection() {
+        let (client, host, events) = connect();
+        drop(host);
+        assert_eq!(next(&events), r#"disconnected Some("the host closed the connection")"#);
+        assert!(client.list().is_err());
+
+        let (client, mut host, events) = connect();
+        client.disconnect();
+        assert!(
+            read_frame(&mut host.0).unwrap().is_none(),
+            "the host sees the channel close"
+        );
+        drop(host);
+        assert_eq!(next(&events), "disconnected None");
+    }
+}

@@ -1,0 +1,59 @@
+//! Runs a clean-up action when the process is asked to stop.
+
+use std::ffi::c_void;
+use std::sync::atomic::{AtomicI32, Ordering};
+
+static WAKE_PIPE: AtomicI32 = AtomicI32::new(-1);
+
+/// Only what is allowed inside a signal handler: one `write` to a pipe.
+extern "C" fn notify(signal: libc::c_int) {
+    let fd = WAKE_PIPE.load(Ordering::Relaxed);
+    if fd >= 0 {
+        let byte = signal as u8;
+        // SAFETY: `write` is async-signal-safe and `byte` outlives the call.
+        unsafe { libc::write(fd, (&raw const byte).cast::<c_void>(), 1) };
+    }
+}
+
+/// Calls `action` with the signal number on SIGINT or SIGTERM, from an ordinary thread.
+///
+/// The signals get handlers, not "ignore": handlers are reset in child processes, so the
+/// `ssh` this program starts keeps its normal behaviour.
+pub fn on_termination(action: impl FnOnce(i32) + Send + 'static) {
+    let mut ends = [0 as libc::c_int; 2];
+    // SAFETY: `ends` has room for the two descriptors.
+    if unsafe { libc::pipe(ends.as_mut_ptr()) } != 0 {
+        return;
+    }
+    for fd in ends {
+        // SAFETY: `fd` was just returned by `pipe`. Children must not inherit either end.
+        unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) };
+    }
+    WAKE_PIPE.store(ends[1], Ordering::Relaxed);
+
+    for signal in [libc::SIGINT, libc::SIGTERM] {
+        // SAFETY: the structure is fully initialised before use, and `notify` is a valid handler.
+        unsafe {
+            let mut handler: libc::sigaction = std::mem::zeroed();
+            handler.sa_sigaction = notify as extern "C" fn(libc::c_int) as usize;
+            handler.sa_flags = libc::SA_RESTART;
+            libc::sigemptyset(&mut handler.sa_mask);
+            libc::sigaction(signal, &handler, std::ptr::null_mut());
+        }
+    }
+
+    std::thread::spawn(move || {
+        let mut byte = 0u8;
+        loop {
+            // SAFETY: `byte` is writable for one byte.
+            let read = unsafe { libc::read(ends[0], (&raw mut byte).cast::<c_void>(), 1) };
+            if read == 1 {
+                return action(i32::from(byte));
+            }
+            if read < 0 && std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
+                continue;
+            }
+            return;
+        }
+    });
+}

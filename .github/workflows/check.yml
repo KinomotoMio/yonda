@@ -1,0 +1,74 @@
+# What a change has to pass, run for every push to main and every pull request: the same
+# `make check` a contributor runs before committing, and the Swift side built and tested.
+# What it cannot run is `make check-all`'s end-to-end part, which starts an SSH server and
+# the app on the machine it runs on; run that on a Mac before a change that touches it.
+name: check
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  rust:
+    name: make check
+    # Apple silicon, macOS 26. The Rust that comes with the image is used, with its
+    # rustfmt and clippy: a lint that a newer Rust adds shows here first.
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      # So that the core is also built for a platform with no adapter and for one with
+      # no operating system, which make check skips where the targets are missing.
+      - run: rustup target add x86_64-pc-windows-msvc wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - run: make check
+
+  apple:
+    name: Swift build and tests
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: Swatinem/rust-cache@v2
+      - name: Bindings between the core and Swift
+        run: ./Scripts/build-apple.sh --bindings-only
+      - name: Swift module boundaries
+        run: ./Scripts/check-darwin.py
+      - name: Build
+        run: swift build --package-path platforms/darwin
+      # Give each test exclusive use of the runner's VideoToolbox encoder.
+      - name: Test
+        timeout-minutes: 3
+        run: |
+          sw_vers
+          xcodebuild -version
+          swift --version
+          swift test --package-path platforms/darwin --no-parallel &
+          tests=$!
+
+          # SwiftPM can buffer test output until its helper exits. Capture both
+          # stacks while they are still available, before Actions stops the step.
+          for second in {1..60}; do
+            kill -0 "$tests" 2>/dev/null || break
+            sleep 1
+          done
+          if kill -0 "$tests" 2>/dev/null; then
+            echo "::warning::Swift tests still running after a minute"
+            for pid in "$tests" $(pgrep -P "$tests"); do
+              report="$RUNNER_TEMP/sample-$pid.txt"
+              if sample "$pid" 1 10 -file "$report"; then
+                sed '/Binary Images:/q' "$report" | sed -n '1,300p'
+              fi
+            done
+          fi
+          wait "$tests"

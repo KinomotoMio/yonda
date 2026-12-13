@@ -1,0 +1,13 @@
+[package]
+name = "yonda-unix"
+description = "Yonda on macOS and Linux: what the core needs from the system, and a host and a client assembled from it."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+yonda-protocol.workspace = true
+yonda-host.workspace = true
+yonda-client.workspace = true
+yonda-direct.workspace = true
+libc.workspace = true

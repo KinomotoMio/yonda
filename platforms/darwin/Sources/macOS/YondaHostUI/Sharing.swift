@@ -1,0 +1,142 @@
+import SwiftUI
+import YondaCore
+import YondaHostKit
+
+/// Settings: whether this Mac's windows can be seen and controlled from elsewhere, and
+/// whether macOS allows it.
+package struct SharingSettings: View {
+    private let sharing: HostService
+
+    package init(sharing: HostService) {
+        self.sharing = sharing
+    }
+
+    private var isOn: Binding<Bool> {
+        Binding(get: { sharing.isSharing }, set: sharing.setSharing)
+    }
+
+    package var body: some View {
+        Form {
+            Section {
+                Toggle(isOn: isOn) {
+                    Text("Share this Mac’s windows")
+                    Text("Other devices that can sign in to this Mac with ssh can see and control its windows with Yonda.")
+                }
+                if let problem = sharing.problem {
+                    Label(problem, systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(.secondary)
+                }
+            }
+            Section {
+                PermissionRow(
+                    title: "Screen & System Audio Recording", purpose: "To show this Mac’s windows.",
+                    granted: sharing.canSeeScreen, request: sharing.requestScreenRecording)
+                PermissionRow(
+                    title: "Accessibility", purpose: "To click and type in them.",
+                    granted: sharing.canControl, request: sharing.requestAccessibility)
+            } header: {
+                Text("Permissions")
+            } footer: {
+                Text("macOS asks for these once. A change to Screen & System Audio Recording takes effect when Yonda is reopened.")
+            }
+            Section {
+                LabeledContent("Version", value: coreVersion())
+            }
+        }
+        .formStyle(.grouped)
+        .frame(width: 520)
+        .fixedSize(horizontal: false, vertical: true)
+        .task {
+            // The answer changes in System Settings, not here, so keep looking while shown.
+            while !Task.isCancelled {
+                sharing.refreshPermissions()
+                try? await Task.sleep(for: .seconds(2))
+            }
+        }
+    }
+}
+
+private struct PermissionRow: View {
+    let title: String
+    let purpose: String
+    let granted: Bool
+    let request: () -> Void
+
+    var body: some View {
+        LabeledContent {
+            if granted {
+                Label("Allowed", systemImage: "checkmark.circle.fill")
+                    .foregroundStyle(.green)
+            } else {
+                Button("Allow…", action: request)
+            }
+        } label: {
+            Text(title)
+            Text(purpose)
+        }
+    }
+}
+
+/// The bottom of the sidebar: whether this Mac is shared, and the way to the switch.
+package struct SharingFooter: View {
+    private let sharing: HostService
+
+    package init(sharing: HostService) {
+        self.sharing = sharing
+    }
+
+    private var needsAttention: Bool {
+        sharing.isSharing && !(sharing.canSeeScreen && sharing.canControl)
+    }
+
+    package var body: some View {
+        SettingsLink {
+            HStack(spacing: 8) {
+                Image(systemName: needsAttention ? "exclamationmark.triangle.fill" : "rectangle.on.rectangle")
+                    .foregroundStyle(needsAttention ? AnyShapeStyle(.yellow) : AnyShapeStyle(sharing.isSharing ? .green : .secondary))
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("This Mac")
+                    Text(needsAttention ? "Sharing needs permission" : sharing.isSharing ? "Sharing its windows" : "Not shared")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .help("Choose whether other devices can see this Mac’s windows")
+    }
+}
+
+/// The menu bar item shown while this Mac is shared.
+package struct SharingMenu: View {
+    private let sharing: HostService
+    private let windowID: String
+    private let quit: () -> Void
+    @Environment(\.openWindow) private var openWindow
+
+    package init(sharing: HostService, windowID: String, quit: @escaping () -> Void) {
+        self.sharing = sharing
+        self.windowID = windowID
+        self.quit = quit
+    }
+
+    package var body: some View {
+        Text("Sharing this Mac’s windows")
+        if !(sharing.canSeeScreen && sharing.canControl) {
+            SettingsLink { Text("Permission needed…") }
+        }
+        Divider()
+        Button("Open Yonda") {
+            openWindow(id: windowID)
+            NSApp.activate()
+        }
+        SettingsLink { Text("Settings…") }
+        Divider()
+        Button("Stop Sharing") { sharing.setSharing(false) }
+        Button("Quit Yonda", action: quit)
+    }
+}

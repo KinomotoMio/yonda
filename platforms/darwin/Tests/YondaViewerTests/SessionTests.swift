@@ -1,0 +1,241 @@
+import Foundation
+import Synchronization
+import Testing
+import YondaCore
+import YondaSupport
+@testable import YondaViewerKit
+
+/// Exercise the same observer and handle handoff as SSH, with explicit
+/// control of the order in which attempts and requests complete.
+private final class TestConnection: WindowConnectionProtocol {
+    struct Calls {
+        var disconnected = false
+        var lists = 0
+        var opened = [UInt32]()
+        var closes = 0
+        var rejectOpen = false
+    }
+    let calls = Mutex(Calls())
+    var recorded: Calls { calls.withLock { $0 } }
+    func disconnect() { calls.withLock { $0.disconnected = true } }
+    func list() { calls.withLock { $0.lists += 1 } }
+    func open(window: UInt32, options: CaptureOptions) throws {
+        try calls.withLock {
+            if $0.rejectOpen { throw YondaError.Failed(message: "write failed") }
+            $0.opened.append(window)
+        }
+    }
+    func closeWindow() { calls.withLock { $0.closes += 1 } }
+    func input(event: InputEvent) {}
+    func shown(timestampUs: UInt64) {}
+    func requestKeyframe() {}
+}
+
+/// A callback travels through the listener's serial queue and then the main
+/// queue. Wait for both without sleeping or relying on a real SSH connection.
+private func flush(_ listener: Listener) async {
+    await withCheckedContinuation { done in
+        listener.events.async {
+            DispatchQueue.main.async { done.resume() }
+        }
+    }
+}
+
+@MainActor
+@Suite struct SessionTests {
+    @Test func aLateHandleAndItsQueuedCallbacksCannotReplaceANewerAttempt() async throws {
+        let session = Session(arguments: Arguments(["--host", "1"]))
+        let old = try #require(session.beginConnection())
+        old.connected(hostname: "1")
+        old.failed(message: "stale")
+        let current = try #require(session.beginConnection())
+        current.connected(hostname: "2")
+        #expect(session.phase == .connecting)
+        let active = TestConnection()
+        session.finishConnection(.success(active), for: current)
+        await flush(current)
+        #expect(session.phase == .connected)
+        #expect(active.recorded.lists == 1)
+        let obsolete = TestConnection()
+        session.finishConnection(.success(obsolete), for: old)
+        old.disconnected(failure: ConnectionFailure(kind: .hostClosed, message: "late"))
+        await flush(old)
+        session.connected(attempt: old.attempt, hostname: "1")
+        #expect(active.recorded.lists == 1)
+        #expect(obsolete.recorded.disconnected)
+        #expect(!active.recorded.disconnected)
+        #expect(session.hostname == "2")
+        #expect(session.problem == nil)
+        #expect(session.phase == .connected)
+        session.disconnect()
+        #expect(active.recorded.disconnected)
+    }
+
+    @Test func cancellationSuppressesLateErrorsButCurrentErrorsAreReported() async throws {
+        let session = Session(arguments: Arguments(["--host", "  "]))
+        #expect(session.beginConnection() == nil)
+        session.host = " 1 "
+        let old = try #require(session.beginConnection())
+        #expect(session.host == "1")
+        session.disconnect()
+        session.finishConnection(.failure(YondaError.Failed(message: "obsolete")), for: old)
+        await flush(old)
+        #expect(session.phase == .idle)
+        #expect(session.problem == nil)
+        let current = try #require(session.beginConnection())
+        session.finishConnection(.failure(YondaError.Failed(message: "current")), for: current)
+        await flush(current)
+        #expect(session.phase == .idle)
+        #expect(session.problem == "current")
+    }
+
+    @Test func selectionTracksWhatWasSentAndWhatTheHostOpened() async throws {
+        let session = Session(arguments: Arguments(["--host", "1"]))
+        let listener = try #require(session.beginConnection())
+        listener.connected(hostname: nil)
+        let connection = TestConnection()
+        session.finishConnection(.success(connection), for: listener)
+        await flush(listener)
+        session.open(1)
+        session.open(1)
+        #expect(session.opening == 1)
+        #expect(session.selection == 1)
+        #expect(session.openWindow == nil)
+        listener.opened(window: 1, width: 1280, height: 960, codec: "h264")
+        await flush(listener)
+        session.open(1)
+        connection.calls.withLock { $0.rejectOpen = true }
+        session.open(2)
+        #expect(session.opening == nil)
+        #expect(session.problem == "write failed")
+        #expect(session.selection == 1)
+        connection.calls.withLock { $0.rejectOpen = false }
+        session.open(2)
+        #expect(session.problem == nil)
+        #expect(session.opening == 2)
+        #expect(session.openWindow == 1)
+        #expect(session.selection == 1)
+        #expect(connection.recorded.opened == [1, 2])
+        listener.closed(reason: "closed")
+        await flush(listener)
+        #expect(session.openWindow == nil)
+        #expect(session.opening == 2)
+        #expect(session.selection == 2)
+        session.closeWindow()
+        #expect(session.selection == nil)
+        #expect(session.opening == nil)
+        #expect(connection.recorded.closes == 1)
+        session.disconnect()
+    }
+
+    private func startedSession() throws -> (Session, Listener) {
+        let session = Session(arguments: Arguments(["--host", "1"]))
+        let listener = try #require(session.beginConnection())
+        session.finishConnection(.success(TestConnection()), for: listener)
+        return (session, listener)
+    }
+
+    @Test func closingAStreamLeavesTheConnectionAndWindowListUsable() async throws {
+        let (session, listener) = try startedSession()
+        let window = WindowInfo(id: 4, title: "Editor", app: "Example", width: 640, height: 480, kind: .window)
+        listener.connected(hostname: nil)
+        listener.windows(windows: [window])
+        listener.opened(window: 4, width: 1280, height: 960, codec: "h264")
+        listener.stats(steady: true, delayMs: 15, bitrate: 4000, sentBitrate: 2000, framesPerSecond: 20)
+        await flush(listener)
+        #expect(session.phase == .connected)
+        #expect(session.openWindowInfo == window)
+        #expect(session.pictureSize == CGSize(width: 1280, height: 960))
+        #expect(session.stats?.framesPerSecond == 20)
+        #expect(listener.activity().steady)
+
+        listener.failed(message: "unavailable")
+        await flush(listener)
+        #expect(session.openWindow == 4)
+        #expect(session.problem == "unavailable")
+        session.dismissProblem()
+        listener.closed(reason: "closed")
+        await flush(listener)
+        #expect(session.phase == .connected)
+        #expect(session.windows == [window])
+        #expect(session.openWindow == nil)
+        #expect(session.pictureSize == nil)
+        #expect(session.stats == nil)
+        #expect(session.problem == nil)
+
+        listener.disconnected(failure: ConnectionFailure(kind: .transport, message: "gone"))
+        await flush(listener)
+        #expect(session.phase == .idle)
+        #expect(session.windows.isEmpty)
+        #expect(session.problem == "gone")
+        #expect(session.connectionFailure?.kind == .transport)
+        session.dismissProblem()
+        #expect(session.connectionFailure == nil)
+        #expect(session.problem == nil)
+    }
+
+    @Test func aMissingHelperAndASshFailureCanHaveTheSameMessage() async throws {
+        for kind in [ConnectionFailureKind.helperUnavailable, .transport, .channelRead, .hostClosed] {
+            let (session, listener) = try startedSession()
+            listener.disconnected(failure: ConnectionFailure(kind: kind, message: "stopped"))
+            await flush(listener)
+            #expect(session.connectionFailure?.kind == kind)
+            #expect(session.problem == "stopped")
+            let next = try #require(session.beginConnection())
+            #expect(session.connectionFailure == nil)
+            #expect(session.problem == nil)
+            session.finishConnection(.success(TestConnection()), for: next)
+            next.disconnected(failure: nil)
+            await flush(next)
+            #expect(session.problem == nil)
+            #expect(session.phase == .idle)
+        }
+    }
+
+    @Test func aHostWithoutPeriodicFeedbackCanBeQuiet() async throws {
+        let (session, listener) = try startedSession()
+        #expect(session.phase == .connecting)
+        #expect(!listener.activity().steady)
+        listener.stats(steady: false, delayMs: 0, bitrate: 0, sentBitrate: 0, framesPerSecond: 0)
+        await flush(listener)
+        #expect(!listener.activity().steady)
+    }
+
+    @Test func silenceNeedsAnOpenPictureAndPeriodicFeedback() async throws {
+        let (session, listener) = try startedSession()
+        listener.connected(hostname: nil)
+        await flush(listener)
+        session.updateSilence(steady: true, elapsed: 10)
+        #expect(session.silentSeconds == nil)
+        listener.opened(window: 4, width: 640, height: 480, codec: "h264")
+        await flush(listener)
+        session.updateSilence(steady: false, elapsed: 60)
+        #expect(session.silentSeconds == nil)
+        session.updateSilence(steady: true, elapsed: 2.499)
+        #expect(session.silentSeconds == nil)
+        session.updateSilence(steady: true, elapsed: 2.5)
+        #expect(session.silentSeconds == 2)
+        session.updateSilence(steady: true, elapsed: 3.9)
+        #expect(session.silentSeconds == 3)
+        session.updateSilence(steady: true, elapsed: 0.1)
+        #expect(session.silentSeconds == nil)
+        session.updateSilence(steady: true, elapsed: 7)
+        listener.closed(reason: "closed")
+        await flush(listener)
+        session.updateSilence(steady: true, elapsed: 8)
+        #expect(session.silentSeconds == nil)
+    }
+
+    @Test func unsupportedVideoAndUnexpectedClosureRemainVisible() async throws {
+        let (session, listener) = try startedSession()
+        listener.connected(hostname: nil)
+        listener.opened(window: 4, width: 640, height: 480, codec: "unknown")
+        await flush(listener)
+        #expect(session.openWindow == nil)
+        #expect(session.problem == "This host sends unknown pictures, which this app cannot show.")
+        listener.closed(reason: "window disappeared")
+        await flush(listener)
+        #expect(session.problem == "The window's stream ended: window disappeared")
+        #expect(session.phase == .connected)
+    }
+}

@@ -1,0 +1,9 @@
+[package]
+name = "yonda-host"
+description = "What a Yonda host decides and offers to clients, the same on every platform."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+yonda-protocol.workspace = true

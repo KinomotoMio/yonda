@@ -1,0 +1,243 @@
+# Yonda
+
+**Step away. Stay in the loop.**
+
+Leave your terminal, coding agent and dev servers running on one Mac (the
+**host**). From another Mac (the **client**), use Yonda to try a live preview
+through a forwarded port on `localhost`, open the agent's window to give
+feedback, or drop a file into your remote workspace. Your development
+environment stays on the host.
+
+[Vision](docs/vision.md) · [Build and install](#install) · [Connect](#connect) · [CLI](#terminal-workflows) · [Contribute](CONTRIBUTING.md) · [License](#license)
+
+## Install
+
+On **Apple silicon with macOS 26 or later**, run this on each Mac and choose
+a component. The prebuilt packages need neither Rust nor Xcode.
+
+```bash
+curl -fsSL https://yonda.dev/install | bash
+```
+
+**The v0.1.0 packages are ad hoc signed and have no Apple notarization
+ticket.** macOS may block a download. You can [review the installer](https://yonda.dev/install),
+[download the ZIPs](https://yonda.dev/releases) or build from source below.
+The installer checks the archive against its embedded SHA-256 digest before
+extracting it. It runs as your user and leaves macOS security settings alone.
+
+| Option | What to run after installation |
+|---|---|
+| `--app` | Open `~/Applications/Yonda.app` to share and view windows. Includes the CLI. |
+| `--host` | Run `~/.local/bin/YondaHost` to share from Terminal. Includes the CLI. |
+| `--viewer` | Open `~/Applications/YondaViewer.app` to control another Mac. |
+| `--cli` | Run `~/.local/bin/yonda version` for the command line only. |
+
+For a first connection, choose the full app on both Macs and follow
+[Connect](#connect). To skip the menu, pass a component flag.
+
+```bash
+curl -fsSL https://yonda.dev/install | bash -s -- --cli
+export PATH="$HOME/.local/bin:$PATH"
+yonda version
+```
+
+Quit the component before updating. Repeat the same command to upgrade or
+append `--uninstall` to remove the selected component and keep your settings.
+The app, host and CLI share one command path. Uninstall the previous provider
+before switching. The installer stops if it finds a conflicting file or link.
+Check `type -a yonda` for older copies elsewhere on your PATH.
+
+## Build from source
+
+With the prerequisites below, append `--from-source` to a component flag to
+build the same release locally. To work from a checkout instead, copy the
+repository URL from **Code** on GitHub and replace `<repository-url>`.
+
+```bash
+git clone --depth 1 --branch v0.1.0 <repository-url> yonda
+cd yonda
+```
+
+### Terminal only
+
+For port mirroring and file transfer, install a current stable Rust toolchain
+and the Xcode Command Line Tools. The CLI uses Cargo and the system linker.
+You can skip the full Xcode and Swift build.
+
+```bash
+make cli
+export PATH="$PWD/build:$PATH"
+yonda version
+```
+
+This adds the CLI to the current shell. File drop only needs the CLI on the
+client. For port mirroring, also run `make cli` on the host and make the command
+available to noninteractive SSH sessions. If you have no existing installation,
+run these commands on the host from the repository root.
+
+```bash
+mkdir -p "$HOME/.local/bin"
+ln -s "$PWD/build/yonda" "$HOME/.local/bin/yonda"
+```
+
+Keep the checkout in place while using the symlink. Complete the first two
+steps in [Connect](#connect), then go to [Terminal workflows](#terminal-workflows).
+
+### Share and view windows
+
+Install stable Rust and full Xcode with Swift 6.2 and the macOS 26 SDK or
+later. Make sure `xcodebuild -version` reports the Xcode installation you
+intend to use. For a first connection, build the full app on both Macs.
+
+```bash
+make app
+open build
+```
+
+In Finder, move `Yonda.app` to `/Applications` or `~/Applications` and
+open it from there. The host's SSH session looks for the bundled helper in
+these locations. You can skip the separate CLI installation on both Macs.
+
+| Build target | Output | Use it for |
+|---|---|---|
+| `make app` | `build/Yonda.app` | Sharing and viewing, including the CLI |
+| `make viewer` | `build/YondaViewer.app` | Viewing and controlling another Mac |
+| `make host` | `build/YondaHost/` | [Sharing from Terminal](#standalone-host) with the included SSH helper |
+| `make cli` | `build/yonda` | Port mirroring, file transfer and diagnostics |
+
+Local builds use ad hoc signatures by default. After rebuilding, macOS may ask
+you to grant permissions again. If you have a development certificate, you can
+[select it explicitly](docs/distribution.md#local-signing) for repeated builds.
+
+## Connect
+
+1. **Enable SSH on the host.** In **System Settings → General → Sharing**, turn on
+   **Remote Login** for the account that will run Yonda. Only allow trusted users.
+2. **Check SSH from the client.** Replace `<host>` with your SSH destination
+   throughout this guide. Run `ssh <host>`, verify the host key, then sign out.
+   Check that `ssh -o BatchMode=yes <host> true` succeeds without a prompt.
+   The viewer has no terminal for SSH questions.
+3. **Share the host.** In **Yonda → Settings → Sharing**, enable **Share this
+   Mac’s windows**. Grant **Screen & System Audio Recording** to capture windows
+   and **Accessibility** to control them. Quit and reopen Yonda after granting
+   screen recording permission.
+4. **View a window.** Open Yonda or YondaViewer on the client. Enter the same
+   SSH destination, click **Connect**, and select a window or display in the sidebar.
+
+**Who can control the host?** Anyone able to run commands as the sharing account
+can connect to the service while sharing is on. There is no separate approval
+prompt for each viewer. Closing the host window leaves sharing active in the menu
+bar. Yonda remembers that setting on launch. To disconnect viewers and keep
+sharing off, disable **Share this Mac’s windows**. Remote Login and port
+forwarding have separate controls.
+
+### Working with a host window
+
+- Opening a window brings it to the front on the host. A display shows its current
+  Space. Input uses the host's real pointer and keyboard focus, so it can interrupt
+  someone working at that Mac.
+- With the picture focused, keyboard shortcuts go to the host. **Command-Q**
+  stays local. For input methods that compose text, type in the bar below the
+  picture to send the finished text.
+- Hover over the toolbar info icon for round-trip delay, bitrate, resolution and
+  frame rate. Click to keep the readout open. **Settings → Viewing** offers
+  automatic adaptation or **Custom** limits. A fixed rate can cause stalls on a
+  slower link.
+- Each viewer shows one window or display at a time. Resizing a window on the host
+  keeps the original stream dimensions. Audio, pointer shape and shared clipboard
+  are unavailable. Reconnect after restarting the host.
+
+### Standalone host
+
+For an installer-managed host, run `~/.local/bin/YondaHost` in place of step 3.
+For a host built from a checkout, run `make host` on the sharing Mac and use the following
+steps in place of step 3 above. The SSH session needs the included `yonda`
+helper. If you do not already have one installed, run these commands from the
+repository root.
+
+```bash
+mkdir -p "$HOME/.local/bin"
+ln -s "$PWD/build/YondaHost/yonda" "$HOME/.local/bin/yonda"
+./build/YondaHost/YondaHost
+```
+
+The symlink points to this checkout. If a helper already exists, check its
+version and location before changing it. To start sharing with the existing
+helper, run `./build/YondaHost/YondaHost` directly.
+Run the host in the logged-in desktop session. Follow its permission messages,
+restart it after granting access, and leave it running. Press **Control-C** to
+stop. Run only one sharing service per account.
+
+## Terminal workflows
+
+If you followed [Terminal only](#terminal-only), skip this setup. If you
+installed the full app in `/Applications`, add its bundled CLI to this shell.
+
+```bash
+export PATH="/Applications/Yonda.app/Contents/Helpers:$PATH"
+yonda version
+```
+
+Replace the placeholders before running these commands.
+
+| Command | Effect |
+|---|---|
+| `yonda up <host>` | Mirror project ports on the client. Keep it running to follow new servers and reconnect after interruptions. Press Control-C to stop. |
+| `yonda drop <host> <file>` | Copy a file into `~/.yonda/drops` on the host and put the remote path on the client clipboard. Add `--no-copy` to print it only. |
+| `yonda windows <host>` | List windows and displays available to the viewer. |
+| `yonda window <host> <id>` | Check that frames arrive for a selected window. |
+| `yonda report <host>` | Save a JSONL performance record of the latest stream on the host. |
+| `yonda replay <file>` | Summarize a record locally. Add `--pacing steps` to replay pacing decisions. |
+
+Mirroring needs the CLI on both Macs. File drop requires only SSH and a shell
+on the host. Run `yonda help` for all commands.
+
+### Which ports are mirrored
+
+On the host, run `yonda host ports` to preview the default selection. Yonda
+looks for listeners whose working directory is below your home directory,
+excluding `~/Library` and hidden directories. It skips SSH listeners and
+ports in the ephemeral range. The client uses the same port number by default.
+Use `--offset <n>` for conflicts. Review `yonda host ports --all` before using
+`yonda up <host> --all`, which includes services outside the project filter.
+
+### Connections and troubleshooting
+
+SSH handles authentication, port forwarding, files and session setup. The host
+offers a direct QUIC connection over UDP for video, input and feedback. The
+certificate and token travel over SSH. If UDP is blocked or SSH uses a jump
+host or proxy command, the session stays on SSH. Set `YONDA_DIRECT=off` in
+either process's environment to keep all traffic on SSH.
+
+| Symptom | What to check |
+|---|---|
+| The viewer cannot connect | Repeat the noninteractive SSH check in [Connect](#connect). Use the same host account that started sharing. |
+| The helper is missing or outdated | SSH checks the remote `PATH`, `~/.local/bin`, `/opt/homebrew/bin` and `/usr/local/bin` before the helpers in `/Applications/Yonda.app` and `~/Applications/Yonda.app`. An older standalone CLI can take precedence. |
+| No picture or input | Check the two host permissions and reopen the sharing app. |
+| Video stalls | Try automatic viewing settings. Review a [stream record](docs/streaming.md#the-record) before attaching it to an issue. |
+
+Records omit screen contents and window titles. **Keep raw logs private.**
+`YONDA_DEBUG` can log key codes and pointer actions. Client `YONDA_TRACE`
+output can include SSH proxy configuration.
+
+## Development
+
+Run `make check` for formatting, lints, Rust tests and the installed cross
+targets. On macOS, `make check-all` also builds the app, checks native module
+boundaries, runs Swift tests and checks streaming over loopback SSH.
+**Both `make app` and `make check-all`
+replace `build/Yonda.app`**, disconnecting viewers that use that copy.
+
+- [Contributing](CONTRIBUTING.md) covers development and testing.
+- [Architecture](docs/architecture.md) explains the current interfaces and data flow.
+- [Applications across platforms](docs/platforms.md) maps products to modules and explains how to add a port.
+- [Streaming](docs/streaming.md) describes the default `steps`, `cubic` and `keyframe`
+  strategies, runtime controls, measurements and replay limits.
+- [Release guide](docs/distribution.md) covers source tags and optional local packaging.
+
+## License
+
+Yonda is available under either the [MIT License](LICENSE-MIT) or the
+[Apache License 2.0](LICENSE-APACHE), at your choice. Third-party components
+retain their own licenses. See [dependency notices](docs/distribution.md#license-files)
+if you package your own build.

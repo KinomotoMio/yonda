@@ -1,0 +1,44 @@
+//! Yonda on macOS and Linux: what the core needs from the system, and a host and a client
+//! assembled from it.
+//!
+//! This crate is a platform adapter. The core (`crates/core`) decides; this supplies what
+//! only a Unix system can: the `ssh` program to reach a host with, a socket for the host
+//! program to listen on, the list of listening ports, the user's home directory, the
+//! environment. Another platform gets a crate like this one beside it, with the same
+//! things in it, and the programs (`crates/apps`) choose between them.
+//!
+//! | The core asks for | Here |
+//! |---|---|
+//! | `ports::PortSource` | [`ports`] (macOS so far) |
+//! | a home directory, a host name, where system ports begin | [`system`] |
+//! | `PortForwarder` | [`ssh_control`], kept alive by [`system_ssh`] |
+//! | the two-way stream a window channel runs over | [`connect`] (client), [`attach`] (host) |
+//! | when a file was dropped, and getting it across | [`drop`] |
+//! | settings, and where the trace goes | [`settings`] |
+//!
+//! [`signals`] and [`clipboard`] are for the programs: being asked to stop, and handing a
+//! person a path to paste.
+#![cfg(unix)]
+
+pub mod attach;
+pub mod clipboard;
+pub mod connect;
+pub mod drop;
+pub mod ports;
+#[cfg(target_os = "macos")]
+mod ports_macos;
+pub mod settings;
+pub mod shell;
+pub mod signals;
+pub mod ssh_control;
+pub mod system;
+pub mod system_ssh;
+
+/// Every strategy a host on this platform can be told to use: the core's for pacing, and
+/// the direct connection's for transport.
+pub fn strategies() -> Vec<yonda_protocol::strategy::Strategy> {
+    let mut all = yonda_host::pacing::strategies();
+    all.extend(yonda_direct::strategies());
+    all.extend(yonda_host::repair::strategies());
+    all
+}

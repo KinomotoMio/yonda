@@ -1,0 +1,319 @@
+import AppKit
+import Observation
+import YondaCore
+import YondaSupport
+
+/// The connection to one host and everything the viewer shows of it. Lives on the main thread.
+@Observable
+public final class Session {
+    public typealias Phase = ConnectionPhase
+    private var viewer = initialViewerState()
+
+    /// The host as typed: whatever `ssh <host>` takes.
+    public var host = ""
+    /// Text waiting to be sent as text rather than as keys.
+    public var typed = ""
+
+    public var phase: Phase { viewer.phase }
+    /// What the host calls itself, once connected.
+    public internal(set) var hostname: String?
+    /// Keep the cause of a lost connection separate from its display text.
+    public private(set) var connectionFailure: ConnectionFailure?
+    private var notice: String?
+    public internal(set) var problem: String? {
+        get { connectionFailure?.message ?? notice }
+        set {
+            connectionFailure = nil
+            notice = newValue
+        }
+    }
+    public internal(set) var windows: [WindowInfo] = []
+    /// The window being shown, and the one asked for but not yet shown.
+    public var openWindow: UInt32? { viewer.openWindow }
+    public var opening: UInt32? { viewer.opening }
+    var selection: UInt32? { viewerSelection(state: viewer) }
+    public private(set) var pictureSize: CGSize?
+    /// How the stream is doing, as the host last reported it.
+    public internal(set) var stats: StreamStats?
+    /// For how many seconds nothing at all has come from a host that would have sent
+    /// something: the connection is not carrying. Nil while it is.
+    public private(set) var silentSeconds: Int?
+    public private(set) var recentHosts: [String] = []
+
+    @ObservationIgnored let video = VideoView()
+    @ObservationIgnored private let sshArgs: [String]
+    @ObservationIgnored private let remoteYonda: String?
+    @ObservationIgnored private let remembersHosts: Bool
+    @ObservationIgnored private var connection: (any WindowConnectionProtocol)?
+    @ObservationIgnored private var listener: Listener?
+    /// The room there is for the picture, in points, and the largest picture last asked for,
+    /// in pixels.
+    @ObservationIgnored private var pictureArea = CGSize.zero
+    @ObservationIgnored private var askedFor = CGSize.zero
+    @ObservationIgnored private var resizing: DispatchWorkItem?
+    /// What settings said about the picture when it was last asked for.
+    @ObservationIgnored private var choice = PictureChoice(defaults: .standard)
+    @ObservationIgnored private var choosing: DispatchWorkItem?
+    @ObservationIgnored private var settingsWatch: NSObjectProtocol?
+    @ObservationIgnored private var silenceWatch: Timer?
+
+    /// `--ssh-arg <arg>` (repeatable) and `--remote-yonda <path>` change how the host is
+    /// reached; `--host <host>` names one to use without remembering it.
+    public init(arguments: Arguments = Arguments()) {
+        sshArgs = arguments.values("--ssh-arg")
+        remoteYonda = arguments.value("--remote-yonda")
+        remembersHosts = arguments.value("--host") == nil
+        let recent = remembersHosts ? UserDefaults.standard.stringArray(forKey: "recentHosts") ?? [] : []
+        recentHosts = recent
+        host = arguments.value("--host") ?? recent.first ?? ""
+        video.send = { [weak self] event in
+            debugLog("input \(event)")
+            try? self?.connection?.input(event: event)
+        }
+        silenceWatch = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.listenForSilence() }
+        settingsWatch = NotificationCenter.default.addObserver(
+            forName: UserDefaults.didChangeNotification, object: UserDefaults.standard, queue: .main
+        ) { [weak self] _ in self?.settingsChanged() }
+    }
+
+    deinit {
+        silenceWatch?.invalidate()
+        if let settingsWatch { NotificationCenter.default.removeObserver(settingsWatch) }
+    }
+
+    /// A host that says how the stream is doing every second has gone quiet only if the
+    /// connection has. (An older host is quiet whenever its picture is not changing.)
+    private func listenForSilence() {
+        let sample = listener?.activity()
+        updateSilence(steady: sample?.steady ?? false, elapsed: sample?.elapsed ?? 0)
+    }
+
+    func updateSilence(steady: Bool, elapsed: TimeInterval) {
+        let seconds = viewerSilentSeconds(state: viewer, steady: steady, elapsed: elapsed).map(Int.init)
+        if seconds != silentSeconds { silentSeconds = seconds }
+    }
+
+    public var openWindowInfo: WindowInfo? {
+        windows.first { $0.id == openWindow }
+    }
+
+    /// The host's own name if it gave one, otherwise what was typed.
+    public var hostLabel: String {
+        hostname ?? host
+    }
+
+    public func connect(to host: String) {
+        self.host = host
+        connect()
+    }
+
+    public func connect() {
+        guard let listener = beginConnection() else { return }
+        let host = host
+        let sshArgs = sshArgs
+        let remoteYonda = remoteYonda
+        // Reaching the host can take a while. Keep the window usable meanwhile.
+        DispatchQueue.global(qos: .userInitiated).async {
+            let result = Result<any WindowConnectionProtocol, Error> {
+                try WindowConnection.connect(host: host, sshArgs: sshArgs, remoteYonda: remoteYonda, observer: listener)
+            }
+            DispatchQueue.main.async { self.finishConnection(result, for: listener) }
+        }
+    }
+
+    /// Prepare the observer before starting the transport. Its first callback
+    /// can arrive before the transport returns a handle.
+    func beginConnection() -> Listener? {
+        let host = host.trimmingCharacters(in: .whitespaces)
+        guard !host.isEmpty else { return nil }
+        releaseConnection()
+        self.host = host
+        problem = nil
+        viewer = nextViewerState(state: viewer, event: .connect)
+        let listener = Listener(session: self, attempt: viewer.attempt)
+        self.listener = listener
+        return listener
+    }
+
+    func finishConnection(_ result: Result<any WindowConnectionProtocol, Error>, for listener: Listener) {
+        defer { listener.events.resume() }
+        guard viewerAccepts(state: viewer, attempt: listener.attempt) else {
+            // Given up on, or replaced by another attempt, while this one was under way.
+            (try? result.get())?.disconnect()
+            return
+        }
+        switch result {
+        case .success(let connection):
+            listener.connection = connection
+            self.connection = connection
+        case .failure(let error):
+            disconnect()
+            problem = message(of: error)
+        }
+    }
+
+    func connected(attempt: UInt64, hostname: String?) {
+        guard viewerAccepts(state: viewer, attempt: attempt) else { return }
+        viewer = nextViewerState(state: viewer, event: .connected(attempt: attempt))
+        self.hostname = hostname
+        remember(host)
+        refresh()
+    }
+
+    public func disconnect() {
+        viewer = nextViewerState(state: viewer, event: .disconnect)
+        releaseConnection()
+    }
+
+    func disconnected(failure: ConnectionFailure?) {
+        disconnect()
+        notice = nil
+        connectionFailure = failure
+    }
+
+    private func releaseConnection() {
+        listener?.session = nil
+        connection?.disconnect()
+        connection = nil
+        listener = nil
+        hostname = nil
+        windows = []
+        clearPicture()
+    }
+
+    public func refresh() {
+        try? connection?.list()
+    }
+
+    public func open(_ window: UInt32) {
+        let next = nextViewerState(state: viewer, event: .open(window: window))
+        guard next != viewer, ask(for: window) else { return }
+        viewer = next
+        problem = nil
+    }
+
+    func opened(window: UInt32, size: CGSize) {
+        viewer = nextViewerState(state: viewer, event: .opened(window: window))
+        pictureSize = size
+        // What is typed now belongs to the host's window.
+        DispatchQueue.main.async { [weak self] in
+            guard let video = self?.video else { return }
+            video.window?.makeFirstResponder(video)
+        }
+    }
+
+    func failed(message: String) {
+        viewer = nextViewerState(state: viewer, event: .stopOpening)
+        problem = message
+    }
+
+    func closed(reason: String) {
+        viewer = nextViewerState(state: viewer, event: .closed)
+        clearPicture()
+        if reason != "closed" { problem = "The window's stream ended: \(reason)" }
+        refresh()
+    }
+
+    private func clearPicture() {
+        pictureSize = nil
+        stats = nil
+        video.show(nil)
+    }
+
+    /// The largest picture worth having: as many pixels as the room for it has. More would be
+    /// sent only to be thrown away here, and is what a slow connection can least afford.
+    private var wanted: CGSize {
+        let scale = video.window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
+        let room = pictureArea.width >= 100 && pictureArea.height >= 100 ? pictureArea : NSScreen.main?.frame.size ?? CGSize(width: 1920, height: 1080)
+        return CGSize(width: (room.width * scale).rounded(), height: (room.height * scale).rounded())
+    }
+
+    private func ask(for window: UInt32) -> Bool {
+        guard let connection else { return false }
+        let wanted = wanted
+        let choice = PictureChoice(defaults: .standard)
+        do {
+            try connection.open(window: window, options: choice.options(room: wanted))
+            askedFor = wanted
+            self.choice = choice
+            return true
+        } catch {
+            problem = message(of: error)
+            return false
+        }
+    }
+
+    /// The view says how much room the picture has. When that has stopped changing and a
+    /// different picture would fill it better, the window is asked for again at the new size.
+    public func pictureArea(is area: CGSize) {
+        pictureArea = area
+        resizing?.cancel()
+        let settle = DispatchWorkItem { [weak self] in self?.fitPictureToArea() }
+        resizing = settle
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: settle)
+    }
+
+    /// Something in settings changed, possibly nothing to do with the picture, and while a
+    /// slider is dragged it changes many times a second. When it has settled on a different
+    /// choice, the window being shown is asked for again that way.
+    private func settingsChanged() {
+        choosing?.cancel()
+        let settle = DispatchWorkItem { [weak self] in
+            guard let self, let window = self.openWindow, PictureChoice(defaults: .standard) != self.choice else { return }
+            debugLog("asking again as settings now say")
+            _ = self.ask(for: window)
+        }
+        choosing = settle
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: settle)
+    }
+
+    private func fitPictureToArea() {
+        guard let window = openWindow, let picture = pictureSize, choice.followsRoom else { return }
+        let wanted = wanted
+        guard choice.shouldResize(askedFor: askedFor, picture: picture, wanted: wanted) else { return }
+        debugLog("asking again at \(Int(wanted.width))x\(Int(wanted.height))")
+        _ = ask(for: window)
+    }
+
+    /// Stops showing the window. The window itself stays open on the host.
+    public func closeWindow() {
+        viewer = nextViewerState(state: viewer, event: .stopOpening)
+        try? connection?.closeWindow()
+    }
+
+    /// Sends what was typed in the text bar as text, composed here. This is how Chinese gets
+    /// to the host: its input method never sees it.
+    public func sendTyped() {
+        guard !typed.isEmpty else { return }
+        try? connection?.input(event: .text(text: typed))
+        typed = ""
+    }
+
+    public func dismissProblem() {
+        problem = nil
+    }
+
+    public func forget(_ host: String) {
+        recentHosts.removeAll { $0 == host }
+        UserDefaults.standard.set(recentHosts, forKey: "recentHosts")
+    }
+
+    private func remember(_ host: String) {
+        guard remembersHosts else { return }
+        recentHosts.removeAll { $0 == host }
+        recentHosts.insert(host, at: 0)
+        recentHosts = Array(recentHosts.prefix(6))
+        UserDefaults.standard.set(recentHosts, forKey: "recentHosts")
+    }
+}
+
+public struct StreamStats: Equatable, Sendable {
+    /// How long a frame takes from the host sending it to hearing that it was shown here:
+    /// there and back, so about what a click takes to show its effect.
+    public var delayMilliseconds: Int
+    /// What the host is aiming for, given how the connection is doing, and what it has
+    /// actually been sending: less while little changes on screen.
+    public var bitsPerSecond: Int
+    public var sentBitsPerSecond: Int
+    public var framesPerSecond: Int
+}

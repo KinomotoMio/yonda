@@ -1,0 +1,9 @@
+[package]
+name = "yonda-client"
+description = "What a Yonda client decides and keeps track of, the same on every platform."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+yonda-protocol.workspace = true

@@ -1,0 +1,23 @@
+.build/
+.swiftpm/
+.DS_Store
+*.xcodeproj
+xcuserdata/
+target/
+build/
+platforms/darwin/Generated/
+platforms/darwin/YondaCoreFFI.xcframework/
+platforms/darwin/Sources/Shared/YondaCore/
+platforms/darwin/.build/
+
+# What `yonda report` saves where it is run: a record of a stream, never part of the code.
+yonda-record-*.jsonl
+
+# Local signing and notarization material
+*.p12
+*.p8
+*.certSigningRequest
+*.keychain-db
+
+# Local Cloudflare deployment state
+.wrangler/

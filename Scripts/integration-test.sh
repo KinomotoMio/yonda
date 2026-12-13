@@ -1,0 +1,317 @@
+#!/bin/bash
+# End-to-end check of `yonda up`, `yonda drop`, the window channel and a stream's record
+# on a single machine.
+# A throwaway sshd bound to 127.0.0.1, with a one-off key pair, plays the host.
+# Your own SSH setup is not used and no files outside temporary directories are written.
+# While it runs, dev servers already running here are also mirrored to (their port + 10000).
+#
+# YONDA_BIN         the yonda to test as the client (default: a fresh release build)
+# YONDA_REMOTE_BIN  the yonda the "host" runs (default: the same one). Point it at another
+#                    version to check that old hosts and new clients still understand each other.
+# YONDA_TEST_SWIFT_PACKAGE  set by check-all after it builds the native session tests
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+if [ -z "${YONDA_BIN:-}" ]; then
+  cargo build --release --quiet
+  YONDA_BIN="$PWD/target/release/yonda"
+fi
+BIN="$YONDA_BIN"
+REMOTE_BIN="${YONDA_REMOTE_BIN:-$BIN}"
+printf 'client: %s (%s)\nhost:   %s (%s)\n' "$BIN" "$("$BIN" version)" "$REMOTE_BIN" "$("$REMOTE_BIN" version)"
+TMP="$(mktemp -d)"
+# Control sockets need a short path; ssh rejects ones under the default temp directory.
+STATE="$(mktemp -d /tmp/yonda-it.XXXXXX)"
+OFFSET=10000
+UP_PID="" SRV_PID="" SSHD_PID="" HOST_PID=""
+
+cleanup() {
+  for pid in "$UP_PID" "$SRV_PID" "$HOST_PID" "$SSHD_PID"; do
+    if [ -n "$pid" ]; then kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; fi
+  done
+  pkill -f -- "-S $STATE" 2>/dev/null || true
+  rm -rf "$TMP" "$STATE"
+}
+trap cleanup EXIT
+
+step() { printf '\n== %s\n' "$*"; }
+# Relays this test started and that are still running. The ones that were already there
+# belong to someone using this machine through Yonda, and are none of the test's business.
+RELAYS_BEFORE="$(pgrep -f -- "host attach" | sort || true)"
+relays_left() { comm -13 <(printf '%s\n' "$RELAYS_BEFORE") <(pgrep -f -- "host attach" | sort); }
+
+die() { printf 'FAIL: %s\n' "$*" >&2; [ -f "$TMP/up.log" ] && sed 's/^/   up| /' "$TMP/up.log" >&2; exit 1; }
+
+# wait_until <seconds> <command...>: retry until the command succeeds.
+wait_until() {
+  local deadline=$((SECONDS + $1)); shift
+  until "$@" >/dev/null 2>&1; do
+    [ "$SECONDS" -lt "$deadline" ] || return 1
+    sleep 0.3
+  done
+}
+
+free_port() {  # a free port in [$1, $2)
+  python3 - "$1" "$2" <<'PY'
+import random, socket, sys
+low, high = int(sys.argv[1]), int(sys.argv[2])
+while True:
+    port = random.randrange(low, high)
+    with socket.socket() as s:
+        try:
+            s.bind(("127.0.0.1", port))
+        except OSError:
+            continue
+    print(port)
+    break
+PY
+}
+
+step "start a throwaway sshd on loopback"
+SSHD_PORT="$(free_port 30000 39000)"
+ssh-keygen -q -t ed25519 -N '' -f "$TMP/hostkey"
+ssh-keygen -q -t ed25519 -N '' -f "$TMP/id"
+mkdir "$TMP/home"
+cat > "$TMP/sshd_config" <<CONF
+Port $SSHD_PORT
+ListenAddress 127.0.0.1
+HostKey $TMP/hostkey
+AuthorizedKeysFile $TMP/id.pub
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+UsePAM no
+StrictModes no
+PidFile $TMP/sshd.pid
+SetEnv HOME=$TMP/home
+CONF
+cat > "$TMP/ssh_config" <<CONF
+Host yonda-it
+  HostName 127.0.0.1
+  Port $SSHD_PORT
+  IdentityFile $TMP/id
+  IdentitiesOnly yes
+  UserKnownHostsFile $TMP/known_hosts
+  StrictHostKeyChecking no
+  LogLevel ERROR
+CONF
+/usr/sbin/sshd -D -e -f "$TMP/sshd_config" 2> "$TMP/sshd.log" &
+SSHD_PID=$!
+wait_until 10 ssh -F "$TMP/ssh_config" yonda-it true || { sed 's/^/   sshd| /' "$TMP/sshd.log" >&2; die "sshd did not come up"; }
+
+step "start a dev server on the 'host'"
+PORT="$(free_port 20000 29000)"
+LOCAL=$((PORT + OFFSET))
+serve() { (cd Tests/Fixtures/site && exec python3 -m http.server "$PORT" --bind 127.0.0.1 >/dev/null 2>&1) & SRV_PID=$!; }
+fetch() { [ "$(curl -fsS --max-time 2 "http://127.0.0.1:$LOCAL/marker.txt" 2>/dev/null)" = "yonda-ok" ]; }
+serve
+wait_until 10 curl -fsS "http://127.0.0.1:$PORT/marker.txt" || die "fixture server did not start"
+! fetch || die "port $LOCAL answers before yonda is running"
+
+step "yonda up mirrors it (host port $PORT -> localhost:$LOCAL)"
+export YONDA_HOME="$STATE"
+"$BIN" up yonda-it --ssh-arg -F --ssh-arg "$TMP/ssh_config" --remote-yonda "$REMOTE_BIN" --offset "$OFFSET" > "$TMP/up.log" 2>&1 &
+UP_PID=$!
+wait_until 15 fetch || die "port was not mirrored"
+sleep 3  # give a feedback loop time to show up, if there is one
+! grep -q "· ssh" "$TMP/up.log" || die "yonda mirrored its own forwards"
+
+step "server stops -> mirror goes away"
+kill "$SRV_PID"; wait "$SRV_PID" 2>/dev/null || true
+wait_until 10 grep -q -- "- localhost:$LOCAL  closed" "$TMP/up.log" || die "closed port was not reported"
+! fetch || die "port $LOCAL still answers after the server stopped"
+
+step "server restarts -> mirror comes back"
+serve
+wait_until 15 fetch || die "port was not mirrored again"
+
+if "$REMOTE_BIN" help | grep -q "host attach"; then
+  ssh_opts=(--ssh-arg -F --ssh-arg "$TMP/ssh_config" --remote-yonda "$REMOTE_BIN")
+
+  step "window channel: says so when the host is not sharing"
+  if OUT="$("$BIN" windows yonda-it "${ssh_opts[@]}" 2>&1)"; then die "listing windows succeeded with nothing sharing"; fi
+  case "$OUT" in *"is not sharing its windows"*) ;; *) die "unexpected message: $OUT" ;; esac
+
+  step "window channel: list, open, receive, type (through the connection yonda up holds)"
+  # The command run over SSH sees the throwaway HOME, so that is where the host program listens.
+  YONDA_HOME="$TMP/home/.yonda" "$REMOTE_BIN" host serve --demo > "$TMP/host.log" 2>&1 &
+  HOST_PID=$!
+  wait_until 10 test -S "$TMP/home/.yonda/host.sock" || { sed 's/^/   host| /' "$TMP/host.log" >&2; die "demo host did not start"; }
+  OUT="$("$BIN" windows yonda-it "${ssh_opts[@]}")" || die "could not list windows"
+  case "$OUT" in *"Demo — agent"*) ;; *) die "window list is missing the demo windows: $OUT" ;; esac
+  OUT="$("$BIN" window yonda-it 2 --frames 20 --text '你好 yonda' "${ssh_opts[@]}")" || die "could not open a window"
+  case "$OUT" in *"opened window 2: 2400x1600 test"*) ;; *) die "window was not opened as expected: $OUT" ;; esac
+  case "$OUT" in *"received 20 frames"*) ;; *) die "frames did not arrive: $OUT" ;; esac
+  case "$OUT" in *"typed [你好 yonda]"*) ;; *) die "typed text did not reach the host: $OUT" ;; esac
+  if OUT="$("$BIN" window yonda-it 9 "${ssh_opts[@]}" 2>&1)"; then die "opening a missing window succeeded"; fi
+  case "$OUT" in *"there is no window 9"*) ;; *) die "unexpected message: $OUT" ;; esac
+  [ -z "$(relays_left)" ] || { sleep 1; [ -z "$(relays_left)" ]; } || die "a relay was left running on the host"
+
+  # An older host offers none, and then there is nothing to check.
+  if [ "$REMOTE_BIN" = "$BIN" ]; then
+    step "window channel: video takes the direct connection the host offers"
+    OUT="$(YONDA_TRACE=1 "$BIN" window yonda-it 2 --frames 60 "${ssh_opts[@]}" 2>&1)" || die "could not open a window: $OUT"
+    case "$OUT" in *"direct: connected"*) ;; *) die "the direct connection was not made: $OUT" ;; esac
+    [ -z "$(relays_left)" ] || { sleep 1; [ -z "$(relays_left)" ]; } || die "a relay was left running on the host"
+
+    step "record: what that stream did is fetched from the host, and plays back to a strategy"
+    OUT="$("$BIN" report yonda-it --output "$TMP/record.jsonl" --every 1 "${ssh_opts[@]}" 2>&1)" || die "could not fetch a record: $OUT"
+    case "$OUT" in *"of a 2400x1600 stream at up to 30 frames a second, paced by steps"*) ;; *) die "unexpected summary: $OUT" ;; esac
+    head -1 "$TMP/record.jsonl" | grep -q '"yonda_record":1' || die "the file does not begin as a record"
+    [ "$(grep -c '"sent":{"timestamp_us"' "$TMP/record.jsonl")" -ge 60 ] || die "the frames sent are not in the record"
+    grep -q '"direct":{"connected":true}' "$TMP/record.jsonl" || die "the direct connection is not in the record"
+    grep -q '"path":{' "$TMP/record.jsonl" || die "the path is not in the record"
+    # On the host itself, the host program is asked without ssh in between.
+    OUT="$(YONDA_HOME="$TMP/home/.yonda" "$BIN" host report --output "$TMP/record-here.jsonl")" || die "could not fetch a record on the host: $OUT"
+    cmp -s "$TMP/record.jsonl" "$TMP/record-here.jsonl" || die "the host handed over another record to itself"
+    if OUT="$("$BIN" report yonda-it --back 2 "${ssh_opts[@]}" 2>&1)"; then die "a record was handed over of a stream there has not been"; fi
+    case "$OUT" in *"no record of a stream 2 before the latest"*) ;; *) die "unexpected message: $OUT" ;; esac
+    # Played back to the kind of pacer that made it, a record gives the decisions in it.
+    OUT="$("$BIN" replay "$TMP/record.jsonl" --pacing steps)" || die "could not play the record back"
+    case "$OUT" in *"It decided the same throughout."*) ;; *) die "the pacer did not decide as it had: $OUT" ;; esac
+    OUT="$("$BIN" replay "$TMP/record.jsonl" --pacing fixed:rate=3000000 --output "$TMP/replayed.jsonl")" || die "could not play the record back"
+    case "$OUT" in *"They part ways at their decision number 1"*"this one went to 3000 kbit/s"*) ;; *) die "unexpected replay: $OUT" ;; esac
+    grep -q '"pacing":"fixed:rate=3000000"' "$TMP/replayed.jsonl" || die "what was replayed was not saved as a record"
+    case "$OUT" in *"What it came to, over"*"picture broken"*"frames shown"*) ;; *) die "the record was not summed up: $OUT" ;; esac
+
+    step "strategies: the host is told to pace by another and to carry with another, and the next stream is"
+    OUT="$(YONDA_HOME="$TMP/home/.yonda" "$BIN" host pacing)" || die "could not ask what the host paces by: $OUT"
+    case "$OUT" in "Streams are paced by steps, a loss is answered with keyframe, and direct connections carried with cubic.") ;; *) die "unexpected answer: $OUT" ;; esac
+    if OUT="$(YONDA_HOME="$TMP/home/.yonda" "$BIN" host pacing swift 2>&1)"; then die "a strategy there is not was chosen"; fi
+    case "$OUT" in *"Nothing changed for that. Streams are paced by steps, "*) ;; *) die "unexpected message: $OUT" ;; esac
+    OUT="$(YONDA_HOME="$TMP/home/.yonda" "$BIN" host pacing gcc:start=1500000)" || die "could not choose a strategy: $OUT"
+    case "$OUT" in "Streams are paced by gcc:start=1500000, a loss is answered with keyframe, and direct connections carried with cubic, from now"*) ;; *) die "unexpected answer: $OUT" ;; esac
+    "$BIN" window yonda-it 2 --frames 30 "${ssh_opts[@]}" > /dev/null 2>&1 || die "could not open a window"
+    OUT="$("$BIN" report yonda-it --output "$TMP/record-gcc.jsonl" "${ssh_opts[@]}" 2>&1)" || die "could not fetch a record: $OUT"
+    case "$OUT" in *"paced by gcc:start=1500000"*) ;; *) die "the stream was not paced as chosen: $OUT" ;; esac
+    grep -q '"rate":{"bitrate":1500000' "$TMP/record-gcc.jsonl" || die "the stream did not begin where the chosen strategy begins"
+    grep -q '"arrived":{' "$TMP/record-gcc.jsonl" || die "the client's arrivals are not in the record"
+    # With probing, datagrams that carry nothing go out, and the client says when each arrived.
+    YONDA_HOME="$TMP/home/.yonda" "$BIN" host pacing gcc:probing=1 > /dev/null || die "could not choose probing"
+    "$BIN" window yonda-it 2 --frames 60 "${ssh_opts[@]}" > /dev/null 2>&1 || die "could not open a window"
+    OUT="$("$BIN" report yonda-it --output "$TMP/record-probed.jsonl" "${ssh_opts[@]}" 2>&1)" || die "could not fetch a record: $OUT"
+    case "$OUT" in *"paced by gcc:probing=1"*"probed "*) ;; *) die "the stream was not probed: $OUT" ;; esac
+    grep -q '"probe":{"cluster":1,"bitrate":6000000' "$TMP/record-probed.jsonl" || die "the first probe is not in the record"
+    grep -q '"probe_sent":{' "$TMP/record-probed.jsonl" || die "no probe was sent"
+    grep -q '"probe_arrived":{' "$TMP/record-probed.jsonl" || die "the client said nothing of a probe arriving"
+    OUT="$("$BIN" replay "$TMP/record-probed.jsonl" --pacing gcc:probing=1)" || die "could not play the probed record back"
+    case "$OUT" in *"It decided the same throughout."*) ;; *) die "the probing pacer did not decide as it had: $OUT" ;; esac
+    # The transport is chosen the same way, and a record says what its stream was carried with.
+    if OUT="$(YONDA_HOME="$TMP/home/.yonda" "$BIN" host transport reno 2>&1)"; then die "a transport there is not was chosen"; fi
+    case "$OUT" in *"Nothing changed for that."*"carried with cubic."*) ;; *) die "unexpected message: $OUT" ;; esac
+    OUT="$(YONDA_HOME="$TMP/home/.yonda" "$BIN" host transport none)" || die "could not choose a transport: $OUT"
+    case "$OUT" in *"direct connections carried with none, from now"*) ;; *) die "unexpected answer: $OUT" ;; esac
+    "$BIN" window yonda-it 2 --frames 60 "${ssh_opts[@]}" > /dev/null 2>&1 || die "could not open a window"
+    OUT="$("$BIN" report yonda-it --output "$TMP/record-none.jsonl" "${ssh_opts[@]}" 2>&1)" || die "could not fetch a record: $OUT"
+    case "$OUT" in *"paced by gcc:probing=1, a loss answered with keyframe, carried with none where it went direct"*) ;; *) die "the record does not say its transport: $OUT" ;; esac
+    grep -q '"window":16000000' "$TMP/record-none.jsonl" || die "the connection was not carried with the transport chosen"
+    YONDA_HOME="$TMP/home/.yonda" "$BIN" host transport cubic > /dev/null || die "could not choose the first transport again"
+    YONDA_HOME="$TMP/home/.yonda" "$BIN" host pacing steps > /dev/null || die "could not choose the first strategy again"
+    # And while a stream runs, with its direct connection there, as someone watching has
+    # it: each choice begins the stream afresh, and frames go on arriving after each.
+    "$BIN" window yonda-it 2 --frames 500 "${ssh_opts[@]}" > "$TMP/running.log" 2>&1 &
+    RUNNING=$!
+    here() { YONDA_HOME="$TMP/home/.yonda" "$BIN" host "$@"; }
+    goes_on() {
+      sleep 1.5
+      here report --output "$TMP/record-running.jsonl" > "$TMP/running-report.log" 2>&1 || die "no record of the running stream after $1"
+      grep -q "paced by $2, a loss answered with $4, carried with $3 " "$TMP/running-report.log" || die "after $1 the stream is not $2 over $3 mended by $4: $(head -1 "$TMP/running-report.log")"
+      [ "$(grep -c '"arrived":{' "$TMP/record-running.jsonl")" -ge 5 ] || die "after $1 frames stopped arriving"
+    }
+    sleep 1.5
+    here pacing gcc:probing=1 > /dev/null || die "could not choose probing for a running stream"
+    goes_on "choosing probing" "gcc:probing=1" cubic keyframe
+    grep -q '"probe_sent":{' "$TMP/record-running.jsonl" || die "a running stream given a probing pacer sent no probe"
+    here transport none > /dev/null || die "could not choose a transport for a running stream"
+    goes_on "choosing a transport" "gcc:probing=1" none keyframe
+    # What a loss is answered with is chosen the same way. Nothing is lost on this path, so
+    # all this shows is that the stream goes on under it and its record says so.
+    if OUT="$(here repair fec 2>&1)"; then die "a repair there is not was chosen"; fi
+    case "$OUT" in *"Nothing changed for that."*"a loss is answered with keyframe"*) ;; *) die "unexpected message: $OUT" ;; esac
+    here repair ltr > /dev/null || die "could not choose a repair for a running stream"
+    goes_on "choosing a repair" "gcc:probing=1" none ltr
+    here repair keyframe > /dev/null || die "could not choose the first repair again"
+    goes_on "choosing the first repair" "gcc:probing=1" none keyframe
+    here pacing steps > /dev/null || die "could not choose the first strategy again"
+    goes_on "choosing the first strategy" steps none keyframe
+    here transport cubic > /dev/null || die "could not choose the first transport again"
+    goes_on "choosing the first transport" steps cubic keyframe
+    for _ in $(seq 1 100); do kill -0 "$RUNNING" 2>/dev/null || break; sleep 0.2; done
+    if kill -0 "$RUNNING" 2>/dev/null; then kill "$RUNNING"; die "the stream that was chosen for while it ran never finished"; fi
+    wait "$RUNNING" || die "the stream that was chosen for while it ran failed: $(cat "$TMP/running.log")"
+    # A client that says it lost frames is sent on its way with what was chosen.
+    mended() { "$BIN" window yonda-it "$1" --frames 70 --lose-after 40 "${ssh_opts[@]}" 2>&1 | grep -o '[0-9]* that mend'; }
+    [ "$(mended 2)" = "0 that mend" ] || die "a frame that mends was sent with a keyframe chosen: $(mended 2)"
+    here repair ltr > /dev/null || die "could not choose a repair"
+    [ "$(mended 2)" = "1 that mend" ] || die "a loss was not answered with one frame that mends: $(mended 2)"
+    OUT="$(here report --every 600 --output "$TMP/record-mended.jsonl" 2>&1)" || die "no record of the mended stream: $OUT"
+    case "$OUT" in *"a loss answered with ltr"*"1 frames that mend"*) ;; *) die "the record does not say the stream was mended: $OUT" ;; esac
+    here repair keyframe > /dev/null || die "could not choose the first repair again"
+    [ -z "$(relays_left)" ] || { sleep 1; [ -z "$(relays_left)" ]; } || die "a relay was left running on the host"
+  fi
+
+  APP="build/Yonda.app/Contents/MacOS/Yonda"
+  if [ -x "$APP" ]; then
+    step "app: one side decodes the video the other shares, and a click comes back in the picture"
+    kill "$HOST_PID"; wait "$HOST_PID" 2>/dev/null || true
+    YONDA_HOME="$TMP/home/.yonda" "$APP" --serve --test-pattern > "$TMP/host.log" 2>&1 &
+    HOST_PID=$!
+    wait_until 10 grep -q "serving the test pattern" "$TMP/host.log" || { sed 's/^/   host| /' "$TMP/host.log" >&2; die "the app did not start sharing"; }
+    OUT="$("$BIN" windows yonda-it "${ssh_opts[@]}")" || die "could not list the app's windows"
+    case "$OUT" in *"Test pattern"*) ;; *) die "window list is missing the test pattern: $OUT" ;; esac
+    OUT="$("$APP" --probe --host yonda-it "${ssh_opts[@]}" --window 1 --frames 20 --save "$TMP/before.png" 2>&1)" \
+      || die "viewer could not decode the stream: $OUT"
+    case "$OUT" in *"picture: 1280x960"*"quarters: pattern pattern pattern pattern"*) ;; *) die "unexpected picture: $OUT" ;; esac
+    OUT="$("$APP" --probe --host yonda-it "${ssh_opts[@]}" --window 1 --frames 20 --click 0.75,0.75 --save "$TMP/after.png" 2>&1)" \
+      || die "the click did not show up in the picture: $OUT"
+    case "$OUT" in *"quarters: pattern pattern pattern lit"*) ;; *) die "unexpected picture after the click: $OUT" ;; esac
+    if [ -n "${YONDA_KEEP_PICTURES:-}" ]; then cp "$TMP/before.png" "$TMP/after.png" "$YONDA_KEEP_PICTURES/"; fi
+
+    if [ -n "${YONDA_TEST_SWIFT_PACKAGE:-}" ]; then
+      step "viewer: exercise the native session over SSH without the direct path"
+      YONDA_DIRECT=off YONDA_TEST_SSH_CONFIG="$TMP/ssh_config" YONDA_TEST_TARGET=yonda-it YONDA_TEST_REMOTE="$REMOTE_BIN" \
+        swift test --package-path "$YONDA_TEST_SWIFT_PACKAGE" --skip-build --no-parallel --filter SessionLoopbackTests
+    fi
+
+    step "app: a client that says it lost frames is mended by the encoder, without a keyframe"
+    here() { YONDA_HOME="$TMP/home/.yonda" "$BIN" host "$@"; }
+    lost() { "$BIN" window yonda-it 1 --frames 90 --lose-after 60 "${ssh_opts[@]}" 2>&1 | grep -o '([0-9]* keyframes, [0-9]* that mend'; }
+    WITH_KEYFRAMES="$(lost)"
+    case "$WITH_KEYFRAMES" in *" 0 that mend") ;; *) die "a frame that mends was sent with a keyframe chosen: $WITH_KEYFRAMES" ;; esac
+    here repair ltr > /dev/null || die "could not choose a repair on the app"
+    MENDED="$(lost)"
+    case "$MENDED" in *" 1 that mend") ;; *) die "the app's encoder did not mend: $MENDED (with keyframes: $WITH_KEYFRAMES)" ;; esac
+    here repair keyframe > /dev/null || die "could not choose the first repair again"
+
+    step "app: when sharing stops, the socket goes and clients are told nothing is running"
+    kill "$HOST_PID"; wait "$HOST_PID" 2>/dev/null || true
+    HOST_PID=""
+    [ ! -e "$TMP/home/.yonda/host.sock" ] || die "the socket was left behind"
+    if OUT="$("$BIN" windows yonda-it "${ssh_opts[@]}" 2>&1)"; then die "listing windows worked with sharing stopped"; fi
+    case "$OUT" in *"is not sharing its windows"*) ;; *) die "unexpected message: $OUT" ;; esac
+  else
+    step "app: skipped (build it with Scripts/build-apple.sh)"
+  fi
+else
+  step "window channel: skipped (the host's yonda predates it)"
+fi
+
+step "connection dies -> yonda reconnects and restores the mirror"
+pkill -KILL -f -- "-M -S $STATE" || die "could not find the ssh master"
+wait_until 10 grep -q "connection to yonda-it lost" "$TMP/up.log" || die "lost connection was not noticed"
+wait_until 20 fetch || die "mirror was not restored after reconnecting"
+
+step "yonda drop copies a file and prints its path on the host"
+DROPPED="$("$BIN" drop yonda-it --no-copy --ssh-arg -F --ssh-arg "$TMP/ssh_config" "Tests/Fixtures/site/marker.txt")"
+case "$DROPPED" in "$TMP/home/.yonda/drops/"*-marker.txt) ;; *) die "unexpected drop path: $DROPPED" ;; esac
+cmp -s "$DROPPED" Tests/Fixtures/site/marker.txt || die "dropped file differs"
+
+step "Ctrl-C -> everything is torn down"
+kill -INT "$UP_PID"
+wait "$UP_PID" 2>/dev/null || true
+UP_PID=""
+! fetch || die "port $LOCAL still answers after yonda exited"
+! pgrep -f -- "-S $STATE" >/dev/null || die "an ssh process was left behind"
+[ -z "$(ls "$STATE")" ] || die "control socket was left behind"
+
+printf '\n--- yonda up output\n'; sed 's/^/   /' "$TMP/up.log"
+printf '\nPASS\n'

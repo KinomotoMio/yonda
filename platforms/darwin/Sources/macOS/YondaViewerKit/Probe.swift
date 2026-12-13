@@ -1,0 +1,199 @@
+import CoreVideo
+import Foundation
+import YondaCore
+import YondaSupport
+import YondaVideo
+
+/// `--probe`: everything the viewer does except drawing, for a script to check. Connects,
+/// opens a window, decodes its frames, optionally clicks, saves the last picture, and says
+/// what it saw.
+final class Probe: WindowObserver, @unchecked Sendable {
+    struct Options {
+        var host = ""
+        var sshArgs: [String] = []
+        var remoteYonda: String?
+        var window: UInt32 = 1
+        var frames = 30
+        var click: (x: Double, y: Double)?
+        /// Say what the host reports about the stream, each time it does.
+        var stats = false
+        var savePath: String?
+        var framesPerSecond: UInt32 = 30
+        /// A rate for the host to hold to, instead of finding one.
+        var bitrate: UInt32?
+        /// Say once a second how old the newest picture is. Only means something when the
+        /// host is this machine: its frames are stamped with its clock.
+        var age = false
+        /// The largest picture to ask for, as the app does for the room it has.
+        var size: (width: UInt32, height: UInt32)?
+    }
+
+    private let options: Options
+    /// Everything the host says is handled here, in order. Starts suspended so nothing is
+    /// handled before `connection` is set.
+    private let events = DispatchQueue(label: "yonda.viewer.probe")
+    private var connection: WindowConnection?
+    private var decoded = 0
+    private var received = 0
+    /// The stamp of the newest picture decoded, and how many were since the age was last said.
+    private var newest: UInt64 = 0
+    private var sinceSaid = 0
+    private let started = Date()
+    private var clicked = false
+    private var asked = false
+    private var lastPicture: CVPixelBuffer?
+    private lazy var decoder = H264Decoder { [unowned self] picture in
+        self.lastPicture = picture
+        self.decoded += 1
+    }
+
+    init(options: Options) {
+        self.options = options
+        events.suspend()
+    }
+
+    func run() -> Never {
+        do {
+            connection = try WindowConnection.connect(
+                host: options.host, sshArgs: options.sshArgs, remoteYonda: options.remoteYonda, observer: self)
+        } catch {
+            fail(message(of: error))
+        }
+        events.resume()
+        DispatchQueue.global().asyncAfter(deadline: .now() + 30) { self.fail("gave up after 30 seconds") }
+        dispatchMain()
+    }
+
+    private func fail(_ text: String) -> Never {
+        printError(text)
+        exit(1)
+    }
+
+    private func lit(in picture: CVPixelBuffer) -> Int? {
+        (0..<4).first { TestPattern.color(ofQuarter: $0, in: picture)?.isClose(to: TestPattern.litColor) == true }
+    }
+
+    private func finishIfDone() {
+        guard decoded >= options.frames, let picture = lastPicture else { return }
+        if let click = options.click, lit(in: picture) != TestPattern.quarter(atX: click.x, y: click.y) { return }
+        if let path = options.savePath, !writePNG(picture, to: path) { fail("could not save \(path)") }
+        let quarters = (0..<4).map { index -> String in
+            guard let color = TestPattern.color(ofQuarter: index, in: picture) else { return "?" }
+            if color.isClose(to: TestPattern.litColor) { return "lit" }
+            return color.isClose(to: TestPattern.quarterColors[index]) ? "pattern" : "other"
+        }
+        print("received \(received) frames, decoded \(decoded)")
+        print("picture: \(CVPixelBufferGetWidth(picture))x\(CVPixelBufferGetHeight(picture))")
+        print("quarters: \(quarters.joined(separator: " "))")
+        connection?.disconnect()
+        exit(0)
+    }
+
+    private func sayAge() {
+        events.asyncAfter(deadline: .now() + 1) {
+            let now = UInt64(Date().timeIntervalSince1970 * 1_000_000)
+            let age = self.newest == 0 ? "-" : String((now - min(now, self.newest)) / 1000)
+            print("t=\(Int(Date().timeIntervalSince(self.started)))s newest picture is \(age) ms old, \(self.sinceSaid) shown")
+            self.sinceSaid = 0
+            self.sayAge()
+        }
+    }
+
+    // MARK: WindowObserver
+
+    func connected(hostname: String?) {
+        events.async {
+            print("connected to \(hostname ?? self.options.host)")
+            if self.options.age { self.sayAge() }
+            // A host knows its displays by the list it last made, so ask for one first.
+            do { try self.connection?.list() } catch { self.fail(message(of: error)) }
+        }
+    }
+
+    func windows(windows: [WindowInfo]) {
+        events.async {
+            guard !self.asked else { return }
+            self.asked = true
+            do {
+                try self.connection?.open(
+                    window: self.options.window,
+                    options: CaptureOptions(
+                        maxWidth: self.options.size?.width, maxHeight: self.options.size?.height,
+                        framesPerSecond: self.options.framesPerSecond, bitrate: self.options.bitrate))
+            } catch { self.fail(message(of: error)) }
+        }
+    }
+
+    func opened(window: UInt32, width: UInt32, height: UInt32, codec: String) {
+        events.async { print("opened window \(window): \(width)x\(height) \(codec)") }
+    }
+
+    func frame(keyframe: Bool, timestampUs: UInt64, data: Data) {
+        events.async {
+            self.received += 1
+            let decoded = self.decoder.decode(data, timestampUs: timestampUs)
+            try? self.connection?.shown(timestampUs: timestampUs)
+            if decoded {
+                self.newest = timestampUs
+                self.sinceSaid += 1
+            } else {
+                try? self.connection?.requestKeyframe()
+            }
+            if let click = self.options.click, !self.clicked, self.decoded >= self.options.frames / 2 {
+                self.clicked = true
+                try? self.connection?.input(event: .pointerDown(x: click.x, y: click.y, button: 0, clicks: 1))
+                try? self.connection?.input(event: .pointerUp(x: click.x, y: click.y, button: 0))
+            }
+            self.finishIfDone()
+        }
+    }
+
+    func stats(steady: Bool, delayMs: UInt32, bitrate: UInt32, sentBitrate: UInt32, framesPerSecond: UInt32) {
+        guard options.stats else { return }
+        events.async {
+            print("stats: delay \(delayMs) ms, sending \(sentBitrate / 1000) of \(bitrate / 1000) kbit/s at \(framesPerSecond) fps")
+        }
+    }
+
+    func closed(reason: String) {
+        events.async { self.fail("the window's stream ended: \(reason)") }
+    }
+
+    func failed(message: String) {
+        events.async { self.fail(message) }
+    }
+
+    func disconnected(failure: ConnectionFailure?) {
+        events.async { self.fail("lost the connection: \(failure?.message ?? "closed")") }
+    }
+}
+
+/// `--probe --host <host> [--window <id>] [--frames <n>] [--click <x,y>] [--save <file.png>] [--stats]
+/// [--fps <n>] [--bitrate <bits a second>] [--age] [--size <w>x<h>]
+/// [--ssh-arg <arg>]... [--remote-yonda <path>]`
+public enum ProbeCommand {
+    public static func run(_ arguments: Arguments) -> Never {
+        var options = Probe.Options()
+        options.host = arguments.value("--host") ?? ""
+        options.sshArgs = arguments.values("--ssh-arg")
+        options.remoteYonda = arguments.value("--remote-yonda")
+        options.window = arguments.value("--window").flatMap(UInt32.init) ?? 1
+        options.frames = arguments.value("--frames").flatMap(Int.init) ?? 30
+        options.savePath = arguments.value("--save")
+        options.stats = arguments.has("--stats")
+        options.framesPerSecond = arguments.value("--fps").flatMap(UInt32.init) ?? 30
+        options.bitrate = arguments.value("--bitrate").flatMap(UInt32.init)
+        options.age = arguments.has("--age")
+        if let size = arguments.value("--size")?.split(separator: "x").compactMap({ UInt32($0) }), size.count == 2 {
+            options.size = (size[0], size[1])
+        }
+        if let parts = arguments.value("--click")?.split(separator: ",").compactMap({ Double($0) }), parts.count == 2 {
+            options.click = (parts[0], parts[1])
+        }
+        guard !options.host.isEmpty else {
+            printError("usage: --probe --host <host> [--window <id>] [--frames <n>] [--click <x,y>] [--save <file.png>]")
+            exit(2)
+        }
+        Probe(options: options).run()
+    }
+}
