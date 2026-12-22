@@ -18,9 +18,20 @@ struct PageArea: View {
         ZStack {
             // The page begins below the toolbar, or what it has in its corner could not be
             // reached. Behind the toolbar its own edge goes on.
-            WebArea(view: page.view, below: coveredBelow)
-                .backgroundExtensionEffect()
+            EdgeArea(view: page.edge)
+                .ignoresSafeArea()
                 .opacity(absence == nil && page.problem == nil ? 1 : 0)
+            VStack(spacing: 0) {
+                WebArea(view: page.view, below: page.isBusyBelow ? 0 : coveredBelow)
+                    .overlay(alignment: .top) {
+                        EdgeArea(view: page.fade)
+                            .frame(height: 18)
+                            .opacity(page.isScrolled ? 1 : 0)
+                            .animation(.smooth(duration: 0.2), value: page.isScrolled)
+                    }
+                if page.isBusyBelow { EdgeArea(view: page.foot).frame(height: coveredBelow) }
+            }
+            .opacity(absence == nil && page.problem == nil ? 1 : 0)
             if let absence {
                 ContentUnavailableView {
                     Label(absence.title, systemImage: absence.symbol)
@@ -39,6 +50,13 @@ struct PageArea: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
+}
+
+private struct EdgeArea: NSViewRepresentable {
+    let view: PageEdgeView
+
+    func makeNSView(context: Context) -> PageEdgeView { view }
+    func updateNSView(_ nsView: PageEdgeView, context: Context) {}
 }
 
 private struct WebArea: NSViewRepresentable {

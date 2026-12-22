@@ -214,11 +214,11 @@ struct LivePageTests {
         let page = try await page()
         await page.measure()
         #expect(page.scrolls)
-        #expect(page.colours?.isDarkAbove == false && page.colours?.isDarkBelow == false)
+        #expect(page.isDarkAbove == false && page.isDarkBelow == false)
         _ = try await page.view.web.evaluateJavaScript("document.body.style.height = '100vh'; document.body.style.background = 'linear-gradient(#111, #111 50%, #eee 51%)'; 0")
         try await until {
             await page.measure()
-            return !page.scrolls && page.colours?.isDarkAbove == true && page.colours?.isDarkBelow == false
+            return !page.scrolls && page.isDarkAbove == true && page.isDarkBelow == false
         }
         // Room taken by what floats there does not make it one that scrolls.
         page.view.covered = NSEdgeInsets(top: 0, left: 0, bottom: 150, right: 0)
@@ -244,6 +244,90 @@ struct LivePageTests {
         _ = try await page.view.web.evaluateJavaScript("document.body.style.overflow = 'hidden'; 0")
         await page.measure()
         #expect(!page.scrolls)
+    }
+
+    @Test func aPageWithControlsAtTheBottomIsMovedClearOfTheGlass() async throws {
+        let page = try await page()
+        page.floating = 120
+        let body = "document.body.style.cssText = 'margin: 0; height: 100vh; overflow: hidden'; document.body.innerHTML = '<div onclick=\"0\" style=\"height: 100vh; cursor: pointer\"></div>'; 0"
+        _ = try await page.view.web.evaluateJavaScript(body)
+        await page.measure()
+        // A page that can be clicked anywhere has no controls down there.
+        #expect(!page.isBusyBelow)
+        let next = "document.body.insertAdjacentHTML('beforeend', '<button style=\"position: fixed; left: 20px; bottom: 12px\">Next</button>'); 0"
+        _ = try await page.view.web.evaluateJavaScript(next)
+        await page.measure()
+        #expect(page.isBusyBelow)
+        // Moved up, it is out of the way, and the page does not go back under for that.
+        page.view.covered = NSEdgeInsets(top: 0, left: 0, bottom: 120, right: 0)
+        await page.measure()
+        #expect(page.isBusyBelow)
+    }
+
+    /// The colours along a row, one for each place.
+    private func colours(_ edge: PageEdge, at places: [Int]) throws -> [String] {
+        let row = NSBitmapImageRep(cgImage: edge.row)
+        return try places.map { x in
+            let colour = try #require(row.colorAt(x: x, y: 0))
+            return [colour.redComponent, colour.greenComponent, colour.blueComponent].map { $0 > 0.5 ? "1" : "0" }.joined()
+        }
+    }
+
+    @Test func textAtTheEdgeOfAPageIsLeftOutAndABorderStaysWhereItIs() throws {
+        // Dark for 300, then light, with strokes of text over both: many down, and in a
+        // headline a long one across.
+        let tall = 60
+        let context = try #require(
+            CGContext(
+                data: nil, width: 1000, height: tall, bitsPerComponent: 8, bytesPerRow: 4000, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+        let (black, white) = (CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 1), CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1))
+        context.setFillColor(white)
+        context.fill(CGRect(x: 0, y: 0, width: 1000, height: tall))
+        context.setFillColor(black)
+        context.fill(CGRect(x: 0, y: 0, width: 300, height: tall))
+        for x in stride(from: 500, to: 700, by: 9) { context.fill(CGRect(x: x, y: 0, width: 4, height: tall)) }
+        context.fill(CGRect(x: 720, y: 40, width: 200, height: 20))
+        context.setFillColor(white)
+        for x in stride(from: 100, to: 200, by: 9) { context.fill(CGRect(x: x, y: 0, width: 4, height: tall)) }
+        let drawn = try #require(context.makeImage())
+        let edge = try #require(PageEdge(of: drawn, reach: 40))
+        #expect(try colours(edge, at: [0, 101, 150, 299]) == Array(repeating: "000", count: 4))
+        #expect(try colours(edge, at: [300, 502, 600, 800, 999]) == Array(repeating: "111", count: 5))
+        #expect(!edge.isDark)
+    }
+
+    @Test func behindTheToolbarIsTheVeryEdgeOfThePage() async throws {
+        let page = try await page()
+        // A narrow band, as of a slide that does not fill its page.
+        let band = "document.body.innerHTML = ''; document.body.style.cssText = 'margin: 0; height: 100vh; background: linear-gradient(#000 20px, #fff 20px)'; 0"
+        _ = try await page.view.web.evaluateJavaScript(band)
+        try await until {
+            await page.measure()
+            return page.isDarkAbove == true
+        }
+        let edge = try #require(page.edge.edge)
+        #expect(try colours(edge, at: [10, 400]) == ["000", "000"])
+        // So does a narrow one down its side.
+        _ = try await page.view.web.evaluateJavaScript("document.body.style.background = 'linear-gradient(90deg, #000 6px, #fff 6px)'; 0")
+        try await until {
+            await page.measure()
+            return page.isDarkAbove == false
+        }
+        let side = try #require(page.edge.edge)
+        let scale = side.row.width / 800
+        #expect(try colours(side, at: [2 * scale, 5 * scale, 7 * scale, 400 * scale]) == ["000", "000", "111", "111"])
+        #expect(page.isDarkBelow == false)
+
+        // It follows the page by itself while the page changes.
+        _ = try await page.view.web.evaluateJavaScript("document.body.style.background = '#000'; document.body.click(); 0")
+        try await until { page.isDarkAbove == true }
+
+        #expect(!page.isScrolled)
+        _ = try await page.view.web.evaluateJavaScript("document.body.style.height = '300vh'; scrollTo(0, 200); 0")
+        try await until { page.isScrolled }
+        _ = try await page.view.web.evaluateJavaScript("scrollTo(0, 0)")
+        try await until { !page.isScrolled }
     }
 
     @Test func aPageIsOpenedByTheNameAPersonWouldUse() {

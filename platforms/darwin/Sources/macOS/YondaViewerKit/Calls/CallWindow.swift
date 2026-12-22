@@ -43,18 +43,22 @@ struct CallView: View {
     private var asked: Asked? { calls.current(at: place) }
 
     var body: some View {
-        PageArea(page: page, absence: absence, coveredBelow: page.scrolls ? replyHeight : 0)
+        PageArea(page: page, absence: absence, coveredBelow: page.scrolls || page.isBusyBelow ? replyHeight : 0)
             .overlay(alignment: .bottom) {
                 if let asked {
                     Reply(calls: calls, page: page, asked: asked, standing: standing)
                         .id(asked.id)
-                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { replyHeight = $0 }
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                            // As high as it has been: the page is not to jump whenever it shrinks.
+                            replyHeight = max(replyHeight, height)
+                            page.floating = replyHeight
+                        }
                         // The page is as light or dark as it is, and glass has to go with that.
-                        .environment(\.colorScheme, scheme(page.colours?.isDarkBelow))
+                        .environment(\.colorScheme, scheme(page.isDarkBelow))
                         .transition(.blurReplace)
                 }
             }
-            .preferredColorScheme(page.colours.map { scheme($0.isDarkAbove) })
+            .preferredColorScheme(page.isDarkAbove.map(scheme))
         .animation(.smooth(duration: 0.25), value: asked?.id)
         .frame(minWidth: 560, minHeight: 420)
         .navigationTitle(title)

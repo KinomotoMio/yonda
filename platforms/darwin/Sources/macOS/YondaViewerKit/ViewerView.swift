@@ -24,11 +24,12 @@ public struct ViewerView<Accessory: View>: View {
         self.init(session: session, calls: calls, here: ServersHere(), accessory: accessory)
     }
 
-    init(session: Session, calls: Calls?, here: ServersHere, @ViewBuilder accessory: () -> Accessory) {
+    init(session: Session, calls: Calls?, here: ServersHere, shownHere: UInt16? = nil, @ViewBuilder accessory: () -> Accessory) {
         self.session = session
         self.calls = calls
         self.accessory = accessory()
         _here = State(initialValue: here)
+        _shownHere = State(initialValue: shownHere)
     }
 
     public var body: some View {
@@ -39,7 +40,7 @@ public struct ViewerView<Accessory: View>: View {
             .toolbar(removing: .title)
             .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
             .toolbar { toolbar }
-            .preferredColorScheme(shownPage?.colours.map { $0.isDarkAbove ? .dark : .light })
+            .preferredColorScheme(shownPage?.isDarkAbove.map { $0 ? .dark : .light })
             .overlay(alignment: .top) {
                 if session.phase == .connected, let problem = session.notice {
                     ProblemBanner(text: problem, dismiss: session.dismissProblem)
@@ -137,6 +138,8 @@ public struct ViewerView<Accessory: View>: View {
                 .help("Back to all that is running")
         }
         .hidden(isHome)
+
+        ToolbarSpacer(.fixed, placement: .navigation)
 
         ToolbarItem(placement: .navigation) { WindowTitle(title: title, subtitle: subtitle) }
             .hidden(isHome)

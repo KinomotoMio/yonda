@@ -40,6 +40,16 @@ enum PageScript {
           }
           addEventListener('scroll', moved, { capture: true, passive: true })
           addEventListener('resize', moved)
+          // Something may be about to look different.
+          let scroller = null
+          const stirred = (event) => {
+            // The page itself, or a part of it that reaches its upper edge.
+            const part = event.target === document ? document.scrollingElement : event.target
+            if (event.type === 'scroll' && part?.getBoundingClientRect && (part === document.scrollingElement || part.getBoundingClientRect().top < 1)) scroller = part
+            webkit.messageHandlers.yonda.postMessage({ scrolled: (scroller?.scrollTop ?? 0) > 0 })
+          }
+          for (const event of ['scroll', 'resize', 'load', 'click', 'keyup', 'transitionrun', 'transitionend', 'animationstart', 'animationend'])
+            addEventListener(event, stirred, { capture: true, passive: true })
           globalThis.yonda = {
             at: (x, y) => {
               const element = document.elementFromPoint(x, y)
@@ -50,6 +60,17 @@ enum PageScript {
               return chosen && { ...box(chosen), selector: selector(chosen), element: chosen.localName, text: words(chosen) }
             },
             forget: () => { chosen = null },
+            // Whether something that can be used is in the lowest `height` points of the window.
+            busy: (height) => {
+              for (let y = innerHeight - 6; y > innerHeight - height; y -= 14)
+                for (let x = 10; x < innerWidth; x += 18) {
+                  const element = document.elementFromPoint(x, y)
+                  if (!element || element.getBoundingClientRect().height > innerHeight / 2) continue
+                  if (element.closest('a, button, input, select, textarea, summary, [role=button], [role=link], [role=tab], [contenteditable]')
+                    || getComputedStyle(element).cursor === 'pointer') return { busy: true }
+                }
+              return { busy: false }
+            },
             tall: () => {
                 // A page that forbids scrolling has no end to keep clear, however tall it is.
                 const fixed = [document.documentElement, document.body].some(

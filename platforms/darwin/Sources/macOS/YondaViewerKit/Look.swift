@@ -100,14 +100,14 @@ struct WindowTitle: View {
     var subtitle = ""
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
             Text(verbatim: title).font(.headline)
-            if !subtitle.isEmpty { Text(verbatim: subtitle).font(.caption).opacity(0.7) }
+            if !subtitle.isEmpty { Text(verbatim: subtitle).font(.subheadline).opacity(0.65) }
         }
         .lineLimit(1)
-        .frame(maxWidth: 320, alignment: .leading)
+        .frame(maxWidth: 420)
         .fixedSize()
-        .padding(.horizontal, 10)
+        .padding(.horizontal, 8)
         .accessibilityElement(children: .combine)
     }
 }

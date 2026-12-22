@@ -97,7 +97,12 @@ package struct SharingButton: View {
     package var body: some View {
         SettingsLink {
             if needsAttention {
-                Label("Sharing needs permission", systemImage: "exclamationmark.triangle").labelStyle(.titleAndIcon)
+                // Not a label, which a toolbar shows without its words.
+                HStack(spacing: 6) {
+                    Image(systemName: "exclamationmark.triangle")
+                    Text("Sharing needs permission")
+                }
+                .padding(.horizontal, 6)
             } else {
                 Label(sharing.isSharing ? "Sharing its windows" : "Not shared", systemImage: sharing.isSharing ? "rectangle.inset.filled.on.rectangle" : "rectangle.on.rectangle")
                     .labelStyle(.iconOnly)

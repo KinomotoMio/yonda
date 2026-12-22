@@ -16,14 +16,29 @@ final class LivePage: NSObject {
     /// as an application does, is laid out to the window's edges, under what floats there.
     /// One that scrolls keeps its end clear of that.
     private(set) var scrolls = false
-    /// The page's colours as it is drawn, whatever the system's are. What is around it and
-    /// floats over it goes by these.
-    private(set) var colours: Colours?
+    /// The page has controls of its own where something floats over it, such as the buttons
+    /// that turn the slides of a talk. It is moved clear of that, and stays so.
+    private(set) var isBusyBelow = false
+    /// How high what floats over the bottom reaches.
+    @ObservationIgnored var floating: CGFloat = 0
+    /// Whether the page is dark at its upper edge and at the bottom, as it is drawn and
+    /// whatever the system is. What floats over it goes by these.
+    private(set) var isDarkAbove: Bool?
+    private(set) var isDarkBelow: Bool?
     /// How often the person has turned to the page itself.
     private(set) var uses = 0
 
     @ObservationIgnored private var system: NSKeyValueObservation?
     @ObservationIgnored let view = PointableWebView()
+    /// Whether the page goes on above what the window shows of it.
+    private(set) var isScrolled = false
+    /// What is behind the toolbar, and what the page passes into there when it is scrolled.
+    @ObservationIgnored let edge = PageEdgeView()
+    @ObservationIgnored let fade = PageEdgeView(fades: true)
+    /// What is below the page where it is moved clear of what floats there.
+    @ObservationIgnored let foot = PageEdgeView()
+    @ObservationIgnored private var moving = Date.distantPast
+    @ObservationIgnored private var following: Task<Void, Never>?
     @ObservationIgnored private var site: URL?
     @ObservationIgnored private let world = WKContentWorld.world(name: PageScript.world)
 
@@ -79,13 +94,53 @@ final class LivePage: NSObject {
     /// Looks at the page as it is drawn. What it says its colour is can be anything: a page
     /// whose background is a picture or a gradient says it is white.
     private func look() async {
+        await lookAtEdge()
+        if isBusyBelow {
+            guard let found = await row(CGRect(x: view.open.minX, y: view.open.maxY - 1, width: view.open.width, height: 1), reach: 3) else { return }
+            foot.edge = found
+            if isDarkBelow != found.isDark { isDarkBelow = found.isDark }
+            return
+        }
         let small = WKSnapshotConfiguration()
-        small.rect = view.open
+        small.rect = view.open.divided(atDistance: view.open.height / 4, from: .maxYEdge).slice
         small.snapshotWidth = 48
-        guard view.web.url != nil, !view.open.isEmpty, let drawn = try? await view.web.takeSnapshot(configuration: small),
-            let colours = Colours(of: drawn)
+        guard view.web.url != nil, !small.rect.isEmpty, let drawn = try? await view.web.takeSnapshot(configuration: small),
+            let light = drawn.light
         else { return }
-        if self.colours != colours { self.colours = colours }
+        if isDarkBelow != (light < 0.5) { isDarkBelow = light < 0.5 }
+    }
+
+    private func lookAtEdge() async {
+        // The page's own narrow borders are to go on too, but not text that passes.
+        let part = CGRect(x: view.open.minX, y: view.open.minY, width: view.open.width, height: isScrolled ? 32 : 1)
+        guard let found = await row(part, reach: isScrolled ? 45 : 3) else { return }
+        edge.edge = found
+        fade.edge = found
+        if isDarkAbove != found.isDark { isDarkAbove = found.isDark }
+    }
+
+    private func row(_ part: CGRect, reach: Double) async -> PageEdge? {
+        let configuration = WKSnapshotConfiguration()
+        configuration.rect = part
+        guard view.web.url != nil, view.open.width > 1, view.open.height > 1,
+            let drawn = try? await view.web.takeSnapshot(configuration: configuration),
+            let picture = drawn.cgImage(forProposedRect: nil, context: nil, hints: nil)
+        else { return nil }
+        return PageEdge(of: picture, reach: Int(reach * Double(picture.width) / part.width))
+    }
+
+    /// The page moves: its edge is followed until it has been still for a while.
+    fileprivate func stirred(scrolled: Bool) {
+        if isScrolled != scrolled { isScrolled = scrolled }
+        moving = .now
+        guard following == nil else { return }
+        following = Task { [weak self] in
+            while let self, -self.moving.timeIntervalSinceNow < 0.5 {
+                await self.lookAtEdge()
+                try? await Task.sleep(for: .milliseconds(16))
+            }
+            self?.following = nil
+        }
     }
 
     /// What the person sees of it now, small.
@@ -106,6 +161,9 @@ final class LivePage: NSObject {
         // same question both ways, it would go back and forth for ever.
         let scrolls = height > view.open.height + (self.scrolls ? 0 : view.covered.bottom) + 1
         if self.scrolls != scrolls { self.scrolls = scrolls }
+        if !isBusyBelow, floating > 0, (await ask("return yonda.busy(height)", ["height": floating])?["busy"] as? Bool) == true {
+            isBusyBelow = true
+        }
     }
 
     // MARK: Pointing
@@ -223,41 +281,22 @@ final class LivePage: NSObject {
     }
 }
 
-/// What a small picture of a page tells of its colours.
-struct Colours: Equatable {
-    /// The colour there is most of along the upper edge.
-    let top: NSColor
-    /// Whether that is a dark one, and whether the page is dark at the bottom.
-    let isDarkAbove: Bool
-    let isDarkBelow: Bool
-
-    init?(of picture: NSImage) {
-        let side = 24
+extension NSImage {
+    /// How light it is on the whole, from 0 to 1.
+    fileprivate var light: Double? {
         guard
-            let pixels = NSBitmapImageRep(
-                bitmapDataPlanes: nil, pixelsWide: side, pixelsHigh: side, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
+            let pixel = NSBitmapImageRep(
+                bitmapDataPlanes: nil, pixelsWide: 8, pixelsHigh: 8, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
                 isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0),
-            let context = NSGraphicsContext(bitmapImageRep: pixels)
+            let context = NSGraphicsContext(bitmapImageRep: pixel)
         else { return nil }
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = context
-        picture.draw(in: CGRect(x: 0, y: 0, width: side, height: side), from: .zero, operation: .copy, fraction: 1)
+        draw(in: CGRect(x: 0, y: 0, width: 8, height: 8), from: .zero, operation: .copy, fraction: 1)
         NSGraphicsContext.restoreGraphicsState()
-
-        func light(_ colour: NSColor) -> Double {
-            0.299 * colour.redComponent + 0.587 * colour.greenComponent + 0.114 * colour.blueComponent
-        }
-        // Colours near enough alike count as one.
-        var along: [Int: (count: Int, colour: NSColor)] = [:]
-        for colour in (0..<side).compactMap({ pixels.colorAt(x: $0, y: 0) }) {
-            let parts = [colour.redComponent, colour.greenComponent, colour.blueComponent]
-            along[parts.reduce(0) { $0 * 16 + Int($1 * 12) }, default: (0, colour)].count += 1
-        }
-        guard let top = along.values.max(by: { $0.count < $1.count })?.colour else { return nil }
-        self.top = top
-        isDarkAbove = light(top) < 0.5
-        let below = (side * 3 / 4..<side).flatMap { y in (0..<side).compactMap { pixels.colorAt(x: $0, y: y) } }
-        isDarkBelow = below.reduce(0) { $0 + light($1) } / Double(max(1, below.count)) < 0.5
+        let colours = (0..<64).compactMap { pixel.colorAt(x: $0 % 8, y: $0 / 8) }
+        guard !colours.isEmpty else { return nil }
+        return colours.reduce(0) { $0 + 0.299 * $1.redComponent + 0.587 * $1.greenComponent + 0.114 * $1.blueComponent } / Double(colours.count)
     }
 }
 
@@ -270,13 +309,19 @@ private final class MovedHandler: NSObject, WKScriptMessageHandler {
     }
 
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-        page?.chosenMoved(to: LivePage.box(message.body))
+        if let scrolled = (message.body as? [String: Any])?["scrolled"] as? Bool {
+            page?.stirred(scrolled: scrolled)
+        } else {
+            page?.chosenMoved(to: LivePage.box(message.body))
+        }
     }
 }
 
 extension LivePage: WKNavigationDelegate {
     func webView(_ web: WKWebView, didCommit navigation: WKNavigation!) {
         problem = nil
+        isScrolled = false
+        isBusyBelow = false
         // What was pointed at went with the page it was on.
         view.outline = nil
     }
