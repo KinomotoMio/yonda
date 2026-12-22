@@ -164,6 +164,9 @@ public final class ScreenWindowProvider: WindowProvider, @unchecked Sendable {
         }
     }
 
+    public func clipboardChanges() -> UInt64? { HostClipboard.changes }
+    public func clipboard() -> Clipboard { HostClipboard.read() }
+
     public func requestKeyframe(capture: UInt64) {
         guard let state = lock.withLock({ captures[capture] }) else { return }
         state.queue.async {

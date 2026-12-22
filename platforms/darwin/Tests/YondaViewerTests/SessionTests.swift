@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import Synchronization
 import Testing
 import YondaCore
@@ -14,6 +14,7 @@ private final class TestConnection: WindowConnectionProtocol {
         var opened = [UInt32]()
         var closes = 0
         var rejectOpen = false
+        var input = [InputEvent]()
     }
     let calls = Mutex(Calls())
     var recorded: Calls { calls.withLock { $0 } }
@@ -26,7 +27,7 @@ private final class TestConnection: WindowConnectionProtocol {
         }
     }
     func closeWindow() { calls.withLock { $0.closes += 1 } }
-    func input(event: InputEvent) {}
+    func input(event: InputEvent) { calls.withLock { $0.input.append(event) } }
     func shown(timestampUs: UInt64) {}
     func requestKeyframe() {}
 }
@@ -237,5 +238,44 @@ private func flush(_ listener: Listener) async {
         await flush(listener)
         #expect(session.problem == "The window's stream ended: window disappeared")
         #expect(session.phase == .connected)
+    }
+
+    @Test func theClipboardGoesOnlyWhenPastedAndComesBackOnceCopied() async throws {
+        let pasteboard = NSPasteboard(name: .init("yonda-test-\(UUID().uuidString)"))
+        defer { pasteboard.releaseGlobally() }
+        let session = Session(
+            arguments: Arguments(["--host", "1"]), servers: HostServers(), clipboard: SharedClipboard(pasteboard: pasteboard))
+        let listener = try #require(session.beginConnection())
+        let connection = TestConnection()
+        session.finishConnection(.success(connection), for: listener)
+        listener.connected(hostname: nil)
+        await flush(listener)
+
+        Clipboard(text: "from here", png: nil).put(on: pasteboard)
+        session.video.send?(.key(usage: 4, down: true, modifiers: 0))
+        #expect(connection.recorded.input.count == 1)
+        session.video.willPaste?()
+        session.video.willPaste?()
+        guard case .clipboard(let sent) = connection.recorded.input.last else { throw YondaError.Failed(message: "nothing was sent") }
+        #expect(sent == Clipboard(text: "from here", png: nil))
+        #expect(connection.recorded.input.count == 2, "pasted twice, it is sent once")
+
+        // A one-pixel picture, as a screenshot is: no text, and larger as TIFF than as PNG.
+        let picture = try #require(NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: 1, pixelsHigh: 1, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
+            isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        pasteboard.clearContents()
+        pasteboard.setData(picture.tiffRepresentation, forType: .tiff)
+        session.video.willPaste?()
+        guard case .clipboard(let shot) = connection.recorded.input.last else { throw YondaError.Failed(message: "no picture was sent") }
+        #expect(shot.text == nil)
+        #expect(shot.png.flatMap { Data(base64Encoded: $0) }.flatMap(NSBitmapImageRep.init(data:))?.pixelsWide == 1)
+
+        listener.copied(clipboard: Clipboard(text: "from there", png: nil))
+        await flush(listener)
+        #expect(pasteboard.string(forType: .string) == "from there")
+        session.video.willPaste?()
+        #expect(connection.recorded.input.count == 3, "the host has it already")
+        session.disconnect()
     }
 }

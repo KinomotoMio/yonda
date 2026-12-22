@@ -17,6 +17,7 @@ use std::sync::Arc;
 
 use yonda_host::share as host;
 use yonda_protocol::attach;
+pub use yonda_protocol::attach::Clipboard;
 
 pub mod calls;
 pub mod picture;
@@ -131,6 +132,23 @@ pub enum InputEvent {
     Text {
         text: String,
     },
+    /// What is to be on the host's clipboard for the keys that follow.
+    Clipboard {
+        clipboard: Clipboard,
+    },
+}
+
+/// `png` is a picture as a PNG file in base64.
+#[uniffi::remote(Record)]
+pub struct Clipboard {
+    pub text: Option<String>,
+    pub png: Option<String>,
+}
+
+/// Whether there is anything in it to carry, and not too much.
+#[uniffi::export]
+pub fn is_worth_carrying(clipboard: Clipboard) -> bool {
+    clipboard.is_worth_carrying()
 }
 
 /// The bits of `InputEvent.Key.modifiers`.
@@ -224,6 +242,7 @@ impl From<attach::InputEvent> for InputEvent {
             attach::InputEvent::Scroll { x, y, dx, dy } => InputEvent::Scroll { x, y, dx, dy },
             attach::InputEvent::Key { usage, down, modifiers } => InputEvent::Key { usage, down, modifiers },
             attach::InputEvent::Text { text } => InputEvent::Text { text },
+            attach::InputEvent::Clipboard { clipboard } => InputEvent::Clipboard { clipboard },
         }
     }
 }
@@ -239,6 +258,7 @@ impl From<InputEvent> for attach::InputEvent {
             InputEvent::Scroll { x, y, dx, dy } => attach::InputEvent::Scroll { x, y, dx, dy },
             InputEvent::Key { usage, down, modifiers } => attach::InputEvent::Key { usage, down, modifiers },
             InputEvent::Text { text } => attach::InputEvent::Text { text },
+            InputEvent::Clipboard { clipboard } => attach::InputEvent::Clipboard { clipboard },
         }
     }
 }
@@ -307,6 +327,10 @@ pub trait WindowProvider: Send + Sync {
     /// Aim for this many bits and frames a second from now on. Called when a capture starts
     /// and whenever the connection turns out to carry more or less than was being sent.
     fn set_rate(&self, capture: u64, bitrate: u32, frames_per_second: u32);
+    /// A number that is another one whenever something was put on this machine's clipboard;
+    /// nil where it cannot be read.
+    fn clipboard_changes(&self) -> Option<u64>;
+    fn clipboard(&self) -> Clipboard;
 }
 
 struct ProviderBridge(Arc<dyn WindowProvider>);
@@ -357,6 +381,14 @@ impl host::WindowProvider for ProviderBridge {
 
     fn request_mend(&self, capture: u64) {
         self.0.request_mend(capture);
+    }
+
+    fn clipboard_changes(&self) -> Option<u64> {
+        self.0.clipboard_changes()
+    }
+
+    fn clipboard(&self) -> Clipboard {
+        self.0.clipboard()
     }
 
     fn set_rate(&self, capture: u64, bitrate: u32, frames_per_second: u32) {
@@ -426,6 +458,8 @@ pub trait WindowObserver: Send + Sync {
     fn frame(&self, keyframe: bool, timestamp_us: u64, data: Vec<u8>);
     /// The window's stream ended; the connection is still usable.
     fn closed(&self, reason: String);
+    /// The person copied this in the window they are shown.
+    fn copied(&self, clipboard: Clipboard);
     /// A request could not be carried out; the connection is still usable.
     fn failed(&self, message: String);
     /// The connection is gone. `failure` is nil when this side ended it.
@@ -453,6 +487,9 @@ impl yonda_client::WindowObserver for ObserverBridge {
     }
     fn closed(&self, reason: String) {
         self.0.closed(reason);
+    }
+    fn copied(&self, clipboard: Clipboard) {
+        self.0.copied(clipboard);
     }
     fn failed(&self, message: String) {
         self.0.failed(message);

@@ -7,6 +7,7 @@ public struct ViewingSettings: View {
     @AppStorage(PictureChoice.framesKey) private var framesPerSecond = PictureChoice.defaultFrames
     @AppStorage(PictureChoice.megabitsKey) private var megabits = PictureChoice.defaultMegabits
     @AppStorage("showStreamStats") private var showStats = false
+    @AppStorage(SharedClipboard.key) private var sharesClipboard = true
 
     public init() {}
 
@@ -37,6 +38,12 @@ public struct ViewingSettings: View {
                     ? "Yonda finds what the connection carries and keeps the picture prompt, giving up sharpness and then frames when it has to, and taking them back when it can."
                     : "The picture holds to this whatever the connection does. On a connection that cannot carry it, it stops and starts instead of adjusting.")
                     .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            Section {
+                Toggle(isOn: $sharesClipboard) {
+                    Text("Copy and paste between Macs")
+                    Text("What you copied here goes to the other Mac when you paste in its window, and not before. What you copy in its window comes back here.")
+                }
             }
             Section {
                 Toggle(isOn: $showStats) {

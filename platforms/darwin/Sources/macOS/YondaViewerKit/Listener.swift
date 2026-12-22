@@ -89,6 +89,10 @@ final class Listener: WindowObserver, @unchecked Sendable {
         onMain { $0.closed(reason: reason) }
     }
 
+    func copied(clipboard: Clipboard) {
+        onMain { $0.clipboard.copiedThere(clipboard) }
+    }
+
     func failed(message: String) {
         onMain { $0.failed(message: message) }
     }

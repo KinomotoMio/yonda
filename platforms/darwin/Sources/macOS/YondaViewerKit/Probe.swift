@@ -159,6 +159,8 @@ final class Probe: WindowObserver, @unchecked Sendable {
         events.async { self.fail("the window's stream ended: \(reason)") }
     }
 
+    func copied(clipboard: Clipboard) {}
+
     func failed(message: String) {
         events.async { self.fail(message) }
     }

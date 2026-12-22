@@ -42,7 +42,7 @@ private func until(_ done: () -> Bool) async throws {
 
     @Test func aHostThatIsNotSharingStillShowsWhatIsRunning() async throws {
         let mirrors = TestMirrors()
-        let session = Session(arguments: Arguments(["--host", "1"]), servers: mirrors.servers())
+        let session = Session(arguments: Arguments(["--host", "1"]), servers: mirrors.servers(), clipboard: SharedClipboard())
         let windows = try #require(session.beginConnection())
         session.servers.connect(host: "1", sshArgs: [], remoteYonda: nil)
         let (observer, _) = try await mirrors.latest(1)

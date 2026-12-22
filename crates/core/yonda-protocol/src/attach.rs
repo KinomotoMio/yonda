@@ -136,6 +136,33 @@ pub enum InputEvent {
     Text {
         text: String,
     },
+    /// What the person has on their own clipboard, said just before the keys that paste it:
+    /// it is to be on the host's by the time they arrive. Hosts that do not know it paste
+    /// what they had.
+    Clipboard {
+        clipboard: Clipboard,
+    },
+}
+
+/// What a clipboard holds, as far as it is carried from one machine to the other.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Clipboard {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    /// A picture, such as a screenshot: a PNG file in base64.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub png: Option<String>,
+}
+
+impl Clipboard {
+    /// The most that is carried. It goes the way keys go, and those behind it wait.
+    pub const MOST: usize = 12 * 1024 * 1024;
+
+    /// Whether there is anything in it to carry, and not too much.
+    pub fn is_worth_carrying(&self) -> bool {
+        let length = |part: &Option<String>| part.as_ref().map_or(0, String::len);
+        (1..=Self::MOST).contains(&(length(&self.text) + length(&self.png)))
+    }
 }
 
 /// Client → host.
@@ -275,6 +302,11 @@ pub enum ServerMessage {
     /// The window's stream ended: it was closed here or on the host, or could not be captured.
     Closed {
         reason: String,
+    },
+    /// The person copied something in what they are shown, and this is what the host's
+    /// clipboard holds now.
+    Clipboard {
+        clipboard: Clipboard,
     },
     /// A request could not be carried out. The connection stays usable.
     Error {
@@ -799,5 +831,26 @@ mod tests {
         assert_eq!(VideoFrame::decode(mending.encode()), Some(mending));
         assert_eq!(VideoFrame::decode(empty.encode()), Some(empty));
         assert_eq!(VideoFrame::decode(vec![1, 2, 3]), None);
+    }
+
+    #[test]
+    fn a_clipboard_leaves_out_what_it_does_not_hold() {
+        let copied = ServerMessage::Clipboard {
+            clipboard: Clipboard {
+                text: Some("你好".into()),
+                png: None,
+            },
+        };
+        let text = String::from_utf8(copied.encode()).unwrap();
+        assert_eq!(text, r#"{"type":"clipboard","clipboard":{"text":"你好"}}"#);
+        assert_eq!(ServerMessage::decode(text.as_bytes()), Some(copied));
+
+        let of = |length| Clipboard {
+            text: Some("x".repeat(length)),
+            png: None,
+        };
+        assert!(of(1).is_worth_carrying() && of(Clipboard::MOST).is_worth_carrying());
+        assert!(!of(0).is_worth_carrying() && !of(Clipboard::MOST + 1).is_worth_carrying());
+        assert!(!Clipboard::default().is_worth_carrying());
     }
 }

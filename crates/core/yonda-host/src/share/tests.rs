@@ -14,9 +14,23 @@ struct FakeProvider {
     sinks: Mutex<BTreeMap<u64, Arc<dyn FrameSink>>>,
     log: Mutex<Vec<String>>,
     rates: Mutex<Vec<(u32, u32)>>,
+    /// How often something was put there, and what is there.
+    clipboard: Mutex<(u64, Clipboard)>,
+}
+
+fn holding(text: &str) -> Clipboard {
+    Clipboard {
+        text: Some(text.into()),
+        png: None,
+    }
 }
 
 impl FakeProvider {
+    fn put_on_clipboard(&self, clipboard: Clipboard) {
+        let mut held = self.clipboard.lock().unwrap();
+        *held = (held.0 + 1, clipboard);
+    }
+
     fn sink(&self) -> (u64, Arc<dyn FrameSink>) {
         let sinks = self.sinks.lock().unwrap();
         let (capture, sink) = sinks.iter().next_back().expect("a capture was started");
@@ -71,6 +85,10 @@ impl WindowProvider for FakeProvider {
     fn input(&self, _: u64, event: InputEvent) -> Result<(), String> {
         match event {
             InputEvent::Text { text } if text == "fail" => Err("cannot type here".to_string()),
+            InputEvent::Clipboard { clipboard } => {
+                self.put_on_clipboard(clipboard);
+                Ok(())
+            }
             event => {
                 self.log.lock().unwrap().push(format!("input {event:?}"));
                 Ok(())
@@ -92,6 +110,14 @@ impl WindowProvider for FakeProvider {
 
     fn request_mend(&self, _: u64) {
         self.log.lock().unwrap().push("mend".to_string());
+    }
+
+    fn clipboard_changes(&self) -> Option<u64> {
+        Some(self.clipboard.lock().unwrap().0)
+    }
+
+    fn clipboard(&self) -> Clipboard {
+        self.clipboard.lock().unwrap().1.clone()
     }
 
     fn set_rate(&self, _: u64, bitrate: u32, frames_per_second: u32) {
@@ -860,6 +886,57 @@ fn input_reaches_the_open_window_and_failures_are_reported() {
             "input Key { usage: 40, down: true, modifiers: 0 }"
         ]
     );
+}
+
+#[test]
+fn what_the_person_copies_comes_back_and_nothing_else_does() {
+    use yonda_protocol::keys::modifier::META;
+    let mut client = Client::connect();
+    client.open(1);
+    let key = |down| ClientMessage::Input {
+        event: InputEvent::Key {
+            usage: 0x06,
+            down,
+            modifiers: META,
+        },
+    };
+    let quiet = |client: &mut Client| {
+        client
+            .stream
+            .set_read_timeout(Some(Duration::from_millis(250)))
+            .unwrap();
+        let mut byte = [0];
+        let silent = client.stream.read(&mut byte).is_err();
+        client.stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        silent
+    };
+
+    // A program copies, and nobody here did anything.
+    client.provider.put_on_clipboard(holding("an agent's"));
+    assert!(quiet(&mut client));
+
+    // The person does, and it takes the program a moment.
+    client.send(key(true));
+    client.send(key(false));
+    std::thread::sleep(Duration::from_millis(150));
+    client.provider.put_on_clipboard(holding("the person's"));
+    let copied = |text| ServerMessage::Clipboard {
+        clipboard: holding(text),
+    };
+    assert_eq!(client.control(), copied("the person's"));
+
+    // What they bring along to paste is not told back to them, though they also press keys.
+    client.send(ClientMessage::Input {
+        event: InputEvent::Clipboard {
+            clipboard: holding("from here"),
+        },
+    });
+    client.send(key(true));
+    assert!(quiet(&mut client));
+    assert_eq!(client.provider.clipboard(), holding("from here"));
+
+    client.provider.put_on_clipboard(holding("another"));
+    assert_eq!(client.control(), copied("another"));
 }
 
 #[test]

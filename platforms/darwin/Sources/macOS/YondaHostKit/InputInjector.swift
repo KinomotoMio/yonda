@@ -66,6 +66,8 @@ final class InputInjector {
             let key = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: down)
             key?.flags = flags(for: modifiers)
             key?.post(tap: .cghidEventTap)
+        case .clipboard(let clipboard):
+            HostClipboard.put(clipboard)
         case .text(let text):
             bringToFront()
             // The system accepts a limited amount of text per event.

@@ -150,8 +150,10 @@ forwarding have separate controls.
   automatic adaptation or **Custom** limits. A fixed rate can cause stalls on a
   slower link.
 - Each viewer shows one window or display at a time. Resizing a window on the host
-  keeps the original stream dimensions. Audio, pointer shape and shared clipboard
-  are unavailable. Reconnect after restarting the host.
+  keeps the original stream dimensions. Audio and pointer shape are unavailable.
+- Copy in the host's window and paste here, or the other way round, text or a picture.
+  What you copied here is sent only when you paste into the host's window. Switch this
+  off in **Settings → Viewing**.
 
 ### Standalone host
 

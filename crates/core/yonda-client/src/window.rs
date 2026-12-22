@@ -11,8 +11,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use yonda_protocol::attach::{
-    CaptureOptions, ClientMessage, FRAME_CONTROL, FRAME_VIDEO, InputEvent, ServerMessage, VideoFrame, WindowInfo,
-    read_frame, write_frame,
+    CaptureOptions, ClientMessage, Clipboard, FRAME_CONTROL, FRAME_VIDEO, InputEvent, ServerMessage, VideoFrame,
+    WindowInfo, read_frame, write_frame,
 };
 use yonda_protocol::datagram::Arrival;
 
@@ -85,6 +85,10 @@ pub trait WindowObserver: Send + Sync {
     fn frame(&self, frame: VideoFrame);
     /// The window's stream ended; the connection is still usable.
     fn closed(&self, reason: String);
+    /// The person copied this in the window they are shown.
+    fn copied(&self, clipboard: Clipboard) {
+        let _ = clipboard;
+    }
     /// A request could not be carried out; the connection is still usable.
     fn failed(&self, message: String);
     /// The connection is gone. `failure` is `None` when this side ended it.
@@ -455,6 +459,7 @@ fn read_all(
                         std::thread::spawn(move || keep_shortcut(&client, &offer, &connector, &observer));
                     }
                 }
+                Some(ServerMessage::Clipboard { clipboard }) => observer.copied(clipboard),
                 Some(ServerMessage::Error { message }) => {
                     if !greeted {
                         refused = Some(message.clone());

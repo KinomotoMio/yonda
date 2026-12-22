@@ -135,6 +135,9 @@ public final class TestPatternProvider: WindowProvider, @unchecked Sendable {
         }
     }
 
+    public func clipboardChanges() -> UInt64? { nil }
+    public func clipboard() -> Clipboard { Clipboard(text: nil, png: nil) }
+
     public func requestKeyframe(capture: UInt64) {
         queue.async { self.captures[capture]?.forceKeyframe = true }
     }

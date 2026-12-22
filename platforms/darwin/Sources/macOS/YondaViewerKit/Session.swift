@@ -60,6 +60,7 @@ public final class Session {
     public private(set) var recentHosts: [String] = []
 
     @ObservationIgnored let video = VideoView()
+    @ObservationIgnored let clipboard: SharedClipboard
     @ObservationIgnored private let sshArgs: [String]
     @ObservationIgnored private let remoteYonda: String?
     @ObservationIgnored private let remembersHosts: Bool
@@ -79,11 +80,12 @@ public final class Session {
     /// `--ssh-arg <arg>` (repeatable) and `--remote-yonda <path>` change how the host is
     /// reached; `--host <host>` names one to use without remembering it.
     public convenience init(arguments: Arguments = Arguments()) {
-        self.init(arguments: arguments, servers: HostServers())
+        self.init(arguments: arguments, servers: HostServers(), clipboard: SharedClipboard())
     }
 
-    init(arguments: Arguments, servers: HostServers) {
+    init(arguments: Arguments, servers: HostServers, clipboard: SharedClipboard) {
         self.servers = servers
+        self.clipboard = clipboard
         sshArgs = arguments.values("--ssh-arg")
         remoteYonda = arguments.value("--remote-yonda")
         remembersHosts = arguments.value("--host") == nil
@@ -94,6 +96,7 @@ public final class Session {
             debugLog("input \(event)")
             try? self?.connection?.input(event: event)
         }
+        video.willPaste = { [weak self] in self?.bringClipboard() }
         servers.onConnected = { [weak self] in self?.serversConnected() }
         silenceWatch = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.listenForSilence() }
         settingsWatch = NotificationCenter.default.addObserver(
@@ -239,6 +242,7 @@ public final class Session {
         connection = nil
         listener = nil
         windowsHostname = nil
+        clipboard.forget()
         windows = []
         clearPicture()
     }
@@ -349,6 +353,15 @@ public final class Session {
         guard !typed.isEmpty else { return }
         try? connection?.input(event: .text(text: typed))
         typed = ""
+    }
+
+    /// Goes ahead of the keys that paste it.
+    private func bringClipboard() {
+        switch clipboard.toPaste() {
+        case .nothingNew: break
+        case .clipboard(let clipboard): try? connection?.input(event: .clipboard(clipboard: clipboard))
+        case .tooLarge: problem = "What you copied is too large to paste on \(hostLabel). Copy a smaller part of it."
+        }
     }
 
     public func dismissProblem() {

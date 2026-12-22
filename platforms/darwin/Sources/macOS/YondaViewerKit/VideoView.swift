@@ -7,6 +7,8 @@ import YondaCore
 final class VideoView: NSView {
     /// Where input goes. Called on the main thread.
     var send: ((InputEvent) -> Void)?
+    /// Called before the keys that paste are sent.
+    var willPaste: (() -> Void)?
 
     private var picture: CVPixelBuffer?
     private var pressed: Set<UInt8> = []
@@ -136,6 +138,7 @@ final class VideoView: NSView {
         guard window?.firstResponder === self, event.type == .keyDown, event.modifierFlags.contains(.command),
             event.charactersIgnoringModifiers?.lowercased() != "q"
         else { return super.performKeyEquivalent(with: event) }
+        if event.charactersIgnoringModifiers?.lowercased() == "v" { willPaste?() }
         key(event, down: true)
         key(event, down: false)
         return true

@@ -287,7 +287,8 @@ connection carries latency-sensitive traffic once it is established.
 | Other programs and agents using Yonda | the `yonda` command | `yonda host ports`, `yonda strategies`, `yonda call` and `yonda calls` print JSON with `--json`. | CLI only |
 | An agent asking a person to try a page, and the answer | files the agent's machine keeps for a week, under `~/.yonda/calls` | Neither has to be there while the other is. | works on one machine |
 | Numeric stream records | a separate SSH connection, even during a stream | Fetch a complete record for [analysis and pacing replay](streaming.md#finding-out-why-a-stream-behaves-as-it-does). | works (command only) |
-| Sound, clipboard | — | | not built |
+| The clipboard | the way input goes, both text and pictures up to 12 MB | It has to be there before the keys that paste it. It is sent when the person pastes, and comes back when they copy in the window; [what a program there copies by itself does not](../crates/core/yonda-host/src/share/copying.rs). | works (macOS) |
+| Sound | — | | not built |
 
 When a new thing is added, its row is decided first: what it needs from a connection
 (ordered or not, whole or not, how late is too late) and which connection gives it that.

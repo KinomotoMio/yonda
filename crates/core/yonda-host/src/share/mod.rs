@@ -7,8 +7,10 @@
 //! whatever carries its two directions, with a direct connection beside it for the video
 //! when the client takes the offer of one.
 
+mod copying;
 mod direct;
 
+use copying::Copying;
 pub use direct::{Link, NotSent, Offers, PathState, Span};
 
 use std::io::{BufWriter, Read, Write};
@@ -23,8 +25,8 @@ use crate::repair::{self, Repair};
 use crate::trace::trace;
 use yonda_protocol::PROTOCOL_VERSION;
 use yonda_protocol::attach::{
-    CaptureOptions, ClientMessage, FRAME_CONTROL, FRAME_VIDEO, InputEvent, ServerMessage, VideoFrame, WindowInfo,
-    read_frame, write_frame,
+    CaptureOptions, ClientMessage, Clipboard, FRAME_CONTROL, FRAME_VIDEO, InputEvent, ServerMessage, VideoFrame,
+    WindowInfo, read_frame, write_frame,
 };
 use yonda_protocol::record::{About, Event};
 use yonda_protocol::strategy::Choice;
@@ -91,6 +93,16 @@ pub trait WindowProvider: Send + Sync {
     fn set_rate(&self, capture: u64, bitrate: u32, frames_per_second: u32) {
         let _ = (capture, bitrate, frames_per_second);
     }
+    /// A number that is another one whenever something was put on this machine's clipboard.
+    /// `None` where the clipboard cannot be read. Putting something there is an
+    /// [`InputEvent::Clipboard`].
+    fn clipboard_changes(&self) -> Option<u64> {
+        None
+    }
+    /// What is on it.
+    fn clipboard(&self) -> Clipboard {
+        Clipboard::default()
+    }
 }
 
 /// Video frames allowed to wait for a slow connection before newer ones replace them.
@@ -104,6 +116,11 @@ const KEYFRAME_AGAIN: Duration = Duration::from_millis(250);
 /// a keyframe coming of it, is asked for a keyframe: a client must not wait on an encoder
 /// that will not do what it said it could.
 const MENDS_BEFORE_A_KEYFRAME: u32 = 3;
+
+/// How long after a key or a click something new on the clipboard is taken to have come of
+/// it. A program there may copy at any time, and that is not to replace what the person has
+/// on their own.
+const COPYING_TAKES: Duration = Duration::from_secs(2);
 
 static NEXT_CAPTURE: AtomicU64 = AtomicU64::new(1);
 
@@ -480,6 +497,7 @@ struct Session {
     offers: Option<Arc<dyn Offers>>,
     /// Where the record of each stream is kept.
     records: Arc<Records>,
+    copying: Arc<Copying>,
 }
 
 impl Session {
@@ -705,10 +723,21 @@ impl Session {
             }
             ClientMessage::Input { event } => {
                 let capture = current.load(Ordering::SeqCst);
-                if capture != 0
-                    && let Err(message) = provider.input(capture, event)
-                {
+                if capture == 0 {
+                    return;
+                }
+                let (copies, pastes) = (copying::may_copy(&event), matches!(event, InputEvent::Clipboard { .. }));
+                if copies {
+                    self.copying.begin(provider.as_ref());
+                }
+                if let Err(message) = provider.input(capture, event) {
                     outbox.control(ServerMessage::Error { message });
+                }
+                if copies {
+                    copying::watch(&self.copying, provider, outbox);
+                }
+                if pastes {
+                    self.copying.seen(provider.as_ref());
                 }
             }
             ClientMessage::Keyframe { mend } => {
@@ -924,6 +953,7 @@ pub fn serve(
         pacing: serving.pacing,
         offers: listener.clone(),
         records: serving.records,
+        copying: Arc::default(),
     });
     // Pacing has to go on when nothing else happens: no frames, because the picture is not
     // changing or sending is stopped, and no reports, because nothing is arriving.
