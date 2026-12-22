@@ -26,6 +26,8 @@ Waiting
   The command waits until the person answers, which can take minutes or a night. If your
   tool ends long commands, run this one in the background, or pass --no-wait and come back
   with `yonda calls <number> --wait`. A call outlives the command that made it.
+  Codex is not woken when a command ends. With Yonda's hook set up there, pass --no-wait and
+  stop: the hook waits instead, and brings you the answer.
   No answer is not a yes. Do something else meanwhile, or stop there.
 
 Options
@@ -101,6 +103,18 @@ fn outcome(state: CallState, kept: &Kept) -> String {
         lines.push(format!("Picture: {picture}"));
     }
     lines.join("\n")
+}
+
+/// The same for an agent that stopped, and is told by its hook.
+#[cfg(unix)]
+pub fn brought(kept: &Kept) -> String {
+    format!(
+        "{}\n\nThat is their answer to call {}: “{}”. Act on it. If it leads to something new for them to try, ask with \
+         another call; they are at the page now.",
+        outcome(CallState::Answered, kept),
+        kept.call.number,
+        kept.call.question
+    )
 }
 
 fn summary(state: CallState) -> &'static str {

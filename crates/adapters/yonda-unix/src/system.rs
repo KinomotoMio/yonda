@@ -19,6 +19,11 @@ pub fn hostname() -> Option<String> {
     if name.is_empty() { None } else { Some(name) }
 }
 
+/// The process that started this one. Once that has ended, it is another.
+pub fn parent() -> u32 {
+    std::os::unix::process::parent_id()
+}
+
 /// Where Yonda keeps its sockets: `$YONDA_HOME`, or `~/.yonda`.
 pub fn state_directory() -> PathBuf {
     match std::env::var_os("YONDA_HOME") {

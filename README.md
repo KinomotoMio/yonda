@@ -196,6 +196,10 @@ serving a page, it is reminded to call you if that page needs your eyes. You are
 left when the screen is locked, when nothing was touched for two minutes, or when the agent
 runs over SSH.
 
+You can answer hours later. Claude Code goes on by itself then. Codex would have stopped
+listening, so the hook waits for you there, and the conversation shows as busy until you
+answer. Interrupt it to go on in the conversation instead.
+
 Without the hook, ask for a call in a prompt:
 
 > When something is ready for me to try, run `yonda call --help`, then call me and wait.

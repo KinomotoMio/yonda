@@ -132,6 +132,23 @@ if [ "$(uname)" = Darwin ]; then
   OUT="$(stops true)"; [ -z "$OUT" ] || die "the agent was reminded again: $OUT"
   YONDA_HOME="$TMP/hook" "$BIN" call "$PORT" "Does it work?" --no-wait --no-open > /dev/null || die "could not call"
   OUT="$(stops false)"; [ -z "$OUT" ] || die "the agent was reminded while a call waits: $OUT"
+
+  step "hook: waits for the answer to the agent's own call and hands it over, unless it is ended"
+  held() { YONDA_HOME="$TMP/held" CODEX_THREAD_ID=it "$BIN" "$@"; }
+  stops_with_a_call() { printf '{"hook_event_name":"Stop","session_id":"it","stop_hook_active":true,"cwd":"%s"}' "$PWD" | held hook; }
+  held call "$PORT" "Quick enough?" --task "Make it quick" --no-wait --no-open > /dev/null || die "could not call"
+  stops_with_a_call > "$TMP/held.out" &
+  HOOK_PID=$!
+  wait_until 5 test -e "$TMP/held/calls/1/waited" || die "the hook did not wait"
+  echo '{"at":1,"verdict":"said","words":"再快一点"}' | held host answer 1 > /dev/null || die "could not answer"
+  wait "$HOOK_PID"
+  case "$(cat "$TMP/held.out")" in *'"decision":"block"'*"再快一点"*) ;; *) die "the answer was not brought: $(cat "$TMP/held.out")" ;; esac
+  held call "$PORT" "And now?" --no-wait --no-open > /dev/null || die "could not call"
+  stops_with_a_call > "$TMP/held.out" &
+  HOOK_PID=$!
+  wait_until 5 test -e "$TMP/held/calls/2/waited" || die "the hook did not wait"
+  kill "$HOOK_PID"; wait "$HOOK_PID" 2> /dev/null || true
+  OUT="$(stops_with_a_call)"; [ -z "$OUT" ] || die "the agent was not let go: $OUT"
 fi
 
 if "$REMOTE_BIN" help | grep -q "host attach"; then

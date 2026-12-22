@@ -349,6 +349,15 @@ project serves, and not while a call about it waits or soon after one was set as
 agents it is for, Claude Code and Codex, hand a hook the same event and understand the same
 reply. It never keeps an agent from stopping because something went wrong in it.
 
+People take hours to answer, and an agent does not wait that long. Claude Code is woken when
+a command it left running ends, so there `yonda call` waits. Codex is not. There the hook
+waits in the agent's place: it finds the calls of the conversation that is stopping
+([`unheard`](../crates/core/yonda-host/src/calls.rs)), holds the agent until one is answered,
+and hands it the answer as what to do next. That costs the agent nothing meanwhile, and shows
+the conversation as busy. Which of the two an agent is shows in the event: Claude Code lists
+the commands it left running. An agent is held up for a call once. If the hook is ended
+without an answer, the person has gone on some other way.
+
 1. An agent runs `yonda call <page> "<question>" --task "<what it was asked to do>"`. The
    command checks that something listens at the page's port and hands the call to the core
    ([`Calls`](../crates/core/yonda-host/src/calls.rs)). Any earlier question still
