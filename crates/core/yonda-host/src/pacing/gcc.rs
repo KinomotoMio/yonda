@@ -839,11 +839,12 @@ impl Pacer for Gcc {
         Turn::Same
     }
 
-    fn direct(&mut self, connected: bool, now: Instant) {
+    fn direct(&mut self, connected: bool, now: Instant) -> Option<Rate> {
         if let Some(probing) = &mut self.probing {
             let first = probing.controller.available(connected, now);
             probing.want(first);
         }
+        None
     }
 
     fn probes(&mut self, _now: Instant) -> Vec<Probe> {

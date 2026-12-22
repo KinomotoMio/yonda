@@ -116,10 +116,11 @@ impl Pacer for Recording {
         turn
     }
 
-    fn direct(&mut self, connected: bool, now: Instant) {
+    fn direct(&mut self, connected: bool, now: Instant) -> Option<Rate> {
         let now = self.record.as_kept(now);
         self.record.note(now, Event::Direct { connected });
-        self.pacer.direct(connected, now);
+        let rate = self.pacer.direct(connected, now);
+        self.aims(rate, now)
     }
 
     fn probes(&mut self, now: Instant) -> Vec<Probe> {
@@ -239,7 +240,9 @@ pub fn replay(about: &About, lines: &[Line], choice: Option<&Choice>, origin: In
             }
             // What the stream's own pacer said.
             Event::Rate { .. } | Event::Stopped {} | Event::Resumed {} | Event::Probe { .. } => {}
-            Event::Direct { connected } => pacer.direct(connected, now),
+            Event::Direct { connected } => {
+                pacer.direct(connected, now);
+            }
             Event::Keyframe { .. }
             | Event::Mend { .. }
             | Event::KeyframeAsked {}

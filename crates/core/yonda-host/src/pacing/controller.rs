@@ -16,16 +16,27 @@ use super::Rate;
 use crate::trace::trace;
 
 pub(super) const MIN_BITRATE: u32 = 250_000;
-pub(super) const MAX_BITRATE: u32 = 20_000_000;
+pub(super) const MAX_BITRATE: u32 = 40_000_000;
 /// The most a person may ask to have held: what a wired network carries without noticing.
 pub(super) const MOST_HELD: u32 = 100_000_000;
 pub(super) const START_BITRATE: u32 = 2_000_000;
+/// Frames shown this soon after being sent came over a local network. Such a one carries
+/// this much, and to wait until the screen has moved for long enough to show it is to have
+/// everything that moves before that blurred: a screen that is worked on rests between.
+const NEAR: Duration = Duration::from_millis(30);
+const NEAR_BITRATE: u32 = 16_000_000;
+/// So many frames say how long the path takes.
+const FIRST_REPORTS: u32 = 3;
 /// Bits per pixel per frame: the most worth sending, and the least that keeps a screen
 /// readable. A screen full of text needs half the first; one that moves all over, a video
 /// or a game, uses all of it to stay at thirty frames a second, and where the connection
 /// has the room there is no reason to hold it back.
 pub(super) const GENEROUS: f64 = 0.2;
 pub(super) const FRUGAL: f64 = 0.02;
+/// Bits per pixel per frame before there are more than [`PLENTY`] frames a second: they make
+/// motion smoother and nothing easier to read, so they are for what each frame can spare.
+const SMOOTH: f64 = 0.05;
+const PLENTY: u32 = 30;
 
 /// Queueing delay above which the stream is asking too much, and far too much.
 const TOO_LATE: Duration = Duration::from_millis(100);
@@ -83,6 +94,10 @@ pub(super) struct RateController {
     /// Since when the least has been looked for on this path. It takes a few seconds of
     /// frames, large and small, before it says what the path takes.
     path_since: Instant,
+    /// How many frames have been reported on it.
+    path_reports: u32,
+    /// The rate before the path was taken for a local network, if it was.
+    ventured_from: Option<u32>,
     /// The delay evened out, and when it was last added to.
     smoothed: Option<(Duration, Instant)>,
     changed: Instant,
@@ -178,6 +193,8 @@ impl RateController {
             least: [None, None],
             least_since: now,
             path_since: now,
+            path_reports: 0,
+            ventured_from: None,
             smoothed: None,
             changed: now,
             lowered: now,
@@ -261,6 +278,7 @@ impl RateController {
         self.least = [None, None];
         self.least_since = now;
         self.path_since = now;
+        self.path_reports = 0;
         self.frames_within_reach = self.most_frames;
         // What arrived in a rush once the way was clear shows there is room, so no more is
         // given up than that says; with nothing to go on, half.
@@ -300,6 +318,21 @@ impl RateController {
         self.change(less, now)
     }
 
+    /// Frames go another way from now on, and what the one before took says nothing of it.
+    pub fn another_path(&mut self, now: Instant) -> Option<Rate> {
+        self.least = [None, None];
+        self.least_since = now;
+        self.path_since = now;
+        self.path_reports = 0;
+        self.smoothed = None;
+        self.lateness = [None; 3];
+        self.growing = 0;
+        self.late_since = None;
+        let before = self.ventured_from.take()?;
+        trace!("another path: from {} back to {before}", self.bitrate);
+        if self.probing { self.change(before, now) } else { None }
+    }
+
     /// How long frames are taking to be shown, evened out. `None` until a client has said.
     pub fn delay(&self) -> Option<Duration> {
         self.smoothed.map(|(delay, _)| delay)
@@ -307,10 +340,17 @@ impl RateController {
 
     /// Fewer, sharper frames once there is not enough for every frame to be readable.
     fn frames_for(&self, bitrate: u32) -> u32 {
-        let affordable = f64::from(bitrate) / (self.pixels * self.frugal);
+        let affordable = |frames: u32| {
+            let least = if frames > PLENTY {
+                self.frugal.max(SMOOTH)
+            } else {
+                self.frugal
+            };
+            f64::from(frames) * self.pixels * least <= f64::from(bitrate)
+        };
         std::iter::once(self.most_frames)
             .chain(Self::STEPS)
-            .find(|&frames| frames <= self.most_frames && f64::from(frames) <= affordable)
+            .find(|&frames| frames <= self.most_frames && affordable(frames))
             .unwrap_or(5.min(self.most_frames))
     }
 
@@ -424,6 +464,7 @@ impl RateController {
             self.least = [None, None];
             self.least_since = now;
             self.path_since = now;
+            self.path_reports = 0;
             self.smoothed = None;
             self.lateness = [None; 3];
             if !self.held {
@@ -435,6 +476,16 @@ impl RateController {
         }
         self.least[0] = Some(self.least[0].map_or(delay, |least| least.min(delay)));
         let baseline = self.least.iter().flatten().min().copied().unwrap_or(delay);
+        self.path_reports = self.path_reports.saturating_add(1);
+        if self.path_reports == FIRST_REPORTS && baseline <= NEAR && self.probing && !self.held {
+            let near = NEAR_BITRATE.min(self.ceiling);
+            if near > self.bitrate {
+                trace!("a local network: {baseline:?}; from {} to {near}", self.bitrate);
+                // No more is known to get through than did, so `proven` stays.
+                self.ventured_from = Some(self.bitrate);
+                return self.change(near, now);
+            }
+        }
 
         // With few frames a second each one is large, and a large frame takes a while just
         // to be carried: that is not a queue. Nothing is waiting behind anything as long as
@@ -764,14 +815,80 @@ mod tests {
             }
         );
         link.run(10);
-        // 2560 × 1600 × 30 × 0.2 bits is over the most any picture is given.
+        // 2560 × 1600 × 30 × 0.2 bits.
         assert_eq!(
             link.controller.rate(),
             Rate {
-                bitrate: MAX_BITRATE,
+                bitrate: 24_576_000,
                 frames_per_second: 30
             }
         );
+    }
+
+    #[test]
+    fn a_local_network_is_made_use_of_before_the_screen_has_moved() {
+        let mut link = Link::new(5 * MS, 100e6);
+        link.controller = RateController::new(2280, 1282, 60, link.now);
+        link.activity = 0.01;
+        link.run(1);
+        assert_eq!(
+            link.controller.rate(),
+            Rate {
+                bitrate: NEAR_BITRATE,
+                frames_per_second: 60
+            }
+        );
+        // Not where it is not one.
+        let mut link = Link::new(60 * MS, 100e6);
+        link.activity = 0.01;
+        link.run(5);
+        assert_eq!(link.bitrate(), f64::from(START_BITRATE));
+    }
+
+    #[test]
+    fn what_a_local_network_was_given_is_taken_back_when_frames_go_another_way() {
+        let mut link = Link::new(MS, 100e6);
+        link.controller = RateController::new(2280, 1282, 60, link.now);
+        link.run(1);
+        assert!(link.bitrate() >= f64::from(NEAR_BITRATE));
+        // A direct connection that takes 80 ms, where the one before took no time.
+        link.path = 80 * MS;
+        let rate = link.controller.another_path(link.now).expect("a lower rate");
+        assert_eq!(rate.bitrate, START_BITRATE);
+        link.activity = 0.01;
+        link.run(3);
+        assert_eq!(link.bitrate(), f64::from(START_BITRATE));
+        // And given again where that is a local network too.
+        link.path = 5 * MS;
+        assert_eq!(link.controller.another_path(link.now), None);
+        link.run(1);
+        assert_eq!(link.bitrate(), f64::from(NEAR_BITRATE));
+    }
+
+    #[test]
+    fn a_local_network_that_carries_little_is_not_overrun_for_long() {
+        let mut link = Link::new(5 * MS, 4e6);
+        link.controller = RateController::new(2280, 1282, 60, link.now);
+        link.run(6);
+        let worst = link.run(20);
+        assert!(link.bitrate() <= 4.4e6, "still asking for {}", link.bitrate());
+        assert!(link.bitrate() >= 1.6e6, "gave up too much: {}", link.bitrate());
+        assert!(worst < 450 * MS, "frames waited {worst:?}");
+    }
+
+    #[test]
+    fn more_than_thirty_frames_are_for_what_each_can_spare() {
+        let controller = RateController::new(2280, 1282, 60, Instant::now());
+        // 2280 × 1282 × 0.05 bits is 146 kbit a frame.
+        for (bitrate, frames) in [
+            (16_000_000, 60),
+            (8_000_000, 45),
+            (6_000_000, 30),
+            (2_000_000, 30),
+            (1_000_000, 15),
+        ] {
+            assert_eq!(controller.frames_for(bitrate), frames, "at {bitrate}");
+        }
     }
 
     #[test]
@@ -788,7 +905,7 @@ mod tests {
     fn a_long_but_steady_path_is_not_mistaken_for_a_slow_one() {
         let mut link = Link::new(300 * MS, 500e6);
         link.run(20);
-        assert_eq!(link.bitrate(), f64::from(MAX_BITRATE));
+        assert_eq!(link.bitrate(), 24_576_000.0);
     }
 
     #[test]

@@ -276,10 +276,7 @@ impl CaptureSink {
     /// Tells the pacer that there is a direct connection from now on, or none any more,
     /// which goes on the record with it.
     fn direct(&self, connected: bool) {
-        self.settle(|pacer, now| {
-            pacer.direct(connected, now);
-            None
-        });
+        self.settle(|pacer, now| pacer.direct(connected, now));
     }
 
     /// Brings the pacing up to date, after letting `event` tell it what happened, and acts

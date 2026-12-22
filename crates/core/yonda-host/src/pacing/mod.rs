@@ -106,8 +106,9 @@ pub trait Pacer: Send {
     /// There is a direct connection to the client from now on, or there is none any more:
     /// the one thing that carries datagrams, and so probes. Told when a stream starts and
     /// whenever it changes.
-    fn direct(&mut self, connected: bool, now: Instant) {
+    fn direct(&mut self, connected: bool, now: Instant) -> Option<Rate> {
         let _ = (connected, now);
+        None
     }
     /// Probes to send now, asked after every [`turn`](Pacer::turn). They are sent only
     /// where datagrams can be: on a direct connection. A pacer that asks for none is told
@@ -151,10 +152,11 @@ pub fn strategies() -> Vec<Strategy> {
                       arrive on time."
                 .to_string(),
             description: "The default. Takes the least delay of the last half minute \
-                          for the path's own, lowers the rate to 0.85 of what is arriving when lateness keeps growing, and \
+                          for the path's own, begins afresh at 16 Mbit/s where that says the network is a local one, lowers the rate to 0.85 of what is arriving when lateness keeps growing, and \
                           raises it by half each second while nothing has objected, by 8% every few seconds once \
                           something has. Gives up \
-                          sharpness first and frames second. Known to do badly: it was shaped by hand on one wireless and \
+                          sharpness first and frames second, and sends more than thirty frames a second only where \
+                          each still has 0.05 bits a pixel. Known to do badly: it was shaped by hand on one wireless and \
                           one mobile link, and several of its rules can fire on the same hold-up, so one second of a \
                           stalled path has been seen to take it from 10 Mbit/s to 0.6 in three seconds; and it is slow to \
                           come back from that when little on screen is changing. It knows nothing of what the direct \

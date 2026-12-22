@@ -112,6 +112,12 @@ impl Pacer for Steps {
         self.controller.overflowed(now)
     }
 
+    fn direct(&mut self, _connected: bool, now: Instant) -> Option<Rate> {
+        // When frames sent the old way are shown says how long that took.
+        self.in_flight.clear();
+        self.controller.another_path(now)
+    }
+
     fn turn(&mut self, now: Instant) -> Turn {
         let mut gave_up = false;
         while self
