@@ -164,3 +164,22 @@ struct SendButton: View {
         }
     }
 }
+
+/// What the window shows, on glass of its own in the toolbar: behind it may be anything, dark
+/// on one side and light on the other.
+struct WindowTitle: View {
+    let title: String
+    var subtitle = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(verbatim: title).font(.headline)
+            if !subtitle.isEmpty { Text(verbatim: subtitle).font(.caption).opacity(0.7) }
+        }
+        .lineLimit(1)
+        .frame(maxWidth: 320, alignment: .leading)
+        .fixedSize()
+        .padding(.horizontal, 10)
+        .accessibilityElement(children: .combine)
+    }
+}

@@ -57,10 +57,13 @@ struct CallView: View {
             .preferredColorScheme(page.colours.map { scheme($0.isDarkAbove) })
         .animation(.smooth(duration: 0.25), value: asked?.id)
         .frame(minWidth: 560, minHeight: 420)
-        .navigationTitle(asked?.project ?? "localhost:\(place.port)")
+        .navigationTitle(title)
         .navigationSubtitle(subtitle)
+        .toolbar(removing: .title)
         .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
         .toolbar {
+            ToolbarItem(placement: .navigation) { WindowTitle(title: title, subtitle: subtitle) }
+            ToolbarSpacer(.flexible)
             ToolbarItemGroup { PageButtons(page: page, address: asked?.address) }
             ToolbarSpacer(.fixed)
             ToolbarItem {
@@ -77,6 +80,8 @@ struct CallView: View {
     private func scheme(_ isDark: Bool?) -> ColorScheme {
         isDark.map { $0 ? .dark : .light } ?? systemScheme
     }
+
+    private var title: String { asked?.project ?? "localhost:\(place.port)" }
 
     /// The part of the site, and whose it is when that is not plain.
     private var subtitle: String {

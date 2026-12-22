@@ -16,13 +16,10 @@ struct PageArea: View {
 
     var body: some View {
         ZStack {
-            // The toolbar goes on in the colour the page begins with. The page itself keeps
-            // below it: run on under it, WebKit fills that part with a colour of its own.
-            (page.colours.map { Color(nsColor: $0.top) } ?? Color(nsColor: .windowBackgroundColor))
-                .ignoresSafeArea()
-                .animation(.smooth(duration: 0.3), value: page.colours)
-                .opacity(absence == nil ? 1 : 0)
+            // The page begins below the toolbar, or what it has in its corner could not be
+            // reached. Behind the toolbar its own edge goes on.
             WebArea(view: page.view, below: coveredBelow)
+                .backgroundExtensionEffect()
                 .opacity(absence == nil && page.problem == nil ? 1 : 0)
             if let absence {
                 ContentUnavailableView {
