@@ -43,6 +43,8 @@ const TOO_LATE: Duration = Duration::from_millis(100);
 const FAR_TOO_LATE: Duration = Duration::from_millis(400);
 /// Queueing delay below which the connection is keeping up.
 const ON_TIME: Duration = Duration::from_millis(40);
+/// Bits a second that hardly any path is too narrow for.
+const LITTLE: u32 = 1_000_000;
 /// How long the least delay seen is trusted as what the path itself takes.
 const BASELINE_AGE: Duration = Duration::from_secs(15);
 /// How long frames may go on arriving late, at a rate the connection has shown it carries,
@@ -88,9 +90,14 @@ pub(super) struct RateController {
     /// A picture that changes all over cannot be squeezed below some size per frame, and
     /// then fewer frames is the only way to send less.
     frames_within_reach: u32,
+    /// How many frames a second of the size they lately had leave room to spare. A picture
+    /// of which little changes needs far less a frame than one that is all new.
+    frames_that_fit: u32,
     /// The least delay in the current stretch of time, and in the one before it.
     least: [Option<Duration>; 2],
     least_since: Instant,
+    /// When a frame last came through without waiting.
+    prompt: Option<Instant>,
     /// Since when the least has been looked for on this path. It takes a few seconds of
     /// frames, large and small, before it says what the path takes.
     path_since: Instant,
@@ -190,10 +197,12 @@ impl RateController {
             growing: 0,
             trial: None,
             frames_within_reach: most_frames,
+            frames_that_fit: 0,
             least: [None, None],
             least_since: now,
             path_since: now,
             path_reports: 0,
+            prompt: None,
             ventured_from: None,
             smoothed: None,
             changed: now,
@@ -232,8 +241,14 @@ impl RateController {
         }
         Rate {
             bitrate: self.bitrate,
-            frames_per_second: self.frames_for(self.bitrate).min(self.frames_within_reach),
+            frames_per_second: self.frames(),
         }
+    }
+
+    fn frames(&self) -> u32 {
+        self.frames_for(self.bitrate)
+            .max(self.frames_that_fit)
+            .min(self.frames_within_reach)
     }
 
     /// Bits a second actually handed to the connection lately, which the encoder may not
@@ -362,6 +377,13 @@ impl RateController {
         self.sent += bytes as u64;
         self.frames += 1;
         self.largest = self.largest.max(bytes as u64);
+        // More frames than would be readable if everything changed are for as long as little
+        // does. One that takes all of its share says that this is over, and the next ones are
+        // to be sharp, not many.
+        let share = f64::from(self.bitrate) / f64::from(self.frames().max(1));
+        if self.frames() > self.frames_for(self.bitrate) && bytes as f64 * 8.0 >= share * 0.8 {
+            self.frames_that_fit = 0;
+        }
         let after = self.rate();
         (after != before).then_some(after)
     }
@@ -406,7 +428,11 @@ impl RateController {
         }
         let bits_a_frame = ((self.sent_last - self.largest_last) * 8) as f64 / (self.frames_last - 1) as f64;
         let asked = f64::from(self.bitrate);
-        let frames = self.frames_for(self.bitrate).min(self.frames_within_reach);
+        let frames = self.frames();
+        self.frames_that_fit = Self::STEPS
+            .into_iter()
+            .find(|&step| step <= self.most_frames && bits_a_frame * f64::from(step) <= asked * 0.8)
+            .unwrap_or(0);
         if bits_a_frame * f64::from(frames) > asked * 1.2 {
             let fitting = (asked / bits_a_frame).floor() as u32;
             self.frames_within_reach = Self::STEPS.into_iter().find(|&step| step <= fitting).unwrap_or(2);
@@ -518,8 +544,24 @@ impl RateController {
         if self.held {
             return None;
         }
-        let queued = smoothed.saturating_sub(baseline);
-        let (on_time, too_late) = (ON_TIME.max(between / 2), TOO_LATE.max(between));
+        let (mut on_time, mut too_late) = (ON_TIME.max(between / 2), TOO_LATE.max(between));
+        let mut queued = smoothed.saturating_sub(baseline);
+        // So little is seldom what fills a path, and there is nothing to be had by sending
+        // less. The further away, the more uneven the way there is, and what is behind a
+        // queue all waits: where some frame has just come through without, there is none.
+        // (Not for more than a little. On a path with a short queue some always do, however
+        // much is sent, and most of it is lost.)
+        if self.bitrate < LITTLE {
+            on_time = on_time.max(baseline / 4);
+            too_late = too_late.max(baseline / 2);
+            if delay.saturating_sub(baseline) <= on_time {
+                self.prompt = Some(now);
+            }
+            let lately = Self::stretch(between).max(baseline * 3);
+            if self.prompt.is_some_and(|prompt| now.duration_since(prompt) < lately) {
+                queued = queued.min(on_time);
+            }
+        }
         let far_too_late = FAR_TOO_LATE.max(too_late * 2);
         if now.duration_since(self.traced) >= Duration::from_secs(1) {
             self.traced = now;
@@ -654,12 +696,17 @@ impl RateController {
         self.change(more, now)
     }
 
+    /// Long enough for a few frames.
+    fn stretch(between: Duration) -> Duration {
+        Duration::from_millis(500).max(between * 3)
+    }
+
     /// Keeps the least lateness of each stretch of half a second or so, and counts for how
     /// many stretches in a row it has grown the way a queue being overfilled grows: by
     /// between a thirtieth and a third of the time that passed. Less is the jitter of any
     /// network; more is a step, which no queue of this stream's making takes.
     fn note_lateness(&mut self, lateness: Duration, between: Duration, now: Instant) {
-        let stretch = Duration::from_millis(500).max(between * 3);
+        let stretch = Self::stretch(between);
         if now.duration_since(self.lateness_since) >= stretch && self.lateness[0].is_some() {
             if let (Some(last), Some(before)) = (self.lateness[0], self.lateness[1]) {
                 let grew = last.saturating_sub(before);
@@ -988,6 +1035,66 @@ mod tests {
             }
         }
         assert_eq!(controller.rate().frames_per_second, 30);
+    }
+
+    #[test]
+    fn small_frames_are_sent_as_often_as_they_fit() {
+        let now = Instant::now();
+        // As it was on a far relay: at the least there is, of a picture this size, three
+        // frames a second are all that could be readable if everything changed.
+        let mut controller = RateController::tuned(2360, 1326, 60, MIN_BITRATE, GENEROUS, FRUGAL, now);
+        assert_eq!(controller.rate().frames_per_second, 3);
+        let mut at = now;
+        // But only little does, and 3100 bytes go into 250 kbit/s ten times.
+        for _ in 0..3 {
+            let frames = controller.rate().frames_per_second;
+            for _ in 0..frames {
+                at += Duration::from_secs(1) / frames;
+                controller.sent(3_100, at);
+            }
+        }
+        assert_eq!(controller.rate().frames_per_second, 7);
+        // When everything changes, the encoder fills what there is, and there are fewer at once.
+        controller.sent(250_000 / 8 / 7, at);
+        assert_eq!(controller.rate().frames_per_second, 3);
+    }
+
+    #[test]
+    fn a_path_that_is_uneven_is_not_taken_for_a_queue() {
+        let now = Instant::now();
+        let mut controller = RateController::tuned(2360, 1326, 60, MIN_BITRATE, GENEROUS, FRUGAL, now);
+        let mut at = now;
+        // Delays in the order they were seen there, with room for much more than is sent.
+        let delays = [
+            551, 465, 480, 970, 831, 621, 497, 405, 391, 776, 440, 456, 477, 439, 445, 861, 723, 585, 772, 659, 1113,
+            778, 939, 605, 466, 494, 417, 398, 996, 865, 547, 398, 708, 411, 427, 424, 807, 607, 996, 661, 711, 642,
+            928, 594, 447, 695, 550, 478, 509, 446, 777, 443, 631, 397, 789, 588, 452, 1676, 1343, 1009,
+        ];
+        let mut on_the_way = std::collections::VecDeque::new();
+        let mut last = now;
+        for frame in 0..200 {
+            let rate = controller.rate();
+            at += Duration::from_secs(1) / rate.frames_per_second;
+            while let Some(&(sent_at, bytes, arrives)) = on_the_way.front()
+                && arrives <= at
+            {
+                on_the_way.pop_front();
+                controller.shown(arrives - sent_at, bytes, sent_at, arrives);
+            }
+            let bytes = (rate.bitrate / rate.frames_per_second / 8) as usize;
+            controller.sent(bytes, at);
+            // They do not overtake each other.
+            last = last.max(at + delays[frame % delays.len()] * MS);
+            on_the_way.push_back((at, bytes, last));
+        }
+        assert!(controller.rate().bitrate >= 1_000_000, "{:?}", controller.rate());
+    }
+
+    #[test]
+    fn a_queue_on_a_far_path_is_still_seen() {
+        let mut path = Link::new(380 * MS, 700e3);
+        path.run(40);
+        assert!(path.bitrate() <= 800e3, "still asking for {}", path.bitrate());
     }
 
     #[test]

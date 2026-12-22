@@ -439,6 +439,28 @@ is what to take from this, not the numbers, and a strategy that does well here h
 do so on a real connection. Losses in runs remain the hard case: at a low rate a run takes a
 whole frame, spares and all.
 
+#### A far relay
+
+When the Mac that was watching went from the home network to a phone's hotspot, its packets
+went by a relay on another continent. Its record: 383 ms to hear of a frame at best, 661 in
+the middle, over a second for a quarter of them, and only 20 of 157 within 40 ms of the
+best. The connection lasted, but `steps` stayed at its least, 250 kbit/s and three frames a
+second, of which it used 74 kbit/s: its frames were small, as little on the screen changed,
+and unevenness of that kind was taken for a queue. Now frames that are small are sent as
+often as they fit, and below 1 Mbit/s a path on which some frames still come straight
+through is not taken for a full one.
+
+The last of the bench's paths is made after that record. Over 22 to 24 seconds, three turns
+each and measured more than once, a screen that rests had 3 to 5 frames a second there
+before and 15 to 20 since; one that moves all the time had 3 to 4 before, and 4 to 11 since.
+"Still" says little on it, since frames that far apart all count as that. On the 260 ms relay
+a resting screen has more and sharper frames than before, and stands still a little more:
+26 to 29% where it was 21 to 24%.
+
+Without the limit of 1 Mbit/s the second rule was no good: on that same relay, always
+moving, the picture stood still for 68% of the time, not 13%. Its queue is short, so some
+frames come straight through however much is sent.
+
 ## What to read
 
 For writing a pacer or judging one:
