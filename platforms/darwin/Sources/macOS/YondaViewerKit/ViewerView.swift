@@ -9,7 +9,7 @@ public struct ViewerView<Footer: View>: View {
     @Bindable private var session: Session
     private let calls: Calls?
     private let footer: Footer
-    @AppStorage("showTextBar") private var showTextBar = true
+    @AppStorage("showTextBar") private var showTextBar = false
     @AppStorage("showStreamStats") private var showStats = false
 
     /// `sidebarFooter` sits at the bottom of the sidebar, under the list.
@@ -322,8 +322,8 @@ private struct RemoteWindow: View {
     }
 }
 
-/// Text typed here is composed on this Mac and sent whole, which is how Chinese and other
-/// composed input reaches the host.
+/// Text typed here is written on this Mac and sent whole: for a longer message on a slow
+/// connection. Typing straight into the picture composes here too, a word at a time.
 private struct TextBar: View {
     @Bindable var session: Session
 
@@ -331,7 +331,7 @@ private struct TextBar: View {
         HStack(spacing: 8) {
             Image(systemName: "keyboard")
                 .foregroundStyle(.secondary)
-            TextField("Text", text: $session.typed, prompt: Text("Type here to send text — Chinese, emoji, anything composed"))
+            TextField("Text", text: $session.typed, prompt: Text("Write here, then send it all at once"))
                 .textFieldStyle(.plain)
                 .labelsHidden()
                 .onSubmit(session.sendTyped)

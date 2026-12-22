@@ -20,12 +20,16 @@ final class InputInjector {
     private var accessibilityWindow: AXUIElement?
     private var lastConfirmedInFront: ContinuousClock.Instant?
     private let modifierBits = YondaCore.modifierBits()
+    private let keyboard = LatinKeyboard()
 
     init(target: Target) {
         self.target = target
     }
 
     static var isAllowed: Bool { AXIsProcessTrusted() }
+
+    /// The client is done with this window.
+    func finish() { keyboard.restore() }
 
     func handle(_ event: InputEvent) throws {
         guard Self.isAllowed else {
@@ -70,6 +74,7 @@ final class InputInjector {
             HostClipboard.put(clipboard)
         case .text(let text):
             bringToFront()
+            keyboard.use()
             // The system accepts a limited amount of text per event.
             let units = Array(text.utf16)
             for start in stride(from: 0, to: units.count, by: 20) {

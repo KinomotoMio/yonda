@@ -143,8 +143,9 @@ forwarding have separate controls.
   Space. Input uses the host's real pointer and keyboard focus, so it can interrupt
   someone working at that Mac.
 - With the picture focused, keyboard shortcuts go to the host. **Command-Q**
-  stays local. For input methods that compose text, type in the bar below the
-  picture to send the finished text.
+  stays local. Input methods work here: compose Chinese as in any other app, and
+  the host gets the finished characters. While you do, the host's own input method
+  is set aside. The bar for sending a longer text at once is in the toolbar.
 - Hover over the toolbar info icon for round-trip delay, bitrate, resolution and
   frame rate. Click to keep the readout open. **Settings → Viewing** offers
   automatic adaptation or **Custom** limits. A fixed rate can cause stalls on a

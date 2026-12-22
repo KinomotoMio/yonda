@@ -142,6 +142,7 @@ public final class ScreenWindowProvider: WindowProvider, @unchecked Sendable {
         guard let state = lock.withLock({ captures.removeValue(forKey: capture) }) else { return }
         state.queue.sync { state.stopped = true }
         state.stream?.stopCapture { _ in }
+        state.inputQueue.async { state.injector.finish() }
     }
 
     public func input(capture: UInt64, event: InputEvent) throws {

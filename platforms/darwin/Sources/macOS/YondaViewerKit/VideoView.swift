@@ -12,6 +12,12 @@ final class VideoView: NSView {
 
     private var picture: CVPixelBuffer?
     private var pressed: Set<UInt8> = []
+    /// Keys the host was told went down, which are the ones it is told come up.
+    private var keysDown: Set<UInt16> = []
+    let composition = Composition()
+    /// The key an input method is being offered, and whether it had no use for it.
+    var offered: NSEvent?
+    var passes = false
     private let bits = modifierBits()
 
     override init(frame: NSRect) {
@@ -67,6 +73,12 @@ final class VideoView: NSView {
 
     private func down(_ event: NSEvent, button: UInt8) {
         window?.makeFirstResponder(self)
+        // As anywhere else, a click takes what was being composed as it stands.
+        if hasMarkedText() {
+            unmarkText()
+            inputContext?.discardMarkedText()
+        }
+        composition.anchor = convert(event.locationInWindow, from: nil)
         // A drag may leave the picture and is held at its edge, but a press that is not on
         // the picture is not a press on the host's window: pass nothing on.
         guard let rect = pictureRect, rect.contains(convert(event.locationInWindow, from: nil)) else { return }
@@ -113,8 +125,20 @@ final class VideoView: NSView {
         send?(.key(usage: usage, down: down, modifiers: modifiers(event.modifierFlags)))
     }
 
-    override func keyDown(with event: NSEvent) { key(event, down: true) }
-    override func keyUp(with event: NSEvent) { key(event, down: false) }
+    override func keyDown(with event: NSEvent) {
+        if Self.isComposing, compose(event) { return }
+        keysDown.insert(event.keyCode)
+        key(event, down: true)
+    }
+
+    override func keyUp(with event: NSEvent) {
+        if keysDown.remove(event.keyCode) != nil { key(event, down: false) }
+    }
+
+    override func resignFirstResponder() -> Bool {
+        stopComposing()
+        return super.resignFirstResponder()
+    }
 
     override func flagsChanged(with event: NSEvent) {
         // The event names the modifier key that changed; whether it went down is in the flags.
