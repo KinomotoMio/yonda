@@ -86,6 +86,21 @@ fn account_home() -> Option<std::path::PathBuf> {
     }
 }
 
+/// Keeps this machine from going to sleep by itself until this process ends, where there is
+/// a way known to do it (macOS so far). Closing the lid still puts a laptop to sleep.
+pub fn stay_awake() {
+    #[cfg(target_os = "macos")]
+    {
+        use std::process::{Command, Stdio};
+        let _ = Command::new("/usr/bin/caffeinate")
+            .args(["-i", "-w", &std::process::id().to_string()])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn();
+    }
+}
+
 /// Where this system starts handing out ports on its own.
 pub fn ephemeral_start() -> u16 {
     const FALLBACK: u16 = 49152;

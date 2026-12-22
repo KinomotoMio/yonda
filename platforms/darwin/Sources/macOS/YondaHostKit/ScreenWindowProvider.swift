@@ -70,6 +70,8 @@ public final class ScreenWindowProvider: WindowProvider, @unchecked Sendable {
     }
 
     public func start(capture: UInt64, window: UInt32, options: CaptureOptions, sink: FrameSink) throws -> PictureFormat {
+        // Before anything is looked up: a display that is off has nothing on it.
+        let awake = Awake(.display, because: "Yonda is showing a window to another device")
         let content = try shareableContent()
         let filter: SCContentFilter
         let size: CGSize
@@ -121,7 +123,7 @@ public final class ScreenWindowProvider: WindowProvider, @unchecked Sendable {
 
         let state = Capture(
             encoder: encoder, handedOver: handedOver, sink: sink,
-            injector: InputInjector(target: target))
+            injector: InputInjector(target: target), awake: awake)
         let stream = SCStream(filter: filter, configuration: configuration, delegate: state)
         state.stream = stream
         state.configuration = configuration
@@ -240,6 +242,7 @@ private final class Capture: NSObject, SCStreamOutput, SCStreamDelegate, @unchec
     let handedOver: HandedOver
     let sink: FrameSink
     let injector: InputInjector
+    private let awake: Awake?
     var stream: SCStream?
     var configuration: SCStreamConfiguration?
     var lastPicture: CVPixelBuffer?
@@ -247,11 +250,12 @@ private final class Capture: NSObject, SCStreamOutput, SCStreamDelegate, @unchec
     var mend = false
     var stopped = false
 
-    init(encoder: H264Encoder, handedOver: HandedOver, sink: FrameSink, injector: InputInjector) {
+    init(encoder: H264Encoder, handedOver: HandedOver, sink: FrameSink, injector: InputInjector, awake: Awake?) {
         self.encoder = encoder
         self.handedOver = handedOver
         self.sink = sink
         self.injector = injector
+        self.awake = awake
     }
 
     func encode(_ picture: CVPixelBuffer) {

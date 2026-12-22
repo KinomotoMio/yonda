@@ -22,6 +22,11 @@ package struct SharingSettings: View {
                     Text("Share this Mac’s windows")
                     Text("Other devices that can sign in to this Mac with ssh can see and control its windows with Yonda.")
                 }
+                Toggle(isOn: Binding(get: { sharing.keepsAwake }, set: { sharing.keepsAwake = $0 })) {
+                    Text("Keep this Mac awake while it is shared")
+                    Text("A Mac that is asleep cannot be reached. The display still turns off, and closing the lid still puts it to sleep.")
+                }
+                .disabled(!sharing.isSharing)
                 if let problem = sharing.problem {
                     Label(problem, systemImage: "exclamationmark.triangle")
                         .foregroundStyle(.secondary)

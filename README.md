@@ -133,7 +133,8 @@ you to grant permissions again. If you have a development certificate, you can
 **Who can control the host?** Anyone able to run commands as the sharing account
 can connect to the service while sharing is on. There is no separate approval
 prompt for each viewer. Closing the host window leaves sharing active in the menu
-bar. Yonda remembers that setting on launch. To disconnect viewers and keep
+bar. Yonda remembers that setting on launch, and keeps the Mac from going to sleep by
+itself while it shares, which you can switch off there. Closing the lid still does. To disconnect viewers and keep
 sharing off, disable **Share this Mac’s windows**. Remote Login and port
 forwarding have separate controls.
 

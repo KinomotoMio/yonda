@@ -24,6 +24,15 @@ public final class HostService {
     public private(set) var canSeeScreen = ScreenWindowProvider.canSeeTheScreen
     public private(set) var canControl = InputInjector.isAllowed
 
+    /// Whether this Mac stays awake for as long as it is shared. Asleep it cannot be reached.
+    public var keepsAwake = UserDefaults.standard.object(forKey: "keepAwakeWhileSharing") as? Bool ?? true {
+        didSet {
+            UserDefaults.standard.set(keepsAwake, forKey: "keepAwakeWhileSharing")
+            stayAwake()
+        }
+    }
+    private var awake: Awake?
+
     public let source: Source
     private let requestedSocket: String?
     private var server: HostServer?
@@ -54,6 +63,7 @@ public final class HostService {
             socketPath = server.socketPath()
             isSharing = true
             problem = nil
+            stayAwake()
         } catch {
             problem = message(of: error)
         }
@@ -66,6 +76,12 @@ public final class HostService {
         server = nil
         socketPath = nil
         isSharing = false
+        stayAwake()
+    }
+
+    private func stayAwake() {
+        guard isSharing, keepsAwake, source == .screen else { return awake = nil }
+        awake = awake ?? Awake(.system, because: "Yonda is sharing this Mac")
     }
 
     public func refreshPermissions() {
