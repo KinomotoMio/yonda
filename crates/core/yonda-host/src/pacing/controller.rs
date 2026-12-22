@@ -279,6 +279,7 @@ impl RateController {
         self.least_since = now;
         self.path_since = now;
         self.path_reports = 0;
+        self.ventured_from = None;
         self.frames_within_reach = self.most_frames;
         // What arrived in a rush once the way was clear shows there is room, so no more is
         // given up than that says; with nothing to go on, half.
@@ -465,6 +466,7 @@ impl RateController {
             self.least_since = now;
             self.path_since = now;
             self.path_reports = 0;
+            self.ventured_from = None;
             self.smoothed = None;
             self.lateness = [None; 3];
             if !self.held {
@@ -477,7 +479,9 @@ impl RateController {
         self.least[0] = Some(self.least[0].map_or(delay, |least| least.min(delay)));
         let baseline = self.least.iter().flatten().min().copied().unwrap_or(delay);
         self.path_reports = self.path_reports.saturating_add(1);
-        if self.path_reports == FIRST_REPORTS && baseline <= NEAR && self.probing && !self.held {
+        let is_judged = self.ventured_from.is_some() || !self.probing || self.held;
+        // Any time from then on: a wireless network may hold up the very first ones.
+        if self.path_reports >= FIRST_REPORTS && baseline <= NEAR && !is_judged {
             let near = NEAR_BITRATE.min(self.ceiling);
             if near > self.bitrate {
                 trace!("a local network: {baseline:?}; from {} to {near}", self.bitrate);
@@ -843,6 +847,23 @@ mod tests {
         link.activity = 0.01;
         link.run(5);
         assert_eq!(link.bitrate(), f64::from(START_BITRATE));
+    }
+
+    #[test]
+    fn a_local_network_that_held_up_the_first_frames_is_still_one() {
+        let now = Instant::now();
+        let mut controller = RateController::new(2360, 1326, 60, now);
+        // As a home network was seen to: the first frames of a stream late, then none.
+        let mut at = now;
+        let mut rates = Vec::new();
+        for delay in [155, 120, 90, 60, 14, 13, 14] {
+            at += 200 * MS;
+            controller.sent(2_000, at);
+            controller.shown(delay * MS, 2_000, at, at + delay * MS);
+            rates.push(controller.rate().bitrate);
+        }
+        assert_eq!(rates[3], START_BITRATE);
+        assert_eq!(rates[4], NEAR_BITRATE);
     }
 
     #[test]
