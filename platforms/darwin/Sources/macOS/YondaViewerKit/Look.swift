@@ -19,39 +19,48 @@ extension Color {
     static let callFill = Color(.sRGB, red: 0.85, green: 0.25, blue: 0.06)
 }
 
-/// Yonda's mark: a window that speaks. Its light is on when somebody calls.
+/// Yonda's mark: somebody with a hand up, which is also its letter. The head lights up when
+/// somebody calls.
 struct Mark: Shape {
     /// Width by height of the drawing it is taken from, which is the app's icon.
-    static let proportion: CGFloat = 672.0 / 624
+    static let proportion: CGFloat = drawn.width / drawn.height
+    private static let drawn = CGRect(x: 202, y: 142, width: 634, height: 748)
 
     func path(in rect: CGRect) -> Path {
-        var path = Path(roundedRect: CGRect(x: 0, y: 0, width: 672, height: 500), cornerRadius: 132, style: .continuous)
-        var tail = Path()
-        tail.move(to: CGPoint(x: 126, y: 440))
-        tail.addLine(to: CGPoint(x: 126, y: 593))
-        tail.addQuadCurve(to: CGPoint(x: 176, y: 616), control: CGPoint(x: 130, y: 640))
-        tail.addLine(to: CGPoint(x: 340, y: 480))
-        tail.closeSubpath()
-        path = path.union(tail)
-        return path.applying(Self.fitting(rect))
+        Self.arm.union(Self.raised).applying(Self.fitting(rect))
+    }
+
+    fileprivate static let arm = stroke { path in
+        path.move(to: CGPoint(x: 286, y: 388))
+        path.addCurve(to: CGPoint(x: 560, y: 600), control1: CGPoint(x: 300, y: 520), control2: CGPoint(x: 400, y: 606))
+    }
+    fileprivate static let raised = stroke { path in
+        path.move(to: CGPoint(x: 752, y: 226))
+        path.addCurve(to: CGPoint(x: 500, y: 806), control1: CGPoint(x: 742, y: 470), control2: CGPoint(x: 566, y: 560))
+    }
+
+    private static func stroke(_ draw: (inout Path) -> Void) -> Path {
+        var path = Path()
+        draw(&path)
+        return path.strokedPath(StrokeStyle(lineWidth: 168, lineCap: .round, lineJoin: .round))
     }
 
     static func light(in rect: CGRect) -> CGRect {
-        CGRect(x: 92, y: 90, width: 116, height: 116).applying(fitting(rect))
+        CGRect(x: 404, y: 220, width: 184, height: 184).applying(fitting(rect))
     }
 
-    private static func fitting(_ rect: CGRect) -> CGAffineTransform {
-        let scale = min(rect.width / 672, rect.height / 624)
-        return CGAffineTransform(translationX: rect.midX - 336 * scale, y: rect.midY - 312 * scale).scaledBy(x: scale, y: scale)
+    fileprivate static func fitting(_ rect: CGRect) -> CGAffineTransform {
+        let scale = min(rect.width / drawn.width, rect.height / drawn.height)
+        return CGAffineTransform(translationX: rect.midX - drawn.midX * scale, y: rect.midY - drawn.midY * scale).scaledBy(x: scale, y: scale)
     }
 
     /// For the menu bar, which gives it its colour.
     @MainActor static let template: NSImage = {
-        let size = NSSize(width: 17, height: 16)
+        let size = NSSize(width: 15, height: 17)
         let image = NSImage(size: size, flipped: true) { rect in
-            let light = Path(ellipseIn: light(in: rect).insetBy(dx: -0.4, dy: -0.4))
             NSColor.black.setFill()
-            NSBezierPath(cgPath: Mark().path(in: rect).subtracting(light).cgPath).fill()
+            NSBezierPath(cgPath: Mark().path(in: rect).cgPath).fill()
+            NSBezierPath(ovalIn: light(in: rect)).fill()
             return true
         }
         image.isTemplate = true
@@ -64,13 +73,16 @@ struct MarkView: View {
     var isCalling = false
 
     var body: some View {
-        Mark()
-            .fill(.primary)
+        // Two strokes that show through each other where they cross, as in the icon.
+        Color.clear
             .overlay {
                 GeometryReader { area in
-                    let light = Mark.light(in: CGRect(origin: .zero, size: area.size))
+                    let whole = CGRect(origin: .zero, size: area.size)
+                    let light = Mark.light(in: whole)
+                    Mark.raised.applying(Mark.fitting(whole)).fill(.primary.opacity(0.7))
+                    Mark.arm.applying(Mark.fitting(whole)).fill(.primary.opacity(0.78))
                     Circle()
-                        .fill(isCalling ? AnyShapeStyle(Color.call) : AnyShapeStyle(.background))
+                        .fill(isCalling ? AnyShapeStyle(Color.call) : AnyShapeStyle(.primary))
                         .frame(width: light.width, height: light.height)
                         .position(x: light.midX, y: light.midY)
                         .animation(.smooth(duration: 0.4), value: isCalling)
