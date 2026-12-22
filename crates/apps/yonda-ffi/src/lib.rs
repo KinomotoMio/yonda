@@ -10,7 +10,8 @@
 //! - a viewer implements [`WindowObserver`] (decoding, drawing) and drives a
 //!   [`WindowConnection`].
 //!
-//! Beside them, [`calls::CallDesk`]: what agents on this machine ask a person.
+//! Beside them, [`servers::ServerMirror`]: the host's dev servers, reachable from here; and
+//! [`calls::CallDesk`]: what agents on this machine ask a person.
 
 use std::sync::Arc;
 
@@ -19,6 +20,7 @@ use yonda_protocol::attach;
 
 pub mod calls;
 pub mod picture;
+pub mod servers;
 pub mod viewer;
 use viewer::ConnectionFailure;
 

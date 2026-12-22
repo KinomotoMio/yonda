@@ -117,12 +117,18 @@ you to grant permissions again. If you have a development certificate, you can
    throughout this guide. Run `ssh <host>`, verify the host key, then sign out.
    Check that `ssh -o BatchMode=yes <host> true` succeeds without a prompt.
    The viewer has no terminal for SSH questions.
-3. **Share the host.** In **Yonda → Settings → Sharing**, enable **Share this
+3. **Open a running page.** Open Yonda or YondaViewer on the client, enter the same
+   SSH destination and click **Connect**. **Running** in the sidebar lists the host's
+   dev servers, each with its project and, in a worktree, its branch. A click opens one
+   in your browser. If its port is in use on this Mac, Yonda picks another one. The host
+   needs the `yonda` command for this, and neither sharing nor any permission.
+4. **Share the host's windows**, if you want those too. On the host, in
+   **Yonda → Settings → Sharing**, enable **Share this
    Mac’s windows**. Grant **Screen & System Audio Recording** to capture windows
    and **Accessibility** to control them. Quit and reopen Yonda after granting
    screen recording permission.
-4. **View a window.** Open Yonda or YondaViewer on the client. Enter the same
-   SSH destination, click **Connect**, and select a window or display in the sidebar.
+5. **View a window.** On the client, click **Try Again** under **Windows**, or connect
+   again, and select a window or display in the sidebar.
 
 **Who can control the host?** Anyone able to run commands as the sharing account
 can connect to the service while sharing is on. There is no separate approval
@@ -149,9 +155,9 @@ forwarding have separate controls.
 
 ### Standalone host
 
-For an installer-managed host, run `~/.local/bin/YondaHost` in place of step 3.
+For an installer-managed host, run `~/.local/bin/YondaHost` in place of step 4.
 For a host built from a checkout, run `make host` on the sharing Mac and use the following
-steps in place of step 3 above. The SSH session needs the included `yonda`
+steps in place of step 4 above. The SSH session needs the included `yonda`
 helper. If you do not already have one installed, run these commands from the
 repository root.
 
@@ -215,7 +221,8 @@ Replace the placeholders before running these commands.
 | `yonda report <host>` | Save a JSONL performance record of the latest stream on the host. |
 | `yonda replay <file>` | Summarize a record locally. Add `--pacing steps` to replay pacing decisions. |
 
-Mirroring needs the CLI on both Macs. File drop requires only SSH and a shell
+The app mirrors by itself while it is connected. `yonda up` does the same without it,
+and needs the CLI on both Macs. File drop requires only SSH and a shell
 on the host. Run `yonda help` for all commands.
 
 ### Which ports are mirrored

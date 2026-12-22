@@ -74,7 +74,7 @@ public struct ViewerView<Footer: View>: View {
         ToolbarSpacer(.fixed)
 
         ToolbarItem {
-            Button("Disconnect", systemImage: "eject", action: session.disconnect)
+            Button("Disconnect", systemImage: "eject", action: { session.disconnect() })
                 .help("Disconnect from \(session.hostLabel)")
         }
         .hidden(session.phase != .connected)
@@ -122,6 +122,17 @@ private struct Sidebar: View {
         List(selection: selection) {
             if let calls { WaitingCalls(calls: calls) }
             if session.phase == .connected {
+                RunningServers(servers: session.servers, hostLabel: session.hostLabel)
+                if let problem = session.windowsProblem {
+                    Section("Windows") {
+                        Text(problem)
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                            .selectionDisabled()
+                        Button("Try Again", systemImage: "arrow.clockwise", action: session.retryWindows)
+                            .buttonStyle(.borderless)
+                    }
+                }
                 let displays = session.windows.filter { $0.kind == .display }
                 if !displays.isEmpty {
                     // A whole display: whichever desktop it is showing, and all that is on it.
@@ -169,13 +180,6 @@ private struct Sidebar: View {
                 .disabled(session.phase == .connecting)
             }
         }
-        .overlay {
-            if session.phase == .connected, session.windows.isEmpty {
-                ContentUnavailableView(
-                    "Nothing to Show", systemImage: "macwindow",
-                    description: Text("\(session.hostLabel) is not allowed to show its screen yet."))
-            }
-        }
     }
 }
 
@@ -194,6 +198,10 @@ private struct Detail: View {
                     RemoteWindow(session: session, size: size, showTextBar: showTextBar)
                 } else if session.opening != nil {
                     ProgressView("Opening…")
+                } else if session.windows.isEmpty {
+                    ContentUnavailableView(
+                        "Connected to \(session.hostLabel)", systemImage: "globe",
+                        description: Text("What is running there is in the sidebar. A click opens it in your browser."))
                 } else {
                     ContentUnavailableView(
                         "Choose a Window", systemImage: "macwindow.on.rectangle",
@@ -208,7 +216,7 @@ private struct Detail: View {
             session.pictureArea(is: area)
         }
         .overlay(alignment: .top) {
-            if session.phase == .connected, let problem = session.problem {
+            if session.phase == .connected, let problem = session.notice {
                 ProblemBanner(text: problem, dismiss: session.dismissProblem)
                     .padding(.top, 12)
                     .transition(.move(edge: .top).combined(with: .opacity))
@@ -244,7 +252,7 @@ private struct ConnectForm: View {
                     .onSubmit(session.connect)
                     .disabled(isConnecting)
                 if isConnecting {
-                    Button("Cancel", action: session.disconnect)
+                    Button("Cancel", action: { session.disconnect() })
                         .buttonStyle(.glass)
                 } else {
                     Button("Connect", action: session.connect)

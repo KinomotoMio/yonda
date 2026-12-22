@@ -10,6 +10,7 @@ pub enum ConnectionFailureKind {
     Transport,
     ChannelRead,
     HostClosed,
+    Refused,
 }
 
 #[uniffi::remote(Record)]

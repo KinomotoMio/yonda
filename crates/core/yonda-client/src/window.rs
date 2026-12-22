@@ -25,6 +25,8 @@ pub enum ConnectionFailureKind {
     Transport,
     ChannelRead,
     HostClosed,
+    /// The host answered that it will not show its windows, and says why.
+    Refused,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -34,15 +36,22 @@ pub struct ConnectionFailure {
 }
 
 impl ConnectionFailure {
-    fn at_end(ended_here: bool, transport: Option<Self>, broken: Option<String>) -> Option<Self> {
+    fn at_end(ended_here: bool, transport: Option<Self>, end: End) -> Option<Self> {
         if ended_here {
             return None;
+        }
+        // The transport only knows that the host's side ended with an error.
+        if let Some(message) = end.refused {
+            return Some(Self {
+                kind: ConnectionFailureKind::Refused,
+                message,
+            });
         }
         // A transport can report the cause of a truncated final frame.
         if transport.is_some() {
             return transport;
         }
-        Some(match broken {
+        Some(match end.broken {
             Some(message) => Self {
                 kind: ConnectionFailureKind::ChannelRead,
                 message,
@@ -53,6 +62,14 @@ impl ConnectionFailure {
             },
         })
     }
+}
+
+/// How the host's side of the channel came to its end.
+#[derive(Default)]
+struct End {
+    /// What the host objected to before it ever said hello.
+    refused: Option<String>,
+    broken: Option<String>,
 }
 
 /// What the app is told. Called from the connection's reading thread, in the order things
@@ -167,10 +184,10 @@ impl WindowClient {
         });
         let reading = Arc::clone(&client);
         std::thread::spawn(move || {
-            let broken = read_all(reader, &observer, &reading, connector);
+            let end = read_all(reader, &observer, &reading, connector);
             reading.shortcut.lock().unwrap().take();
             let ended_here = reading.writer.lock().unwrap().take().is_none();
-            observer.disconnected(ConnectionFailure::at_end(ended_here, finish(), broken));
+            observer.disconnected(ConnectionFailure::at_end(ended_here, finish(), end));
         });
         client
     }
@@ -390,7 +407,9 @@ fn read_all(
     observer: &Arc<dyn WindowObserver>,
     client: &Arc<WindowClient>,
     connector: Option<Connector>,
-) -> Option<String> {
+) -> End {
+    let mut greeted = false;
+    let mut refused = None;
     loop {
         match read_frame(&mut reader) {
             Ok(Some((FRAME_VIDEO, payload))) => {
@@ -402,7 +421,10 @@ fn read_all(
                 }
             }
             Ok(Some((FRAME_CONTROL, payload))) => match ServerMessage::decode(&payload) {
-                Some(ServerMessage::Hello { hostname, .. }) => observer.connected(hostname),
+                Some(ServerMessage::Hello { hostname, .. }) => {
+                    greeted = true;
+                    observer.connected(hostname)
+                }
                 Some(ServerMessage::Windows { windows }) => observer.windows(windows),
                 Some(ServerMessage::Opened {
                     window,
@@ -433,7 +455,12 @@ fn read_all(
                         std::thread::spawn(move || keep_shortcut(&client, &offer, &connector, &observer));
                     }
                 }
-                Some(ServerMessage::Error { message }) => observer.failed(message),
+                Some(ServerMessage::Error { message }) => {
+                    if !greeted {
+                        refused = Some(message.clone());
+                    }
+                    observer.failed(message)
+                }
                 Some(ServerMessage::Stats {
                     steady,
                     delay_ms,
@@ -451,8 +478,13 @@ fn read_all(
                 None => {}
             },
             Ok(Some(_)) => {}
-            Ok(None) => return None,
-            Err(error) => return Some(format!("the connection broke: {error}")),
+            Ok(None) => return End { refused, broken: None },
+            Err(error) => {
+                return End {
+                    refused,
+                    broken: Some(format!("the connection broke: {error}")),
+                };
+            }
         }
     }
 }
@@ -793,21 +825,45 @@ mod tests {
 
     #[test]
     fn failure_carries_the_source_even_when_the_text_is_ambiguous() {
-        let clean = ConnectionFailure::at_end(false, None, None).unwrap();
+        let broke = |message: &str| End {
+            broken: Some(message.to_string()),
+            ..End::default()
+        };
+        let clean = ConnectionFailure::at_end(false, None, End::default()).unwrap();
         assert_eq!(clean.kind, ConnectionFailureKind::HostClosed);
-        let broken = ConnectionFailure::at_end(false, None, Some(clean.message.clone())).unwrap();
+        let broken = ConnectionFailure::at_end(false, None, broke(&clean.message)).unwrap();
         assert_eq!(broken.kind, ConnectionFailureKind::ChannelRead);
         let helper = ConnectionFailure {
             kind: ConnectionFailureKind::HelperUnavailable,
             message: clean.message,
         };
         assert_eq!(
-            ConnectionFailure::at_end(false, Some(helper.clone()), Some(broken.message.clone())),
+            ConnectionFailure::at_end(false, Some(helper.clone()), broke(&broken.message)),
             Some(helper.clone())
         );
         assert_eq!(
-            ConnectionFailure::at_end(true, Some(helper), Some(broken.message)),
+            ConnectionFailure::at_end(true, Some(helper), broke(&broken.message)),
             None
+        );
+    }
+
+    #[test]
+    fn a_host_that_will_not_share_is_quoted_rather_than_its_exit_status() {
+        let mut wire = Vec::new();
+        let refusal = ServerMessage::Error {
+            message: "studio is not sharing its windows".into(),
+        };
+        write_frame(&mut wire, FRAME_CONTROL, &refusal.encode()).unwrap();
+        let (recorder, events) = Recorder::new();
+        let status = ConnectionFailure {
+            kind: ConnectionFailureKind::Transport,
+            message: "ssh exited with status 3".into(),
+        };
+        let _client = WindowClient::over(io::Cursor::new(wire), io::sink(), recorder, || Some(status), None);
+        assert!(next(&events).contains("not sharing"));
+        assert_eq!(
+            next(&events),
+            r#"disconnected Some("studio is not sharing its windows")"#
         );
     }
 

@@ -43,7 +43,7 @@ final class Listener: WindowObserver, @unchecked Sendable {
     }
 
     func windows(windows: [WindowInfo]) {
-        onMain { $0.windows = windows }
+        onMain { $0.listed(windows) }
     }
 
     func opened(window: UInt32, width: UInt32, height: UInt32, codec: String) {

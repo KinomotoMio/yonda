@@ -19,6 +19,34 @@ struct SessionLoopbackTests {
         }
     }
 
+    /// The host here is this same machine, so the port wanted is always in use, and `yonda up`
+    /// holds the next one.
+    @Test func openAPageServedOnTheHost() async throws {
+        let env = ProcessInfo.processInfo.environment
+        let ssh = try #require(env["YONDA_TEST_SSH_CONFIG"])
+        let helper = try #require(env["YONDA_TEST_REMOTE"])
+        let target = try #require(env["YONDA_TEST_TARGET"])
+        let port = try #require(env["YONDA_TEST_SERVER_PORT"].flatMap(UInt16.init))
+        let session = Session(arguments: Arguments(["--host", target, "--ssh-arg", "-F", "--ssh-arg", ssh, "--remote-yonda", helper]))
+        defer { session.disconnect(andWait: true) }
+        func served() -> DevServer? { session.servers.running?.first { $0.port == port } }
+
+        // The second time straight after the first: ssh has let go of the host by then.
+        for _ in 1...2 {
+            session.connect()
+            try await awaitEvent("the server", session) { served() != nil }
+            let server = try #require(served())
+            #expect(server.localPort == port + 20_000)
+            let page = try #require(server.address).appending(path: "marker.txt")
+            let (text, _) = try await URLSession.shared.data(from: page)
+            #expect(String(decoding: text, as: UTF8.self).hasPrefix("yonda-ok"))
+
+            session.disconnect(andWait: true)
+            #expect(session.phase == .idle)
+            await #expect(throws: URLError.self) { try await URLSession(configuration: .ephemeral).data(from: page) }
+        }
+    }
+
     @Test func useTheNativeSessionOverSsh() async throws {
         let env = ProcessInfo.processInfo.environment
         let ssh = try #require(env["YONDA_TEST_SSH_CONFIG"])

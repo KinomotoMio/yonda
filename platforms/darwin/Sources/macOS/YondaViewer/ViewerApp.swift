@@ -32,7 +32,7 @@ final class ViewerDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
     func applicationWillTerminate(_ notification: Notification) {
-        session.disconnect()
+        session.disconnect(andWait: true)
     }
 }
 

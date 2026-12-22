@@ -45,7 +45,7 @@ public struct ViewerCommands: Commands {
                 .disabled(session.openWindow == nil)
             Toggle("Keep Stream Statistics in the Toolbar", isOn: $showStats)
             Divider()
-            Button("Disconnect", action: session.disconnect)
+            Button("Disconnect", action: { session.disconnect() })
                 .disabled(session.phase == .idle)
         }
     }

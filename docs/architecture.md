@@ -162,6 +162,16 @@ owns the connection and the state shown in the window. Its
 serializes incoming events, decodes frames off the main thread and hands
 updates to the main thread. The app delegates decide when to quit.
 
+Beside the windows, the session holds the host's
+[dev servers](../platforms/darwin/Sources/macOS/YondaViewerKit/Servers/HostServers.swift),
+over an `ssh` of their own that runs `yonda host watch`. Either is enough to
+count as connected, so a host that does not share its windows still shows
+what is running. This connection is made again when it is lost, and takes
+the windows, and the one that was open, back with it. It holds the same
+control socket as `yonda up`, so one user has one mirror for each host.
+A port that answers on this machine already is not taken: the app settles for
+another one, the command says so and keeps trying.
+
 ## Viewer behavior
 
 The macOS host [tracks window identities](../platforms/darwin/Sources/macOS/YondaHostKit/WindowCatalog.swift)
@@ -206,7 +216,8 @@ When a window channel ends, [the client](../crates/core/yonda-client/src/window.
 sends the observer an optional `ConnectionFailure`. A local disconnect has
 no failure. A transport diagnosis takes precedence over an incomplete last
 frame. Without a transport diagnosis, a read error and a clean end of input
-have distinct categories. The [SSH adapter](../crates/adapters/yonda-unix/src/connect.rs)
+have distinct categories. What a host says before it greets the client, such
+as that it is not sharing its windows, comes before all of these as `Refused`. The [SSH adapter](../crates/adapters/yonda-unix/src/connect.rs)
 maps exit status 126 or 127 to `HelperUnavailable`. This says the remote command
 could not be run. It cannot establish whether the app is installed.
 The category is local to the client and independent of the message shown
@@ -268,7 +279,7 @@ connection carries latency-sensitive traffic once it is established.
 | What | Carried by | Why that | State |
 |---|---|---|---|
 | Reaching the host, and knowing it is the right one | `ssh <host>` | OpenSSH uses the configured destination, host key checks and credentials. | works |
-| Mirroring the host's dev servers | forwards on the SSH connection | A port is a byte stream, and every dev tool works through one. | works (command only) |
+| Mirroring the host's dev servers | forwards on the SSH connection | A port is a byte stream, and every dev tool works through one. | works, in the app and with `yonda up` |
 | Dropping a file on the host | the SSH connection | Rare, and has to arrive whole. | works (command only) |
 | Listing, opening and closing windows; the offer of a direct connection | the SSH connection | Rare, ordered, and has to arrive. | works |
 | Video of a window | datagrams on a direct QUIC connection over UDP; inside SSH where UDP does not get through | A late picture is worth nothing, so nothing may wait for a lost packet. | works (macOS) |

@@ -30,7 +30,7 @@ cleanup() {
     if [ -n "$pid" ]; then kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; fi
   done
   pkill -f -- "-S $STATE" 2>/dev/null || true
-  rm -rf "$TMP" "$STATE"
+  rm -rf "$TMP" "$STATE" "$STATE.app"
 }
 trap cleanup EXIT
 
@@ -268,7 +268,8 @@ if "$REMOTE_BIN" help | grep -q "host attach"; then
 
     if [ -n "${YONDA_TEST_SWIFT_PACKAGE:-}" ]; then
       step "viewer: exercise the native session over SSH without the direct path"
-      YONDA_DIRECT=off YONDA_TEST_SSH_CONFIG="$TMP/ssh_config" YONDA_TEST_TARGET=yonda-it YONDA_TEST_REMOTE="$REMOTE_BIN" \
+      # With its own state directory: `yonda up` holds this host's connection in the other.
+      YONDA_HOME="$STATE.app" YONDA_TEST_SERVER_PORT="$PORT" YONDA_DIRECT=off YONDA_TEST_SSH_CONFIG="$TMP/ssh_config" YONDA_TEST_TARGET=yonda-it YONDA_TEST_REMOTE="$REMOTE_BIN" \
         swift test --package-path "$YONDA_TEST_SWIFT_PACKAGE" --skip-build --no-parallel --filter SessionLoopbackTests
     fi
 

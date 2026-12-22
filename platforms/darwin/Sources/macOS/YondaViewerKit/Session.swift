@@ -14,14 +14,33 @@ public final class Session {
     /// Text waiting to be sent as text rather than as keys.
     public var typed = ""
 
-    public var phase: Phase { viewer.phase }
+    /// The host's dev servers, reached beside its windows and without them.
+    public let servers: HostServers
+
+    /// Connected as soon as either the servers or the windows are: a host that is not sharing
+    /// its screen still has pages to show.
+    public var phase: Phase {
+        if viewer.phase == .connected || servers.state == .connected { return .connected }
+        return viewer.phase == .connecting || servers.state == .connecting ? .connecting : .idle
+    }
     /// What the host calls itself, once connected.
-    public internal(set) var hostname: String?
+    public var hostname: String? { windowsHostname ?? servers.hostname }
+    private var windowsHostname: String?
+    /// Why there are no windows to choose from, on a host that is otherwise connected.
+    public var windowsProblem: String? {
+        viewer.phase == .idle ? connectionFailure?.message ?? "Its windows are not connected." : nil
+    }
+    /// The window that was shown when the connection was lost.
+    @ObservationIgnored private var interrupted: UInt32?
     /// Keep the cause of a lost connection separate from its display text.
     public private(set) var connectionFailure: ConnectionFailure?
-    private var notice: String?
+    /// Something that went wrong while the connection stays usable.
+    private(set) var notice: String?
     public internal(set) var problem: String? {
-        get { connectionFailure?.message ?? notice }
+        get {
+            if case .failed(let reason) = servers.state { return connectionFailure?.message ?? notice ?? reason }
+            return connectionFailure?.message ?? notice
+        }
         set {
             connectionFailure = nil
             notice = newValue
@@ -59,7 +78,12 @@ public final class Session {
 
     /// `--ssh-arg <arg>` (repeatable) and `--remote-yonda <path>` change how the host is
     /// reached; `--host <host>` names one to use without remembering it.
-    public init(arguments: Arguments = Arguments()) {
+    public convenience init(arguments: Arguments = Arguments()) {
+        self.init(arguments: arguments, servers: HostServers())
+    }
+
+    init(arguments: Arguments, servers: HostServers) {
+        self.servers = servers
         sshArgs = arguments.values("--ssh-arg")
         remoteYonda = arguments.value("--remote-yonda")
         remembersHosts = arguments.value("--host") == nil
@@ -70,6 +94,7 @@ public final class Session {
             debugLog("input \(event)")
             try? self?.connection?.input(event: event)
         }
+        servers.onConnected = { [weak self] in self?.serversConnected() }
         silenceWatch = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.listenForSilence() }
         settingsWatch = NotificationCenter.default.addObserver(
             forName: UserDefaults.didChangeNotification, object: UserDefaults.standard, queue: .main
@@ -108,7 +133,28 @@ public final class Session {
     }
 
     public func connect() {
+        interrupted = nil
         guard let listener = beginConnection() else { return }
+        servers.connect(host: host, sshArgs: sshArgs, remoteYonda: remoteYonda)
+        connectWindows(listener)
+    }
+
+    /// Tries the windows again, on a host that is connected without them.
+    public func retryWindows() {
+        guard viewer.phase == .idle, let listener = beginConnection() else { return }
+        connectWindows(listener)
+    }
+
+    /// The servers answered. After a lost connection that means the windows can be had again
+    /// too, and the one that was shown is asked for once they are listed.
+    private func serversConnected() {
+        remember(host)
+        // Its ssh can take minutes to notice what the servers' has already recovered from.
+        if silentSeconds != nil { disconnected(failure: ConnectionFailure(kind: .transport, message: "The connection was lost.")) }
+        if connectionFailure?.kind != .refused { retryWindows() }
+    }
+
+    private func connectWindows(_ listener: Listener) {
         let host = host
         let sshArgs = sshArgs
         let remoteYonda = remoteYonda
@@ -127,7 +173,7 @@ public final class Session {
         let host = host.trimmingCharacters(in: .whitespaces)
         guard !host.isEmpty else { return nil }
         releaseConnection()
-        self.host = host
+        if self.host != host { self.host = host }
         problem = nil
         viewer = nextViewerState(state: viewer, event: .connect)
         let listener = Listener(session: self, attempt: viewer.attempt)
@@ -147,7 +193,7 @@ public final class Session {
             listener.connection = connection
             self.connection = connection
         case .failure(let error):
-            disconnect()
+            disconnectWindows()
             problem = message(of: error)
         }
     }
@@ -155,20 +201,36 @@ public final class Session {
     func connected(attempt: UInt64, hostname: String?) {
         guard viewerAccepts(state: viewer, attempt: attempt) else { return }
         viewer = nextViewerState(state: viewer, event: .connected(attempt: attempt))
-        self.hostname = hostname
+        windowsHostname = hostname
         remember(host)
         refresh()
     }
 
-    public func disconnect() {
+    /// `andWait` when the app is about to quit.
+    public func disconnect(andWait: Bool = false) {
+        interrupted = nil
+        servers.disconnect(andWait: andWait)
+        disconnectWindows()
+    }
+
+    private func disconnectWindows() {
         viewer = nextViewerState(state: viewer, event: .disconnect)
         releaseConnection()
     }
 
+    /// The windows' connection has ended. The servers have their own, and stay.
     func disconnected(failure: ConnectionFailure?) {
-        disconnect()
+        interrupted = failure == nil ? nil : selection ?? interrupted
+        disconnectWindows()
         notice = nil
         connectionFailure = failure
+    }
+
+    func listed(_ windows: [WindowInfo]) {
+        self.windows = windows
+        guard let interrupted else { return }
+        self.interrupted = nil
+        if windows.contains(where: { $0.id == interrupted }) { open(interrupted) }
     }
 
     private func releaseConnection() {
@@ -176,7 +238,7 @@ public final class Session {
         connection?.disconnect()
         connection = nil
         listener = nil
-        hostname = nil
+        windowsHostname = nil
         windows = []
         clearPicture()
     }
