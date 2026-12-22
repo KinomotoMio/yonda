@@ -11,7 +11,7 @@ mod copying;
 mod direct;
 
 use copying::Copying;
-pub use direct::{Link, NotSent, Offers, PathState, Span};
+pub use direct::{Link, NotSent, Offers, PathState, Sent, Span};
 
 use std::io::{BufWriter, Read, Write};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
@@ -21,7 +21,7 @@ use std::time::{Duration, Instant};
 
 use crate::pacing::{self, Pacer, Probe, Rate, Turn};
 use crate::record::{Record, Records};
-use crate::repair::{self, Repair};
+use crate::repair::{self, Repair, Spares};
 use crate::trace::trace;
 use yonda_protocol::PROTOCOL_VERSION;
 use yonda_protocol::attach::{
@@ -169,11 +169,14 @@ struct CaptureSink {
     /// When a keyframe was last asked for because frames were left out.
     asked_for_keyframe: Mutex<Option<Instant>>,
     /// Whether a loss is answered with a frame that mends where one can be had
-    /// ([`Repair::Ltr`]), whether the client has said what it decodes, without which it is
+    /// ([`Repair::mends`]), whether the client has said what it decodes, without which it is
     /// never sent one, and how many were asked for in a row with nothing coming of it.
     mends: AtomicBool,
     hears_what_is_decoded: AtomicBool,
     mends_asked: AtomicU32,
+    /// The spare pieces frames are sent with, and the share of the rate the encoder was
+    /// last left with because of them.
+    spares: Mutex<(Spares, f64)>,
     /// Set once the capture has started and its picture is known.
     pacing: Mutex<Option<Paced>>,
     /// This sink, for the thread that sends a probe to hold on to.
@@ -229,9 +232,32 @@ impl Paced {
 }
 
 impl CaptureSink {
+    /// The rate is for everything that is sent. What the spares take is not the encoder's.
     fn aim_for(&self, rate: Rate) {
-        self.provider
-            .set_rate(self.capture, rate.bitrate, rate.frames_per_second);
+        let left = {
+            let mut spares = self.spares.lock().unwrap();
+            spares.1 = spares.0.left();
+            spares.1
+        };
+        let bitrate = (f64::from(rate.bitrate) * left) as u32;
+        self.provider.set_rate(self.capture, bitrate, rate.frames_per_second);
+    }
+
+    /// Sends a frame over the direct connection, with the spares its path calls for.
+    fn send_directly(&self, link: &dyn Link, frame: &VideoFrame, most_waiting: usize) -> Result<(), NotSent> {
+        let path = link.path();
+        let sent = {
+            let mut spares = self.spares.lock().unwrap();
+            spares.0.path(path.lost_packets, path.sent_packets, Instant::now());
+            let sent = link.send(self.capture as u8, frame, most_waiting, &|pieces| {
+                spares.0.for_pieces(pieces)
+            })?;
+            spares.0.went(sent.pieces, sent.spares);
+            sent
+        };
+        let bytes = frame.data.len();
+        self.note_sent(frame, bytes + bytes * sent.spares / sent.pieces.max(1));
+        Ok(())
     }
 
     /// The record of this capture's stream, once it has started.
@@ -341,18 +367,20 @@ impl CaptureSink {
         });
     }
 
-    fn note_sent(&self, frame: &VideoFrame) {
+    fn note_sent(&self, frame: &VideoFrame, bytes: usize) {
         // The lock is let go of before the provider is called: it may call back in here.
         let change = self.pacing.lock().unwrap().as_mut().and_then(|paced| {
             let now = Instant::now();
-            let change = paced.pacer.sent(frame.timestamp_us, frame.data.len(), now);
+            let change = paced.pacer.sent(frame.timestamp_us, bytes, now);
             let timestamp_us = frame.timestamp_us;
             if frame.keyframe {
                 paced.record.note(now, Event::Keyframe { timestamp_us });
             } else if frame.mends {
                 paced.record.note(now, Event::Mend { timestamp_us });
             }
-            change
+            // Spares that take more or less than they did leave the encoder with another rate.
+            let spares = self.spares.lock().unwrap();
+            change.or_else(|| ((spares.0.left() - spares.1).abs() > 0.03).then(|| paced.pacer.rate()))
         });
         if let Some(rate) = change {
             self.aim_for(rate);
@@ -447,8 +475,8 @@ impl FrameSink for CaptureSink {
                 .as_ref()
                 .map_or(0, |paced| paced.pacer.rate().bitrate);
             let most_waiting = (bitrate as usize / 8 / 6).max(16_000);
-            match link.send(self.capture as u8, &frame, most_waiting) {
-                Ok(()) => self.note_sent(&frame),
+            match self.send_directly(link.as_ref(), &frame, most_waiting) {
+                Ok(()) => {}
                 Err(NotSent::Waiting) => self.fell_behind(),
                 Err(NotSent::Gone) => {
                     // Back to the connection the client came in on, from a frame that does
@@ -465,7 +493,7 @@ impl FrameSink for CaptureSink {
             self.fell_behind();
             return;
         }
-        self.note_sent(&frame);
+        self.note_sent(&frame, frame.data.len());
         self.outbox.queued_frames.fetch_add(1, Ordering::SeqCst);
         self.outbox.send(Outgoing::Video(frame));
     }
@@ -554,8 +582,9 @@ impl Session {
         trace!("pacing: the stream goes on paced by {chosen}");
         let rate = pacer.rate();
         let (repair, repaired_by) = self.repair();
-        sink.mends.store(repair == Repair::Ltr, Ordering::SeqCst);
-        if repair == Repair::Ltr {
+        sink.mends.store(repair.mends, Ordering::SeqCst);
+        *sink.spares.lock().unwrap() = (Spares::new(repair.spare), 1.0);
+        if repair.mends {
             self.provider.will_mend(sink.capture);
         }
         let record = self.records.begin(
@@ -613,13 +642,9 @@ impl Session {
     /// What a loss is answered with, and what that is chosen by: the one chosen, or the
     /// default, also when what was chosen cannot be had.
     fn repair(&self) -> (Repair, String) {
-        match self.pacing.repair() {
-            Some(choice) => match repair::repair(Some(&choice)) {
-                Ok(repair) => (repair, choice.to_string()),
-                Err(_) => (Repair::Keyframe, repair::DEFAULT.to_string()),
-            },
-            None => (Repair::Keyframe, repair::DEFAULT.to_string()),
-        }
+        let chosen = self.pacing.repair();
+        let chosen = chosen.and_then(|choice| Some((repair::repair(Some(&choice)).ok()?, choice.to_string())));
+        chosen.unwrap_or_else(|| (repair::repair(None).expect("the default"), repair::DEFAULT.to_string()))
     }
 
     /// The transport strategy direct connections are carried with, where there are any.
@@ -653,7 +678,8 @@ impl Session {
                     provider: Arc::clone(provider),
                     waiting_for_keyframe: AtomicBool::new(true),
                     asked_for_keyframe: Mutex::new(None),
-                    mends: AtomicBool::new(repair == Repair::Ltr),
+                    mends: AtomicBool::new(repair.mends),
+                    spares: Mutex::new((Spares::new(repair.spare), 1.0)),
                     hears_what_is_decoded: AtomicBool::new(false),
                     mends_asked: AtomicU32::new(0),
                     pacing: Mutex::new(None),
@@ -666,7 +692,7 @@ impl Session {
                         // As soon as it can be: frames decoded while nothing is lost are
                         // what a loss can be mended from, and the path may never again
                         // carry the keyframe that beginning later would take.
-                        if repair == Repair::Ltr {
+                        if repair.mends {
                             provider.will_mend(capture);
                         }
                         let now = Instant::now();
@@ -778,6 +804,9 @@ impl Session {
                 gaps,
             } => {
                 if let Some(sink) = self.sink() {
+                    if received > 0 {
+                        sink.spares.lock().unwrap().0.failed();
+                    }
                     sink.settle(|pacer, now| pacer.incomplete(timestamp_us, received, pieces, now));
                     // Which pieces, for the record: no pacer goes by it.
                     if let (Some(timestamp_us), false) = (timestamp_us, gaps.is_empty()) {

@@ -42,6 +42,13 @@ missing pieces and requests repair at most once every 300 ms while frames are mi
 It can resume on a keyframe or a frame marked as repairing the loss. If the decoder
 itself fails, the viewer explicitly requests a keyframe.
 
+A frame may be followed by **spare** pieces (`yonda-protocol::spare`), if the repair
+strategy is chosen with `spare` above 0. Any spare stands in for any piece that was lost, so
+a frame of twenty pieces and three spares is whole once any twenty of the twenty-three
+arrived, with no round trip. How many are sent follows what the transport counts as lost:
+none on a path that loses nothing. They are paid for out of the encoder's rate. Their
+index counts on from the pieces, which a client from before spares ignores.
+
 Datagrams do not keep their place among the messages that say which window is open, so each
 carries the number of its stream, and the client holds frames of a stream it has not been
 told about yet.
@@ -54,8 +61,8 @@ The host chooses a **strategy** for each of three decisions.
   decides when to pause sending. The default is `steps`.
 - **Transport** (`yonda-direct`) controls when QUIC packets may leave. The default
   is `cubic`. Video inside SSH bypasses this layer.
-- **Repair** (`yonda-host::repair`) decides how to resume after a loss. The default
-  is `keyframe`.
+- **Repair** (`yonda-host::repair`) decides how to resume after a loss, and how much is
+  sent to avoid having to. The default is `keyframe`, with no spares.
 
 List the strategies, their sources, known limitations and parameters with
 
@@ -91,7 +98,7 @@ All three can also be chosen while the host runs, on the host:
 yonda host pacing                    # what the host uses for each of the three
 yonda host pacing gcc:probing=1      # pace by this from now on
 yonda host transport none            # carry direct connections with this from now on
-yonda host repair ltr                # answer a loss with this from now on
+yonda host repair ltr:spare=0.5      # answer a loss with this from now on
 ```
 
 A stream being sent begins afresh: with the pacer chosen, from where that pacer starts,
@@ -363,6 +370,36 @@ is not known, and `steps` had sent as much for longer before it.
 
 The paths changed between runs. Two turns each give examples of how the pacers behave,
 but do not establish a general ranking.
+
+### On paths that are the same each time
+
+```bash
+cargo run --release -p yonda-direct --example weak_paths            # half a minute
+cargo run --release -p yonda-direct --example weak_paths 20 steps/ltr gcc:probing=1/ltr:spare=0.5/none
+```
+
+The [bench](../crates/adapters/yonda-direct/examples/weak_paths.rs) runs the real session,
+transport and client over a path made up between them, with a made-up encoder. For each
+strategy it shows the middle one of three such paths by how long the picture stood still,
+that is, had nothing new for 150 ms or longer. December 2026, 20 seconds each:
+
+| Pacing, repair, transport | 260 ms, 3.5% lost | The same, in runs of 5 | 80 ms, 2% lost, 4 Mbit/s, hold-ups |
+|---|---|---|---|
+| `steps`, `keyframe`, `cubic` (the defaults) | 100%, no pictures | 98%, 4 a second | 99%, 3 a second |
+| `steps`, `keyframe`, `bbr` | 86%, 2 a second | 48%, 11 a second | 52%, 6 a second |
+| `steps`, `ltr`, `bbr` | 99%, 3 a second | 34%, 7 a second | 38%, 8 a second |
+| `steps`, `ltr:spare=0.5`, `none` | 5%, 19 a second | 23%, 16 a second | 16%, 17 a second |
+| `gcc:probing=1`, `ltr:spare=0.5`, `none` | 14%, 26 a second | 17%, 25 a second | 14%, 27 a second |
+
+On a path of 12 ms that loses nothing all of them showed 30 a second and never stood still.
+
+The three turns of one strategy can lie far apart where it does badly: `steps`, `ltr`, `bbr`
+stood still for 31 to 98% of the second path. Those with spares and no second controller
+stayed within 9 points on the first and third, and within 13 on the second. These paths are harder than
+the relay above, where `steps` with `bbr` and keyframes was broken for 30 to 40%. The order
+is what to take from this, not the numbers, and a strategy that does well here has yet to
+do so on a real connection. Losses in runs remain the hard case: at a low rate a run takes a
+whole frame, spares and all.
 
 ## What to read
 

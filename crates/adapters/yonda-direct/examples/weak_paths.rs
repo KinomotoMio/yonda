@@ -7,7 +7,8 @@
 //! The host's session, the direct connection and the client are the real ones. Between
 //! them is a path made up here: it holds packets up, loses some, lets only so many through
 //! and at times stands still. What it loses is drawn from a fixed sequence, so every
-//! strategy meets the same path. The encoder is made up too. It keeps to the rate it is
+//! strategy meets the same paths: three of each kind, of which the middle one is shown
+//! and how far apart they were. The encoder is made up too. It keeps to the rate it is
 //! told, and a keyframe takes six times the bits of another frame, as records of real
 //! streams show; there is no picture, so nothing here says how sharp one would be.
 //!
@@ -30,6 +31,8 @@ use yonda_host::share::{Chosen, FrameSink, Picture, Serving, WindowProvider, ser
 use yonda_protocol::attach::{CaptureOptions, ClientMessage, InputEvent, VideoFrame, WindowInfo};
 use yonda_protocol::strategy::Choice;
 
+/// Each strategy meets this many paths of a kind, which lose different packets.
+const TURNS: u64 = 3;
 /// What a stream does while it finds its feet is not counted.
 const SETTLING: Duration = Duration::from_secs(4);
 /// The picture stands still when nothing new has come for this long.
@@ -204,7 +207,7 @@ fn carry(
 }
 
 /// A port that leads to the host's over `path`, and how many bytes the host sent into it.
-fn lay(path: Path, host: u16, over: &Arc<AtomicBool>) -> (u16, Arc<AtomicU64>) {
+fn lay(path: Path, host: u16, turn: u64, over: &Arc<AtomicBool>) -> (u16, Arc<AtomicU64>) {
     let bind = || UdpSocket::bind((Ipv6Addr::LOCALHOST, 0)).unwrap();
     let (near, far) = (bind(), bind());
     let port = near.local_addr().unwrap().port();
@@ -213,7 +216,7 @@ fn lay(path: Path, host: u16, over: &Arc<AtomicBool>) -> (u16, Arc<AtomicU64>) {
     let now = Instant::now();
     let way = |seed| Way {
         path,
-        chance: Chance(seed),
+        chance: Chance(seed ^ (turn + 1).wrapping_mul(0x5851_F42D_4C95_7F2D)),
         losing: false,
         free: now,
         began: now,
@@ -420,7 +423,7 @@ struct Outcome {
     keyframes: usize,
 }
 
-fn run(path: Path, pacing: &str, repair: &str, transport: Option<&str>, lasts: Duration) -> Outcome {
+fn run(path: Path, pacing: &str, repair: &str, transport: Option<&str>, turn: u64, lasts: Duration) -> Outcome {
     let over = Arc::new(AtomicBool::new(false));
     let (ours, theirs) = UnixStream::pair().unwrap();
     let listener = Listener::bind(
@@ -428,7 +431,7 @@ fn run(path: Path, pacing: &str, repair: &str, transport: Option<&str>, lasts: D
         Arc::new(|note| eprintln!("{note}")),
     )
     .unwrap();
-    let (port, sent) = lay(path, listener.port(), &over);
+    let (port, sent) = lay(path, listener.port(), turn, &over);
     let serving = Serving {
         direct: Some(listener),
         pacing: Chosen::with(
@@ -539,12 +542,15 @@ fn main() {
         .iter()
         .flat_map(|path| strategies.iter().map(move |strategy| (*path, strategy.clone())))
         .map(|(path, strategy)| {
-            std::thread::spawn(move || {
-                let mut parts = strategy.split('/');
-                let (pacing, repair) = (parts.next().unwrap(), parts.next().expect("pacing/repair"));
-                let outcome = run(path, pacing, repair, parts.next(), Duration::from_secs(seconds));
-                (path.name, strategy, outcome)
-            })
+            let turns = (0..TURNS).map(|turn| {
+                let strategy = strategy.clone();
+                std::thread::spawn(move || {
+                    let mut parts = strategy.split('/');
+                    let (pacing, repair) = (parts.next().unwrap(), parts.next().expect("pacing/repair"));
+                    run(path, pacing, repair, parts.next(), turn, Duration::from_secs(seconds))
+                })
+            });
+            (path.name, strategy.clone(), turns.collect::<Vec<_>>())
         })
         .collect();
     println!(
@@ -552,16 +558,24 @@ fn main() {
         STILL.as_millis()
     );
     let mut last = "";
-    for (path, strategy, outcome) in runs.into_iter().map(|run| run.join().unwrap()) {
+    for (path, strategy, turns) in runs {
+        let mut turns: Vec<Outcome> = turns.into_iter().map(|run| run.join().unwrap()).collect();
+        turns.sort_by(|a, b| a.still.total_cmp(&b.still));
+        let spread = format!(
+            "{:.0}-{:.0}",
+            turns[0].still * 100.0,
+            turns[turns.len() - 1].still * 100.0
+        );
+        let outcome = turns.swap_remove(turns.len() / 2);
         if path != last {
             println!(
-                "\n{path}\n  {:30} {:>6} {:>6} {:>8} {:>7} {:>12} {:>7} {:>6} {:>5}",
-                "", "still", "times", "longest", "frames", "late 50/95%", "useful", "sent", "keys"
+                "\n{path}\n  {:32} {:>6} {:>7} {:>6} {:>8} {:>7} {:>12} {:>7} {:>6} {:>5}",
+                "", "still", "of 3", "times", "longest", "frames", "late 50/95%", "useful", "sent", "keys"
             );
             last = path;
         }
         println!(
-            "  {strategy:30} {:>5.1}% {:>6} {:>6.2} s {:>5.1}/s {:>9} ms {:>7.2} {:>6.2} {:>5}",
+            "  {strategy:32} {:>5.1}% {spread:>7} {:>6} {:>6.2} s {:>5.1}/s {:>9} ms {:>7.2} {:>6.2} {:>5}",
             outcome.still * 100.0,
             outcome.stills,
             outcome.longest.as_secs_f64(),

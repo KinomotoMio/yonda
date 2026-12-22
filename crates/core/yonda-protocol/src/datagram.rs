@@ -2,7 +2,9 @@
 //! another: a frame is cut into pieces that each fit one datagram, and put together again
 //! from whichever pieces arrive.
 //!
-//! A piece that is lost is not sent again. The frame it belonged to is gone, and so are the
+//! A piece that is lost is not sent again. A frame can be sent with spare pieces (see
+//! [`spare`](crate::spare)), and is whole as soon as as many datagrams of it arrived as it
+//! has pieces. With more lost than that, the frame is gone, and so are the
 //! frames after it that build on it, until the next keyframe or the next frame that mends
 //! (one built only on frames the receiver said it decoded): the receiver says so, and the
 //! sender is asked for one. The receiver also says how much of such a frame did arrive,
@@ -12,6 +14,7 @@
 use std::collections::BTreeMap;
 
 use crate::attach::VideoFrame;
+use crate::spare;
 
 /// Sequence number (4), timestamp (8), flags (1), stream (1), index of this piece (2), pieces
 /// in all (2).
@@ -21,6 +24,9 @@ const KEYFRAME: u8 = 1;
 const PROBE: u8 = 2;
 /// The frame mends (see [`VideoFrame::mends`]).
 const MENDS: u8 = 4;
+/// The datagram is a spare: its index counts on from the pieces, which a receiver that does
+/// not know of spares takes for one to pass over.
+const SPARE: u8 = 8;
 /// Frames still being put together. Pieces of more than this many at once means the oldest
 /// will never be whole.
 const MOST_PARTIAL: usize = 8;
@@ -37,32 +43,56 @@ pub const MOST_GAPS: usize = 16;
 /// either may get there first. Empty when `most` leaves no room, or the frame would take
 /// more pieces than can be counted.
 pub fn split(sequence: u32, stream: u8, frame: &VideoFrame, most: usize) -> Vec<Vec<u8>> {
+    split_with_spares(sequence, stream, frame, most, |_| 0).0
+}
+
+/// The same, followed by as many spares as `spares` says for a frame of so many pieces. Also
+/// returns how many of the datagrams are spares.
+pub fn split_with_spares(
+    sequence: u32,
+    stream: u8,
+    frame: &VideoFrame,
+    most: usize,
+    spares: impl Fn(usize) -> usize,
+) -> (Vec<Vec<u8>>, usize) {
+    // A spare says how long the last piece is as well, so the pieces leave room for that.
+    let shorter = most.saturating_sub(HEADER + spare::LENGTH);
+    let spares = match frame.data.len().div_ceil(shorter.max(1)) {
+        0 => 0,
+        pieces => spares(pieces),
+    };
+    let most = if spares > 0 { most - spare::LENGTH } else { most };
     let Some(room) = most.checked_sub(HEADER).filter(|&room| room > 0) else {
-        return Vec::new();
+        return (Vec::new(), 0);
     };
     let pieces: Vec<&[u8]> = if frame.data.is_empty() {
         vec![&[]]
     } else {
         frame.data.chunks(room).collect()
     };
-    let Ok(count) = u16::try_from(pieces.len()) else {
-        return Vec::new();
+    let (Ok(count), Ok(_)) = (u16::try_from(pieces.len()), u16::try_from(pieces.len() + spares)) else {
+        return (Vec::new(), 0);
     };
-    pieces
-        .into_iter()
+    let spares = spare::make(&pieces, spares);
+    let flags = if frame.keyframe { KEYFRAME } else { 0 } | if frame.mends { MENDS } else { 0 };
+    let datagram = |index: usize, flags: u8, body: &[u8]| {
+        let mut datagram = Vec::with_capacity(HEADER + body.len());
+        datagram.extend_from_slice(&sequence.to_be_bytes());
+        datagram.extend_from_slice(&frame.timestamp_us.to_be_bytes());
+        datagram.push(flags);
+        datagram.push(stream);
+        datagram.extend_from_slice(&(index as u16).to_be_bytes());
+        datagram.extend_from_slice(&count.to_be_bytes());
+        datagram.extend_from_slice(body);
+        datagram
+    };
+    let first = pieces
+        .iter()
         .enumerate()
-        .map(|(index, piece)| {
-            let mut datagram = Vec::with_capacity(HEADER + piece.len());
-            datagram.extend_from_slice(&sequence.to_be_bytes());
-            datagram.extend_from_slice(&frame.timestamp_us.to_be_bytes());
-            datagram.push(if frame.keyframe { KEYFRAME } else { 0 } | if frame.mends { MENDS } else { 0 });
-            datagram.push(stream);
-            datagram.extend_from_slice(&(index as u16).to_be_bytes());
-            datagram.extend_from_slice(&count.to_be_bytes());
-            datagram.extend_from_slice(piece);
-            datagram
-        })
-        .collect()
+        .map(|(index, piece)| datagram(index, flags, piece));
+    let after = spares.iter().enumerate();
+    let after = after.map(|(spare, body)| datagram(pieces.len() + spare, flags | SPARE, body));
+    (first.chain(after).collect(), spares.len())
 }
 
 /// A datagram that carries nothing, `bytes` long with its header: the `index`th of probe
@@ -113,6 +143,8 @@ struct Partial {
     mends: bool,
     pieces: Vec<Option<Vec<u8>>>,
     missing: usize,
+    /// Which spare each is, and what it holds.
+    spares: Vec<(usize, Vec<u8>)>,
 }
 
 impl Partial {
@@ -177,7 +209,8 @@ impl Assembler {
                 index: index as u16,
             }];
         }
-        if count == 0 || index >= count || self.last.is_some_and(|last| sequence <= last) {
+        let spare = datagram[12] & SPARE != 0;
+        if count == 0 || spare != (index >= count) || self.last.is_some_and(|last| sequence <= last) {
             return Vec::new();
         }
         let partial = self.partial.entry(sequence).or_insert_with(|| Partial {
@@ -187,13 +220,26 @@ impl Assembler {
             mends,
             pieces: vec![None; count],
             missing: count,
+            spares: Vec::new(),
         });
-        if partial.pieces.len() != count || partial.pieces[index].is_some() {
+        if partial.pieces.len() != count {
             return Vec::new();
         }
-        partial.pieces[index] = Some(datagram[HEADER..].to_vec());
-        partial.missing -= 1;
-        if partial.missing > 0 {
+        let body = datagram[HEADER..].to_vec();
+        if let Some(spare) = index.checked_sub(count) {
+            if partial.spares.iter().any(|(held, _)| *held == spare) {
+                return Vec::new();
+            }
+            partial.spares.push((spare, body));
+        } else if partial.pieces[index].is_none() {
+            partial.pieces[index] = Some(body);
+            partial.missing -= 1;
+        } else {
+            return Vec::new();
+        }
+        let whole = partial.missing == 0
+            || partial.missing <= partial.spares.len() && spare::restore(&mut partial.pieces, &partial.spares);
+        if !whole {
             let mut arrivals = Vec::new();
             while self.partial.len() > MOST_PARTIAL {
                 if let Some((sequence, partial)) = self.partial.pop_first() {
@@ -532,5 +578,48 @@ mod tests {
         let mut datagram = split(1, 3, &frame(true, 1, 10), 1200).remove(0);
         datagram[14..16].copy_from_slice(&9u16.to_be_bytes()); // piece 9 of 1
         assert_eq!(assembler.push(&datagram), []);
+    }
+
+    #[test]
+    fn a_frame_sent_with_spares_is_whole_once_enough_of_it_is_there() {
+        let sent = frame(true, 7, 5000);
+        let (datagrams, spares) = split_with_spares(1, 3, &sent, 1200, |pieces| {
+            assert_eq!(pieces, 5);
+            2
+        });
+        assert_eq!((datagrams.len(), spares), (7, 2));
+        assert!(datagrams.iter().all(|datagram| datagram.len() <= 1200));
+        let whole = [Arrival::Frame {
+            stream: 3,
+            frame: sent.clone(),
+        }];
+        // Any two of the seven may be lost, and in any order the rest may come.
+        for (one, other) in (0..7).flat_map(|one| (0..one).map(move |other| (one, other))) {
+            let mut left = datagrams.clone();
+            left.remove(one);
+            left.remove(other);
+            assert_eq!(all(&mut Assembler::new(), &left), whole, "without {one} and {other}");
+            left.reverse();
+            assert_eq!(all(&mut Assembler::new(), &left), whole, "without {one} and {other}");
+        }
+        // With three lost it is not whole, and what is said of it counts its pieces alone.
+        let mut assembler = Assembler::new();
+        assert_eq!(all(&mut assembler, &datagrams[3..]), []);
+        let next = split(2, 3, &frame(true, 8, 10), 1200);
+        let gaps = vec![(0, 3)];
+        assert_eq!(
+            all(&mut assembler, &next)[0],
+            Arrival::Incomplete {
+                timestamp_us: Some(7),
+                received: 2,
+                pieces: 5,
+                gaps
+            }
+        );
+        // A receiver from before spares goes by the index alone, and passes over them.
+        for (index, datagram) in datagrams.iter().enumerate() {
+            let said = u16::from_be_bytes([datagram[14], datagram[15]]);
+            assert_eq!((usize::from(said), datagram[17]), (index, 5));
+        }
     }
 }

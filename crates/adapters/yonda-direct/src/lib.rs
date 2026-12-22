@@ -29,7 +29,7 @@ use quinn::rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer
 use tokio::runtime::Runtime;
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 use yonda_client::window::{Connector, Shortcut};
-use yonda_host::share::{self, NotSent, PathState};
+use yonda_host::share::{self, NotSent, PathState, Sent};
 use yonda_protocol::attach::{ClientMessage, MAX_FRAME_LENGTH, VideoFrame};
 use yonda_protocol::datagram::{self, Arrival, Assembler};
 use yonda_protocol::strategy::{Choice, Layer, Parameter, Strategy, chosen};
@@ -385,7 +385,13 @@ impl share::Link for Link {
         self.messages.lock().unwrap().take()
     }
 
-    fn send(&self, stream: u8, frame: &VideoFrame, most_waiting: usize) -> Result<(), NotSent> {
+    fn send(
+        &self,
+        stream: u8,
+        frame: &VideoFrame,
+        most_waiting: usize,
+        spares: &dyn Fn(usize) -> usize,
+    ) -> Result<Sent, NotSent> {
         if self.connection.close_reason().is_some() {
             return Err(NotSent::Gone);
         }
@@ -395,10 +401,13 @@ impl share::Link for Link {
             return Err(NotSent::Waiting);
         }
         let sequence = self.sequence.fetch_add(1, Ordering::SeqCst) + 1;
-        for piece in datagram::split(sequence, stream, frame, most) {
-            self.connection.send_datagram(piece.into()).map_err(|_| NotSent::Gone)?;
+        let (datagrams, spares) = datagram::split_with_spares(sequence, stream, frame, most, spares);
+        let pieces = datagrams.len() - spares;
+        for datagram in datagrams {
+            let taken = self.connection.send_datagram(datagram.into());
+            taken.map_err(|_| NotSent::Gone)?;
         }
-        Ok(())
+        Ok(Sent { pieces, spares })
     }
 
     fn pad(&self, stream: u8, cluster: u32, index: u16, bytes: usize) -> Result<usize, NotSent> {
@@ -654,7 +663,7 @@ mod tests {
         .unwrap();
         let link = links.recv_timeout(SOON).expect("the host's end of the connection");
         let key = frame(true, 1, 600_000);
-        link.send(9, &key, usize::MAX).unwrap();
+        link.send(9, &key, usize::MAX, &|_| 0).unwrap();
         assert_eq!(
             arrived.recv_timeout(SOON).unwrap(),
             Arrival::Frame { stream: 9, frame: key }
@@ -695,7 +704,7 @@ mod tests {
         let link = links.recv_timeout(SOON).expect("the host's end of the connection");
         let send = |number: u64| {
             let frame = frame(number == 1, number, 40_000);
-            link.send(9, &frame, usize::MAX).unwrap();
+            link.send(9, &frame, usize::MAX, &|_| 0).unwrap();
             assert_eq!(arrived.recv_timeout(SOON).unwrap(), Arrival::Frame { stream: 9, frame });
         };
         send(1);
@@ -747,8 +756,8 @@ mod tests {
 
         let key = frame(true, 1, 60_000);
         let next = frame(false, 2, 900);
-        link.send(9, &key, usize::MAX).unwrap();
-        link.send(9, &next, usize::MAX).unwrap();
+        link.send(9, &key, usize::MAX, &|_| 0).unwrap();
+        link.send(9, &next, usize::MAX, &|_| 0).unwrap();
         assert_eq!(
             arrived.recv_timeout(SOON).unwrap(),
             Arrival::Frame { stream: 9, frame: key }
@@ -822,7 +831,7 @@ mod tests {
         .unwrap();
         let key = frame(true, 1, 3000);
         let link = links.recv_timeout(SOON).unwrap();
-        link.send(1, &key, usize::MAX).unwrap();
+        link.send(1, &key, usize::MAX, &|_| 0).unwrap();
         assert_eq!(
             arrived.recv_timeout(SOON).unwrap(),
             Arrival::Frame { stream: 1, frame: key }
@@ -863,8 +872,11 @@ mod tests {
         let link = links.recv_timeout(SOON).unwrap();
         // Far more at once than a new connection lets itself send.
         let large = frame(true, 1, 2_000_000);
-        link.send(9, &large, usize::MAX).unwrap();
-        assert_eq!(link.send(9, &frame(false, 2, 1000), 10_000), Err(NotSent::Waiting));
+        link.send(9, &large, usize::MAX, &|_| 0).unwrap();
+        assert_eq!(
+            link.send(9, &frame(false, 2, 1000), 10_000, &|_| 0),
+            Err(NotSent::Waiting)
+        );
     }
 
     #[test]

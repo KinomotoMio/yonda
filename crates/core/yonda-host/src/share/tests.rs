@@ -459,9 +459,9 @@ impl Link for Taking {
     fn messages(&self) -> Option<Receiver<ClientMessage>> {
         self.messages.lock().unwrap().take()
     }
-    fn send(&self, _: u8, _: &VideoFrame, _: usize) -> Result<(), NotSent> {
+    fn send(&self, _: u8, _: &VideoFrame, _: usize, _: &dyn Fn(usize) -> usize) -> Result<Sent, NotSent> {
         self.frames.fetch_add(1, Ordering::SeqCst);
-        Ok(())
+        Ok(Sent { pieces: 1, spares: 0 })
     }
     fn pad(&self, _: u8, _: u32, _: u16, bytes: usize) -> Result<usize, NotSent> {
         self.padded.fetch_add(1, Ordering::SeqCst);

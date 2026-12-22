@@ -10,6 +10,7 @@ pub mod call;
 pub mod datagram;
 pub mod keys;
 pub mod record;
+pub mod spare;
 pub mod strategy;
 
 use serde::{Deserialize, Serialize};

@@ -24,6 +24,14 @@ pub enum NotSent {
     Gone,
 }
 
+/// How a frame was cut up to be sent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Sent {
+    pub pieces: usize,
+    /// How many were sent beside those, to stand in for any that are lost.
+    pub spares: usize,
+}
+
 /// Where clients are offered such a connection.
 ///
 /// Seam (technology): implemented by whatever carries such a connection (QUIC, in `yonda-direct`).
@@ -54,8 +62,15 @@ pub trait Link: Send + Sync {
     fn messages(&self) -> Option<Receiver<ClientMessage>>;
     /// Sends a frame of `stream`, unless more than `most_waiting` bytes of earlier ones have
     /// yet to leave: then the path carries less than is being sent, and a frame added behind
-    /// them would only arrive late.
-    fn send(&self, stream: u8, frame: &VideoFrame, most_waiting: usize) -> Result<(), NotSent>;
+    /// them would only arrive late. `spares` says how many spare pieces a frame of so many
+    /// pieces is to have (`yonda_protocol::datagram::split_with_spares`).
+    fn send(
+        &self,
+        stream: u8,
+        frame: &VideoFrame,
+        most_waiting: usize,
+        spares: &dyn Fn(usize) -> usize,
+    ) -> Result<Sent, NotSent>;
     /// Sends a datagram that carries nothing, of `bytes` or as many of them as one holds:
     /// the `index`th of probe `cluster`, marked as `stream`'s
     /// (`yonda_protocol::datagram::padding`). Returns how many bytes it was.

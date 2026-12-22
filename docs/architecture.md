@@ -479,7 +479,8 @@ capture still needs a manual check with permission to record the screen.
   model or another run on a comparable path.
 - **Loss recovery.** Both `keyframe` and experimental `ltr` wait for client
   feedback. A new viewer needs a complete first keyframe. There is no
-  retransmission of individual pieces or forward error correction.
+  retransmission of individual pieces. Spare pieces that make up for lost ones are sent
+  only with a repair strategy chosen for it (`ltr:spare=0.5`).
 - **Session state.** Restarting the host disconnects viewers, clears the three
   in-memory stream records and discards runtime strategy changes. Viewers
   must reconnect manually.
