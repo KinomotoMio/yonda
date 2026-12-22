@@ -38,3 +38,9 @@ pub fn watcher(include_all: bool) -> Option<PortWatcher> {
         system::hostname(),
     ))
 }
+
+/// Everything listening on this machine right now, whether or not it would be mirrored.
+/// `None` where this operating system has no port source yet.
+pub fn listening() -> Option<Vec<yonda_protocol::ListeningPort>> {
+    Some(source()?.scan(&mut resolver()))
+}

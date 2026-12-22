@@ -1,5 +1,6 @@
-//! The host side of Yonda: the machine that stays put. Four things, each its own module:
+//! The host side of Yonda: the machine that stays put. Five things, each its own module:
 //!
+//! - [`calls`]: an agent here asking a person to come and try something, and the answer;
 //! - [`ports`]: which of its dev servers to offer a client, and when to say so;
 //! - [`share`]: its windows, shown to a client and acted on from there;
 //! - [`pacing`]: how much video to send, by exchangeable strategies;
@@ -11,6 +12,7 @@
 //! as a value ([`HostSettings`], a home directory, a host name). The platform crates under
 //! `crates/adapters` implement and supply them; see `docs/architecture.md`.
 
+pub mod calls;
 pub mod demo;
 pub mod pacing;
 pub mod ports;

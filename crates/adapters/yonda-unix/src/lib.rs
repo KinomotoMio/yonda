@@ -11,16 +11,19 @@
 //! |---|---|
 //! | `ports::PortSource` | [`ports`] (macOS so far) |
 //! | a home directory, a host name, where system ports begin | [`system`] |
+//! | `calls::CallStore` | [`calls`] |
 //! | `PortForwarder` | [`ssh_control`], kept alive by [`system_ssh`] |
 //! | the two-way stream a window channel runs over | [`connect`] (client), [`attach`] (host) |
 //! | when a file was dropped, and getting it across | [`drop`] |
 //! | settings, and where the trace goes | [`settings`] |
 //!
-//! [`signals`] and [`clipboard`] are for the programs: being asked to stop, and handing a
-//! person a path to paste.
+//! [`signals`], [`clipboard`] and [`app`] are for the programs: being asked to stop, handing a
+//! person a path to paste, and opening the app that tells them about a call.
 #![cfg(unix)]
 
+pub mod app;
 pub mod attach;
+pub mod calls;
 pub mod clipboard;
 pub mod connect;
 pub mod drop;
