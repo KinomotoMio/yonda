@@ -287,7 +287,12 @@ mod tests {
             let port = listener.local_addr().unwrap().port();
             assert!(answers_here(port), "{address}");
             drop(listener);
-            assert!(!answers_here(port), "{address}");
+            // Another program may be given the port for a moment as soon as it is free.
+            let is_free = (0..50).any(|_| {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+                !answers_here(port)
+            });
+            assert!(is_free, "{address}");
         }
     }
 }
