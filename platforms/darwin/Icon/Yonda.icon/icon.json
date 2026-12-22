@@ -1,0 +1,52 @@
+{
+  "fill": {
+    "linear-gradient": [
+      "extended-srgb:0.20000,0.21000,0.22500,1.00000",
+      "extended-srgb:0.07000,0.07500,0.08500,1.00000"
+    ]
+  },
+  "groups": [
+    {
+      "layers": [
+        {
+          "image-name": "light.svg",
+          "name": "light"
+        },
+        {
+          "image-name": "unlit.svg",
+          "name": "unlit",
+          "glass": false
+        }
+      ],
+      "shadow": {
+        "kind": "layer-color",
+        "opacity": 0.6
+      },
+      "translucency": {
+        "enabled": false,
+        "value": 0.5
+      }
+    },
+    {
+      "layers": [
+        {
+          "image-name": "window.svg",
+          "name": "window"
+        }
+      ],
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.4
+      },
+      "translucency": {
+        "enabled": false,
+        "value": 0.5
+      }
+    }
+  ],
+  "supported-platforms": {
+    "squares": [
+      "macOS"
+    ]
+  }
+}

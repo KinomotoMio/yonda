@@ -108,6 +108,8 @@ bundle() {
   <key>CFBundleIdentifier</key><string>$bundle_id$suffix</string>
   <key>CFBundleName</key><string>$name</string>
   <key>CFBundleDisplayName</key><string>$name</string>
+  <key>CFBundleIconFile</key><string>Yonda</string>
+  <key>CFBundleIconName</key><string>Yonda</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>$VERSION</string>
   <key>CFBundleVersion</key><string>$VERSION</string>
@@ -117,6 +119,11 @@ bundle() {
 </dict>
 </plist>
 PLIST
+  # Drawn in Icon Composer's format, from which the system makes every size and appearance.
+  mkdir -p "$app/Contents/Resources"
+  xcrun actool "$PACKAGE/Icon/Yonda.icon" --compile "$app/Contents/Resources" --app-icon Yonda \
+    --platform macosx --minimum-deployment-target "$MACOSX_DEPLOYMENT_TARGET" \
+    --output-partial-info-plist "$stage/icon.plist" --errors --output-format human-readable-text >/dev/null
   sign "$app"
 }
 
