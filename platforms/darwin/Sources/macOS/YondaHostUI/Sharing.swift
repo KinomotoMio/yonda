@@ -62,8 +62,8 @@ package struct SharingSettings: View {
 }
 
 private struct PermissionRow: View {
-    let title: String
-    let purpose: String
+    let title: LocalizedStringKey
+    let purpose: LocalizedStringKey
     let granted: Bool
     let request: () -> Void
 

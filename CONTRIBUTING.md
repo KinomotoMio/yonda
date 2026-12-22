@@ -98,6 +98,16 @@ snapshot=$(mktemp -d "$HOME/yonda-check.XXXXXXXX") &&
 and builds and tests the Swift code on pull requests and pushes to `main`.
 The loopback test runs locally.
 
+### Translations
+
+The app speaks English and simplified Chinese, whichever the system does. A phrase is
+written in English where it is shown. Its translation goes into
+[Localizable.strings](platforms/darwin/Localization/zh-Hans.lproj/Localizable.strings),
+and `make check-all` says which are missing. After `swift build`, the
+[check](Scripts/check-strings.py) also runs alone, in a few seconds. For another
+language, add a folder beside that one and name it in `Scripts/build-apple.sh`. What the
+host and `ssh` say about a problem is shown as they say it, in English.
+
 ### Native module checks
 
 On macOS, `make check-all` and the Swift CI job run the same

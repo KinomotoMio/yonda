@@ -62,8 +62,9 @@ struct CallView: View {
 
     /// The part of the site, and whose it is when that is not plain.
     private var subtitle: String {
-        [asked.flatMap { $0.call.page.path == "/" ? nil : $0.call.page.path }, place.host]
-            .compactMap { $0 }.joined(separator: " on ")
+        let path = asked.flatMap { $0.call.page.path == "/" ? nil : $0.call.page.path }
+        guard let path, let host = place.host else { return path ?? place.host ?? "" }
+        return String(localized: "\(path) on \(host)")
     }
 
     /// Loads the page for each new call, and again once its server is back.
@@ -86,7 +87,7 @@ struct CallView: View {
     }
 
     private var absence: PageArea.Absence? {
-        let port = String(place.port) + (place.host.map { " of \($0)" } ?? "")
+        let port = place.host.map { String(localized: "\(String(place.port)) of \($0)") } ?? String(place.port)
         switch standing {
         case .same: return nil
         case .gone:
@@ -96,7 +97,7 @@ struct CallView: View {
         case .another(let project):
             return .init(
                 title: "Another Project Is Here Now", symbol: "arrow.triangle.swap",
-                reason: "Port \(port) now serves \(project ?? "something else"). You were called about \(asked?.call.project ?? "another page").")
+                reason: "Port \(port) now serves \(project ?? String(localized: "something else")). You were called about \(asked?.call.project ?? String(localized: "another page")).")
         }
     }
 }
@@ -271,7 +272,7 @@ private struct Reply: View {
                 page.forget()
                 if verdict == .setAside { dismiss() }
             } catch {
-                problem = "Your answer was not sent: \(message(of: error))"
+                problem = String(localized: "Your answer was not sent: \(message(of: error))")
             }
         }
     }

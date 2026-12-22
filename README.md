@@ -203,6 +203,7 @@ changes in the same window.
   closed, connects again after the network was away, and does so when you next open it.
   The page opens here, and your answer goes to the agent there. **Disconnect** ends that.
 - Calls are about http pages.
+- The app speaks English and simplified Chinese, whichever this Mac does.
 - No answer is never taken for a yes. An answer is also no proof of who gave it, so do not
   use it to authorize something that needs one.
 

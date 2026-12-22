@@ -4,8 +4,8 @@
 #   Scripts/check.sh          formatting, lints, every Rust test (the rules about what may
 #                             live where among them), and the core built for platforms that
 #                             have no adapter yet
-#   Scripts/check.sh --all    also builds the Mac app, checks the native dependencies,
-#                             runs Swift tests and exercises the app end to end (macOS)
+#   Scripts/check.sh --all    also builds the Mac app, checks the native dependencies
+#                             and translations, runs Swift tests and exercises the app end to end (macOS)
 set -eu
 cd "$(dirname "$0")/.."
 
@@ -47,6 +47,8 @@ if [ "${1:-}" = "--all" ]; then
     ./Scripts/check-darwin.py
     step "Swift tests"
     (cd platforms/darwin && swift test --quiet)
+    step "translations"
+    ./Scripts/check-strings.py
     step "end to end"
     YONDA_TEST_SWIFT_PACKAGE=platforms/darwin ./Scripts/integration-test.sh
 fi

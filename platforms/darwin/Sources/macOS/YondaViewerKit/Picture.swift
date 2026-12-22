@@ -15,7 +15,7 @@ public enum PictureSize: String, CaseIterable, Sendable {
     case p1080
     case p720
 
-    var title: String {
+    var title: LocalizedStringResource {
         switch self {
         case .fit: "Fits the Window"
         case .full: "Full Size"

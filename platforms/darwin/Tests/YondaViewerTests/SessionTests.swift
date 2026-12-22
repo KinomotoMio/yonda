@@ -236,7 +236,7 @@ private func flush(_ listener: Listener) async {
         #expect(session.problem == "This host sends unknown pictures, which this app cannot show.")
         listener.closed(reason: "window disappeared")
         await flush(listener)
-        #expect(session.problem == "The window's stream ended: window disappeared")
+        #expect(session.problem == "The window’s stream ended: window disappeared")
         #expect(session.phase == .connected)
     }
 

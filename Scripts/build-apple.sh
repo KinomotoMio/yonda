@@ -104,6 +104,8 @@ bundle() {
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+  <key>CFBundleDevelopmentRegion</key><string>en</string>
+  <key>CFBundleLocalizations</key><array><string>en</string><string>zh-Hans</string></array>
   <key>CFBundleExecutable</key><string>$name</string>
   <key>CFBundleIdentifier</key><string>$bundle_id$suffix</string>
   <key>CFBundleName</key><string>$name</string>
@@ -124,6 +126,7 @@ PLIST
   xcrun actool "$PACKAGE/Icon/Yonda.icon" --compile "$app/Contents/Resources" --app-icon Yonda \
     --platform macosx --minimum-deployment-target "$MACOSX_DEPLOYMENT_TARGET" \
     --output-partial-info-plist "$stage/icon.plist" --errors --output-format human-readable-text >/dev/null
+  cp -R "$PACKAGE"/Localization/*.lproj "$app/Contents/Resources/"
   sign "$app"
 }
 

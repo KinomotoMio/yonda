@@ -27,7 +27,7 @@ struct StreamReadout: View {
 
     /// Made into text here, so no number is given a thousands separator.
     private var numbers: String {
-        if let silent { return "No signal for \(silent) s" }
+        if let silent { return String(localized: "No signal for \(silent) s") }
         guard let stats, let size else { return "" }
         return "\(stats.delayMilliseconds) ms · \(Self.megabits(stats.sentBitsPerSecond)) of \(Self.megabits(stats.bitsPerSecond)) Mbit/s · \(Int(size.width))×\(Int(size.height)) · \(stats.framesPerSecond) fps"
     }
@@ -95,7 +95,7 @@ struct StreamReadout: View {
                 }
             }
         }
-        .help("Delay there and back · what is being sent, of what is allowed · picture size · frames a second. Click to \(pinned ? "fold these away" : "keep these shown").")
+        .help("Delay there and back · what is being sent, of what is allowed · picture size · frames a second. \(pinned ? String(localized: "Click to fold these away.") : String(localized: "Click to keep these shown."))")
         .frame(width: roomy ? numbersWidth + Self.side : Self.side, height: Self.side, alignment: .trailing)
         .onChange(of: wanted, initial: true) { _, wanted in
             if wanted {

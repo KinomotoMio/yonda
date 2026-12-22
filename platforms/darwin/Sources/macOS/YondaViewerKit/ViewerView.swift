@@ -58,7 +58,7 @@ public struct ViewerView<Footer: View>: View {
         switch session.phase {
         case .idle, .connecting: ""
         case .connected where session.shownServer != nil:
-            ["localhost:\(shownServer?.localPort ?? session.shownServer ?? 0)", session.hostLabel].joined(separator: " on ")
+            String(localized: "\("localhost:\(shownServer?.localPort ?? session.shownServer ?? 0)") on \(session.hostLabel)")
         case .connected: session.openWindowInfo.map { "\($0.app) on \(session.hostLabel)" } ?? session.hostLabel
         }
     }
@@ -156,6 +156,7 @@ private struct Sidebar: View {
                         Text(problem)
                             .font(.callout)
                             .foregroundStyle(.secondary)
+                            .wrapsInSidebar()
                             .selectionDisabled()
                         Button("Try Again", action: session.retryWindows)
                             .controlSize(.small)
@@ -342,7 +343,7 @@ private struct ConnectForm: View {
 private struct AgentLine: View {
     @State private var copied = false
 
-    static let line = "When something is ready for me to try, run `yonda call --help`, then call me and wait."
+    static let line = String(localized: "When something is ready for me to try, run `yonda call --help`, then call me and wait.")
 
     var body: some View {
         VStack(spacing: 10) {

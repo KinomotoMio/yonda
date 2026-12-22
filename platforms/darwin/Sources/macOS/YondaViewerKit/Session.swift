@@ -28,7 +28,7 @@ public final class Session {
     private var windowsHostname: String?
     /// Why there are no windows to choose from, on a host that is otherwise connected.
     public var windowsProblem: String? {
-        viewer.phase == .idle ? connectionFailure?.message ?? "Its windows are not connected." : nil
+        viewer.phase == .idle ? connectionFailure?.message ?? String(localized: "Its windows are not connected.") : nil
     }
     /// The dev server whose page is shown, in the place of a window.
     public private(set) var shownServer: UInt16?
@@ -163,7 +163,7 @@ public final class Session {
     private func serversConnected() {
         remember(host)
         // Its ssh can take minutes to notice what the servers' has already recovered from.
-        if silentSeconds != nil { disconnected(failure: ConnectionFailure(kind: .transport, message: "The connection was lost.")) }
+        if silentSeconds != nil { disconnected(failure: ConnectionFailure(kind: .transport, message: String(localized: "The connection was lost."))) }
         if connectionFailure?.kind != .refused { retryWindows() }
     }
 
@@ -295,7 +295,7 @@ public final class Session {
     func closed(reason: String) {
         viewer = nextViewerState(state: viewer, event: .closed)
         clearPicture()
-        if reason != "closed" { problem = "The window's stream ended: \(reason)" }
+        if reason != "closed" { problem = String(localized: "The window’s stream ended: \(reason)") }
         refresh()
     }
 
@@ -379,7 +379,7 @@ public final class Session {
         switch clipboard.toPaste() {
         case .nothingNew: break
         case .clipboard(let clipboard): try? connection?.input(event: .clipboard(clipboard: clipboard))
-        case .tooLarge: problem = "What you copied is too large to paste on \(hostLabel). Copy a smaller part of it."
+        case .tooLarge: problem = String(localized: "What you copied is too large to paste on \(hostLabel). Copy a smaller part of it.")
         }
     }
 

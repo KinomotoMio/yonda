@@ -102,6 +102,14 @@ struct WritingLine<Content: View>: View {
     }
 }
 
+extension View {
+    /// All of a note in the sidebar, whose rows are held to one line otherwise. What to do
+    /// about a problem comes at the end of it.
+    func wrapsInSidebar() -> some View {
+        lineLimit(nil).fixedSize(horizontal: false, vertical: true)
+    }
+}
+
 /// The round button at the end of a line, which sends it.
 struct SendButton: View {
     let title: LocalizedStringKey

@@ -68,7 +68,7 @@ struct WaitingCalls: View {
                                 Text(asked.call.question)
                                     .fontWeight(.semibold)
                                     .lineLimit(3)
-                                Text(asked.host.map { "\(asked.project) on \($0)" } ?? asked.project)
+                                Text(verbatim: asked.host.map { String(localized: "\(asked.project) on \($0)") } ?? asked.project)
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                                     .lineLimit(1)
@@ -86,6 +86,7 @@ struct WaitingCalls: View {
                     Text(reason)
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                        .wrapsInSidebar()
                 }
             }
         }

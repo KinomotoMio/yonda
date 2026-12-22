@@ -31,6 +31,7 @@ struct RunningServers: View {
         Text(text)
             .font(.callout)
             .foregroundStyle(.tertiary)
+            .wrapsInSidebar()
             .selectionDisabled()
     }
 }

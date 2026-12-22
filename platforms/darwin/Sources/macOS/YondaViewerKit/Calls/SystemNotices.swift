@@ -41,8 +41,8 @@ final class SystemNotices: NSObject, CallNotices, UNUserNotificationCenterDelega
             // Applications folder. A link to it from there does not count.
             calls?.unannounced =
                 await center.notificationSettings().authorizationStatus == .notDetermined
-                ? "To be notified of calls, move Yonda into the Applications folder"
-                : "To be notified of calls, allow Yonda in System Settings, under Notifications"
+                ? String(localized: "To be notified of calls, move Yonda into the Applications folder")
+                : String(localized: "To be notified of calls, allow Yonda in System Settings, under Notifications")
             NSApp.requestUserAttention(.informationalRequest)
         }
     }
