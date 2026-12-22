@@ -285,7 +285,7 @@ connection carries latency-sensitive traffic once it is established.
 | Video of a window | datagrams on a direct QUIC connection over UDP; inside SSH where UDP does not get through | A late picture is worth nothing, so nothing may wait for a lost packet. | works (macOS) |
 | Input and client feedback about frame processing | a stream of the direct connection or SSH | Must arrive in order without queuing behind video. | works (macOS) |
 | Other programs and agents using Yonda | the `yonda` command | `yonda host ports`, `yonda strategies`, `yonda call` and `yonda calls` print JSON with `--json`. | CLI only |
-| An agent asking a person to try a page, and the answer | files the agent's machine keeps for a week, under `~/.yonda/calls` | Neither has to be there while the other is. | works on one machine |
+| An agent asking a person to try a page, and the answer | files the agent's machine keeps for a week, under `~/.yonda/calls`; from another machine, `yonda host watch` tells of them and `yonda host answer` takes the answer | Neither has to be there while the other is. | works, on one machine or two |
 | Numeric stream records | a separate SSH connection, even during a stream | Fetch a complete record for [analysis and pacing replay](streaming.md#finding-out-why-a-stream-behaves-as-it-does). | works (command only) |
 | The clipboard | the way input goes, both text and pictures up to 12 MB | It has to be there before the keys that paste it. It is sent when the person pastes, and comes back when they copy in the window; [what a program there copies by itself does not](../crates/core/yonda-host/src/share/copying.rs). | works (macOS) |
 | Sound | — | | not built |
@@ -348,6 +348,12 @@ connections and handle capture, playback and input on each platform.
    changes nothing in the page.
 7. The answer and a picture of the page are written beside the call. The command prints
    them and notes that they were read. Calls are removed a week after they were made.
+
+The person may be at another machine. While it is connected, the `yonda host watch` that
+tells it of the ports here tells it of the calls too: those that wait, and the latest about
+each port. A page somebody is called to is offered whatever the mirroring policy makes of
+its server. The answer goes back over the same connection to `yonda host answer`, which
+keeps it as if it had been given here. Whoever answers first, here or there, has answered.
 
 An answer is what the person said, not proof of who said it: any program of the same user
 can write these files, the agent included. A system that acts on an approval has to

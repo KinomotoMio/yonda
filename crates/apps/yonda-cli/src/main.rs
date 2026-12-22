@@ -117,7 +117,7 @@ fn run(tokens: &[String]) -> Result<(), UsageError> {
         "host" => {
             let Some((subcommand, rest)) = rest.split_first() else {
                 return Err(UsageError(
-                    "usage: yonda host ports|watch|attach|report|pacing|transport|repair|serve".to_string(),
+                    "usage: yonda host ports|watch|answer|attach|report|pacing|transport|repair|serve".to_string(),
                 ));
             };
             let args = Arguments::parse(
@@ -125,7 +125,10 @@ fn run(tokens: &[String]) -> Result<(), UsageError> {
                 &["--all", "--json", "--demo"],
                 &["--interval", "--socket", "--back", "--output", "--every"],
             )?;
-            let allowed = usize::from(matches!(subcommand.as_str(), "pacing" | "transport" | "repair"));
+            let allowed = usize::from(matches!(
+                subcommand.as_str(),
+                "pacing" | "transport" | "repair" | "answer"
+            ));
             if let Some(extra) = args.positionals.get(allowed) {
                 return Err(UsageError(format!("unexpected argument {extra}")));
             }
@@ -145,6 +148,12 @@ fn run(tokens: &[String]) -> Result<(), UsageError> {
                         return Err(UsageError("--interval must be at least 0.1".to_string()));
                     }
                     host::run_watch(args.has("--all"), std::time::Duration::from_secs_f64(interval))
+                }
+                "answer" => {
+                    let number = args.positionals.first().and_then(|number| number.parse().ok());
+                    host::run_answer(number.ok_or_else(|| {
+                        UsageError("usage: yonda host answer <number>, with the answer on standard input".to_string())
+                    })?)
                 }
                 "attach" => host::run_attach(args.value("--socket")),
                 "report" => host::run_report(

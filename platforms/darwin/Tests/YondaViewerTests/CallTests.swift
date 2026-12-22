@@ -7,10 +7,10 @@ import YondaCore
 
 @MainActor
 private final class Notices: CallNotices {
-    var announced: [UInt32] = []
-    var takenBack: [UInt32] = []
-    func announce(_ call: Call) { announced.append(call.number) }
-    func takeBack(_ numbers: [UInt32]) { takenBack += numbers.sorted() }
+    var announced: [String] = []
+    var takenBack: [String] = []
+    func announce(_ asked: Asked) { announced.append(asked.id) }
+    func takeBack(_ calls: [Asked.ID]) { takenBack += calls.sorted() }
 }
 
 /// Calls as an agent's command leaves them, in a directory of their own.
@@ -48,24 +48,24 @@ struct CallTests {
         try state.call(1)
         await calls.look()
         await calls.look()
-        #expect(notices.announced == [1])
+        #expect(notices.announced == ["/1"])
 
         try state.call(2, port: 3000)
         try state.write(#"{"reason":"withdrawn"}"#, as: "closed.json", of: 1)
         await calls.look()
-        #expect(notices.announced == [1, 2])
-        #expect(notices.takenBack == [1])
-        #expect(calls.waiting.map(\.number) == [2])
+        #expect(notices.announced == ["/1", "/2"])
+        #expect(notices.takenBack == ["/1"])
+        #expect(calls.waiting.map(\.call.number) == [2])
     }
 
     @Test func aCallAboutThePageInFrontOfThePersonIsNotAnnounced() async throws {
         let calls = calls
-        calls.attended = 5173
+        calls.attended = CallPlace(port: 5173)
         try state.call(1)
         try state.call(2, port: 3000)
         await calls.look()
-        #expect(notices.announced == [2])
-        #expect(calls.current(at: 5173)?.call.number == 1)
+        #expect(notices.announced == ["/2"])
+        #expect(calls.current(at: CallPlace(port: 5173))?.call.number == 1)
     }
 
     @Test func aWindowShowsWhatWaitsLongestAndThenWhatBecameOfTheLatest() async throws {
@@ -73,17 +73,17 @@ struct CallTests {
         try state.call(1, path: "/a")
         try state.call(2, path: "/b")
         await calls.look()
-        #expect(calls.current(at: 5173)?.call.number == 1)
+        #expect(calls.current(at: CallPlace(port: 5173))?.call.number == 1)
 
         for number: UInt32 in [1, 2] {
-            let call = try #require(calls.current(at: 5173)?.call)
-            #expect(call.number == number)
+            let call = try #require(calls.current(at: CallPlace(port: 5173)))
+            #expect(call.call.number == number)
             let answer = Answer(at: 1, verdict: .good, words: nil, seen: nil, pointed: nil, picture: nil)
             try await calls.answer(call, with: answer, picture: nil)
         }
-        #expect(calls.current(at: 5173)?.call.number == 2)
-        #expect(calls.current(at: 5173)?.state == .answered)
-        #expect(calls.current(at: 3000) == nil)
+        #expect(calls.current(at: CallPlace(port: 5173))?.call.number == 2)
+        #expect(calls.current(at: CallPlace(port: 5173))?.state == .answered)
+        #expect(calls.current(at: CallPlace(port: 3000)) == nil)
     }
 
     @Test func theAnswerIsLeftForTheAgentWithItsPicture() async throws {

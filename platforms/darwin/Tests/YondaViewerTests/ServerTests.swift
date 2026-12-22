@@ -9,6 +9,8 @@ import YondaSupport
 private final class TestMirrors: Sendable {
     final class Mirror: ServerMirrorProtocol, @unchecked Sendable {
         let stopped = Mutex(false)
+        let answers = Mutex<[(number: UInt32, answer: Answer, picture: Data?)]>([])
+        func answer(number: UInt32, answer: Answer, picture: Data?) { answers.withLock { $0.append((number, answer, picture)) } }
         func stop() { stopped.withLock { $0 = true } }
     }
     let made = Mutex<[(observer: any ServerObserver, mirror: Mirror)]>([])
@@ -97,5 +99,49 @@ private func until(_ done: () -> Bool) async throws {
         servers.disconnect(andWait: true)
         #expect(new.mirror.stopped.withLock { $0 })
         #expect(servers.state == .off)
+    }
+
+    @Test func aCallOnTheOtherMacIsAnsweredThere() async throws {
+        @MainActor final class Notices: CallNotices {
+            var announced: [Asked] = []
+            var takenBack: [String] = []
+            func announce(_ asked: Asked) { announced.append(asked) }
+            func takeBack(_ calls: [Asked.ID]) { takenBack += calls }
+        }
+        let directory = FileManager.default.temporaryDirectory.appending(path: "yonda-none-\(UUID().uuidString)")
+        let (mirrors, notices) = (TestMirrors(), Notices())
+        let (servers, calls) = (mirrors.servers(), Calls(desk: CallDesk.open(directory: directory.path), notices: notices))
+        calls.follow(servers) { "studio" }
+        servers.connect(host: "1", sshArgs: [], remoteYonda: nil)
+        let (observer, mirror) = try await mirrors.latest(1)
+        observer.connected(hostname: "studio")
+
+        let call = Call(
+            number: 1, at: 5, question: "Quick enough?", page: Page(port: 5173, connectHost: "::1", path: "/a"), project: "shop", servedFrom: nil)
+        func said(_ state: CallState) -> [HostCall] { [HostCall(call: call, state: state, standing: .same, localPort: 15173)] }
+        observer.calling(calls: said(.waiting))
+        try await until { notices.announced.count == 1 }
+        let asked = try #require(calls.current(at: CallPlace(host: "studio", port: 5173)))
+        #expect(asked.address?.absoluteString == "http://localhost:15173/a")
+        #expect(await calls.standing(of: asked) == .same)
+        #expect(calls.current(at: CallPlace(port: 5173)) == nil, "a page here with the same port is another one")
+        // Looking at the calls on this Mac leaves those of the other alone.
+        await calls.look()
+        #expect(calls.waiting.count == 1 && notices.takenBack.isEmpty)
+
+        let answer = Answer(at: 6, verdict: .good, words: nil, seen: nil, pointed: nil, picture: nil)
+        try await calls.answer(asked, with: answer, picture: Data([1]))
+        #expect(mirror.answers.withLock { $0.first?.number == 1 && $0.first?.answer == answer && $0.first?.picture == Data([1]) })
+
+        // Out of reach for a while, it still waits, and is not announced again.
+        observer.interrupted()
+        try await until { calls.waiting.first?.address == nil }
+        await #expect(throws: YondaError.self) { try await calls.answer(asked, with: answer, picture: nil) }
+        observer.connected(hostname: "studio")
+        observer.calling(calls: said(.answered))
+        try await until { notices.takenBack == ["studio/1"] }
+        #expect(notices.announced.count == 1)
+        servers.disconnect(andWait: true)
+        #expect(calls.all.isEmpty)
     }
 }

@@ -22,6 +22,11 @@ public final class HostServers {
     public private(set) var running: [DevServer]?
     /// Called when the host has answered, at first and each time again.
     @ObservationIgnored var onConnected: (() -> Void)?
+    /// Told what agents on the host ask, whenever that changes.
+    @ObservationIgnored var onCalls: (([HostCall]) -> Void)?
+    @ObservationIgnored private var calls: [HostCall] = [] {
+        didSet { if calls != oldValue { onCalls?(calls) } }
+    }
 
     @ObservationIgnored private var mirror: (any ServerMirrorProtocol)?
     @ObservationIgnored private var observer: Observer?
@@ -65,9 +70,18 @@ public final class HostServers {
         state = .off
         hostname = nil
         running = nil
+        calls = []
         guard let mirror else { return }
         self.mirror = nil
         if andWait { work.sync { mirror.stop() } } else { work.async { mirror.stop() } }
+    }
+
+    /// Hands an answer over to the host, for the agent that called.
+    func answer(_ number: UInt32, with answer: Answer, picture: Data?) async throws {
+        guard let mirror, state == .connected else {
+            throw YondaError.Failed(message: "The other Mac cannot be reached right now.")
+        }
+        try await Task.detached { try mirror.answer(number: number, answer: answer, picture: picture) }.value
     }
 
     fileprivate func connected(hostname: String?) {
@@ -78,15 +92,20 @@ public final class HostServers {
 
     fileprivate func serving(_ servers: [DevServer]) { running = servers }
 
+    fileprivate func calling(_ calls: [HostCall]) { self.calls = calls }
+
     fileprivate func interrupted() {
         state = .connecting
         running = nil
+        // They still wait, and their pages are out of reach.
+        calls = calls.map { HostCall(call: $0.call, state: $0.state, standing: .gone, localPort: nil) }
     }
 
     fileprivate func ended(problem: String?) {
         mirror = nil
         observer = nil
         running = nil
+        calls = []
         state = problem.map(State.failed) ?? .off
     }
 
@@ -103,6 +122,7 @@ public final class HostServers {
 
         func connected(hostname: String?) { onMain { $0.connected(hostname: hostname) } }
         func serving(servers: [DevServer]) { onMain { $0.serving(servers) } }
+        func calling(calls: [HostCall]) { onMain { $0.calling(calls) } }
         func interrupted() { onMain { $0.interrupted() } }
         func ended(problem: String?) { onMain { $0.ended(problem: problem) } }
     }

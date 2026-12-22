@@ -92,6 +92,33 @@ pub fn run_attach(socket: Option<&str>) -> ! {
     std::process::exit(3)
 }
 
+/// `yonda host answer <number>`: keeps the answer somebody gave on another machine to a call
+/// made on this one. Standard input is the answer as a line of JSON, then the picture (PNG)
+/// of what they saw, if there is one.
+#[cfg(unix)]
+pub fn run_answer(number: u32) {
+    use std::io::{BufRead, Read};
+    use yonda_protocol::call::{Answer, decode};
+
+    let mut input = std::io::stdin().lock();
+    let (mut line, mut picture) = (String::new(), Vec::new());
+    if let Err(error) = input.read_line(&mut line).and_then(|_| input.read_to_end(&mut picture)) {
+        fail(&format!("could not read the answer: {error}"), 1);
+    }
+    let Some(answer) = decode::<Answer>(&line) else {
+        fail("this version of yonda does not understand that answer", 1);
+    };
+    let picture = Some(picture.as_slice()).filter(|picture| !picture.is_empty());
+    if let Err(error) = yonda_unix::calls::here().answer(number, &answer, picture) {
+        fail(&error, 1);
+    }
+}
+
+#[cfg(not(unix))]
+pub fn run_answer(_: u32) {
+    fail("calls are not available on this platform yet", 1)
+}
+
 /// `yonda host report`: the record of the latest stream this machine sent, asked of the
 /// host program here.
 #[cfg(unix)]

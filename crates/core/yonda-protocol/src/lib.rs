@@ -44,6 +44,8 @@ pub struct ListeningPort {
 pub enum Kind {
     Hello,
     Snapshot,
+    /// What agents on the host are asking the person.
+    Calls,
     Ping,
 }
 
@@ -58,36 +60,49 @@ pub struct HostMessage {
     pub hostname: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ports: Option<Vec<ListeningPort>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub calls: Option<Vec<call::Kept>>,
 }
 
 impl HostMessage {
     /// The first message on a connection.
     pub fn hello(hostname: Option<String>) -> Self {
         HostMessage {
-            kind: Kind::Hello,
             version: Some(PROTOCOL_VERSION),
             hostname,
-            ports: None,
+            ..Self::empty(Kind::Hello)
         }
     }
 
     /// The complete list of ports the host offers right now.
     pub fn snapshot(ports: Vec<ListeningPort>) -> Self {
         HostMessage {
-            kind: Kind::Snapshot,
-            version: None,
-            hostname: None,
             ports: Some(ports),
+            ..Self::empty(Kind::Snapshot)
+        }
+    }
+
+    /// The calls that wait on the host, and what became of the latest others. Clients that
+    /// do not know it skip it, as they do every kind of message they do not know.
+    pub fn calls(calls: Vec<call::Kept>) -> Self {
+        HostMessage {
+            calls: Some(calls),
+            ..Self::empty(Kind::Calls)
         }
     }
 
     /// Sent when there has been nothing to report for a while.
     pub fn ping() -> Self {
+        Self::empty(Kind::Ping)
+    }
+
+    fn empty(kind: Kind) -> Self {
         HostMessage {
-            kind: Kind::Ping,
+            kind,
             version: None,
             hostname: None,
             ports: None,
+            calls: None,
         }
     }
 

@@ -17,14 +17,15 @@ final class SystemNotices: NSObject, CallNotices, UNUserNotificationCenterDelega
         center?.delegate = self
     }
 
-    func announce(_ call: Call) {
+    func announce(_ asked: Asked) {
         guard let center else { return }
         let content = UNMutableNotificationContent()
-        content.title = call.project ?? "localhost:\(call.page.port)"
-        content.body = call.question
+        content.title = asked.project
+        if let host = asked.host { content.subtitle = host }
+        content.body = asked.call.question
         content.sound = .default
-        content.userInfo = ["port": Int(call.page.port)]
-        let request = UNNotificationRequest(identifier: String(call.number), content: content, trigger: nil)
+        content.userInfo = ["port": Int(asked.place.port), "host": asked.host ?? ""]
+        let request = UNNotificationRequest(identifier: asked.id, content: content, trigger: nil)
         Task {
             do {
                 // Asked with the first call, when the reason is plain to see.
@@ -34,7 +35,7 @@ final class SystemNotices: NSObject, CallNotices, UNUserNotificationCenterDelega
                     return
                 }
             } catch {
-                debugLog("call \(call.number): \(error)")
+                debugLog("call \(asked.id): \(error)")
             }
             // Not even asked about, an app without a developer's signature is outside the
             // Applications folder. A link to it from there does not count.
@@ -46,8 +47,7 @@ final class SystemNotices: NSObject, CallNotices, UNUserNotificationCenterDelega
         }
     }
 
-    func takeBack(_ numbers: [UInt32]) {
-        let identifiers = numbers.map(String.init)
+    func takeBack(_ identifiers: [Asked.ID]) {
         center?.removePendingNotificationRequests(withIdentifiers: identifiers)
         center?.removeDeliveredNotifications(withIdentifiers: identifiers)
     }
@@ -59,7 +59,9 @@ final class SystemNotices: NSObject, CallNotices, UNUserNotificationCenterDelega
     }
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
-        guard let port = response.notification.request.content.userInfo["port"] as? Int else { return }
-        await MainActor.run { calls?.wanted = UInt16(exactly: port) }
+        let about = response.notification.request.content.userInfo
+        guard let port = (about["port"] as? Int).flatMap(UInt16.init(exactly:)) else { return }
+        let host = (about["host"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        await MainActor.run { calls?.wanted = CallPlace(host: host, port: port) }
     }
 }

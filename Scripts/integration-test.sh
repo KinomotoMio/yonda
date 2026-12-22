@@ -269,7 +269,7 @@ if "$REMOTE_BIN" help | grep -q "host attach"; then
     if [ -n "${YONDA_TEST_SWIFT_PACKAGE:-}" ]; then
       step "viewer: exercise the native session over SSH without the direct path"
       # With its own state directory: `yonda up` holds this host's connection in the other.
-      YONDA_HOME="$STATE.app" YONDA_TEST_SERVER_PORT="$PORT" YONDA_DIRECT=off YONDA_TEST_SSH_CONFIG="$TMP/ssh_config" YONDA_TEST_TARGET=yonda-it YONDA_TEST_REMOTE="$REMOTE_BIN" \
+      YONDA_HOME="$STATE.app" YONDA_TEST_SERVER_PORT="$PORT" YONDA_TEST_HOST_HOME="$TMP/home" YONDA_DIRECT=off YONDA_TEST_SSH_CONFIG="$TMP/ssh_config" YONDA_TEST_TARGET=yonda-it YONDA_TEST_REMOTE="$REMOTE_BIN" \
         swift test --package-path "$YONDA_TEST_SWIFT_PACKAGE" --skip-build --no-parallel --filter SessionLoopbackTests
     fi
 

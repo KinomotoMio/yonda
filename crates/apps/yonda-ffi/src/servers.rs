@@ -3,7 +3,9 @@
 
 use std::sync::Arc;
 
-pub use yonda_client::DevServer;
+pub use yonda_client::{DevServer, HostCall};
+use yonda_host::calls::{CallState, Standing};
+use yonda_protocol::call::{Answer, Call};
 
 use crate::YondaError;
 
@@ -15,6 +17,14 @@ pub struct DevServer {
     pub local_port: Option<u16>,
 }
 
+#[uniffi::remote(Record)]
+pub struct HostCall {
+    pub call: Call,
+    pub state: CallState,
+    pub standing: Standing,
+    pub local_port: Option<u16>,
+}
+
 /// Told in the order things happened, on a thread of the mirror's own.
 #[uniffi::export(with_foreign)]
 pub trait ServerObserver: Send + Sync {
@@ -22,6 +32,8 @@ pub trait ServerObserver: Send + Sync {
     fn connected(&self, hostname: Option<String>);
     /// All that is running there now, after any of it changed.
     fn serving(&self, servers: Vec<DevServer>);
+    /// What agents there ask the person, after any of it changed.
+    fn calling(&self, calls: Vec<HostCall>);
     /// The connection was lost and is being made again. Nothing is mirrored meanwhile.
     fn interrupted(&self);
     /// It is over. `problem` says why, unless this side stopped it.
@@ -67,6 +79,7 @@ impl ServerMirror {
                     move |event| match event {
                         MirrorEvent::Connected { hostname } => told.connected(hostname),
                         MirrorEvent::Serving { servers } => told.serving(servers),
+                        MirrorEvent::Calling { calls } => told.calling(calls),
                         MirrorEvent::Disconnected { .. } => told.interrupted(),
                         _ => {}
                     },
@@ -86,6 +99,22 @@ impl ServerMirror {
         #[cfg(not(unix))]
         {
             let _ = (host, ssh_args, remote_yonda, observer);
+            Err(YondaError::new("connecting is not available on this platform yet"))
+        }
+    }
+
+    /// Hands the person's answer to a call made on the host, with a picture (PNG) of what
+    /// they saw. Returns once it is kept there, so not on a thread that draws.
+    pub fn answer(&self, number: u32, answer: Answer, picture: Option<Vec<u8>>) -> Result<(), YondaError> {
+        #[cfg(unix)]
+        {
+            self.mirror
+                .answer(number, &answer, picture.as_deref())
+                .map_err(YondaError::new)
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = (number, answer, picture);
             Err(YondaError::new("connecting is not available on this platform yet"))
         }
     }

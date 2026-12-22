@@ -13,8 +13,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         sharing.restore()
+        calls.follow(session)
         calls.start()
-        if let host = Arguments().value("--host") { session.connect(to: host) }
+        if let host = Arguments().value("--host") { session.connect(to: host) } else { session.restore() }
     }
 
     /// Without a window the app stays in the menu bar: an agent may call at any time.
@@ -54,6 +55,8 @@ struct YondaApp: App {
 
         MenuBarExtra {
             CallMenu(calls: delegate.calls)
+            Divider()
+            ConnectionMenu(session: delegate.session)
             Divider()
             SharingMenu(sharing: delegate.sharing, windowID: windowID) {
                 NSApp.terminate(nil)

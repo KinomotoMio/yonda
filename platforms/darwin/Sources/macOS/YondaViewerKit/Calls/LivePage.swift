@@ -31,7 +31,7 @@ final class LivePage: NSObject {
         view.catcher.cancelled = { [weak self] in self?.stopPointing() }
     }
 
-    static func address(of page: Page) -> URL? {
+    nonisolated static func address(of page: Page) -> URL? {
         // The name rather than the number, as in the address the person would open: a page
         // may keep what it remembers, such as a sign-in, under it.
         let here = ["127.0.0.1", "::1", "0.0.0.0", "::", "localhost"].contains(page.connectHost)

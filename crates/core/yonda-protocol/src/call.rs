@@ -6,6 +6,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::ListeningPort;
+
 /// A page served on the machine the call was made on.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -119,6 +121,63 @@ pub struct Kept {
     /// Whether an agent has been given the answer.
     #[serde(default)]
     pub taken: bool,
+}
+
+/// How far a call has come.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CallState {
+    Waiting,
+    /// The person answered; no agent has read it yet.
+    Answered,
+    /// An agent has the answer.
+    Taken,
+    Withdrawn,
+    Replaced {
+        by: u32,
+    },
+}
+
+/// An answer counts even if the call was closed while the person was writing it.
+pub fn state(kept: &Kept) -> CallState {
+    match (&kept.answer, kept.closed) {
+        (Some(_), _) if kept.taken => CallState::Taken,
+        (Some(_), _) => CallState::Answered,
+        (None, Some(Closed::Withdrawn)) => CallState::Withdrawn,
+        (None, Some(Closed::Replaced { by })) => CallState::Replaced { by },
+        (None, None) => CallState::Waiting,
+    }
+}
+
+/// Whether the page a call is about is still there to try.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Standing {
+    Same,
+    /// Nothing is served at that port any more.
+    Gone,
+    /// Something else is. Showing it as if it were what the call is about would mislead.
+    Another {
+        project: Option<String>,
+    },
+}
+
+/// A server that was restarted is the same one, so it is recognised by where it runs and not
+/// by its process.
+pub fn standing(call: &Call, ports: &[ListeningPort]) -> Standing {
+    let Some(now) = ports.iter().find(|port| port.port == call.page.port) else {
+        return Standing::Gone;
+    };
+    let same_place = match (&call.served_from, &now.cwd) {
+        (Some(then), Some(now)) => then == now,
+        // Not known, so there is nothing to say against it.
+        _ => true,
+    };
+    if same_place || (call.project.is_some() && call.project == now.project) {
+        Standing::Same
+    } else {
+        Standing::Another {
+            project: now.project.clone(),
+        }
+    }
 }
 
 /// One of the above as JSON.

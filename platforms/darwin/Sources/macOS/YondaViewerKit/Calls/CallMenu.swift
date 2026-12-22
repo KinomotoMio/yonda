@@ -14,8 +14,8 @@ public struct CallMenu: View {
             Text(calls.problem.map { "Calls cannot be read: \($0)" } ?? "No calls waiting")
         } else {
             Section("Waiting for You") {
-                ForEach(calls.waiting, id: \.number) { call in
-                    Button(call.question) { calls.wanted = call.page.port }
+                ForEach(calls.waiting) { asked in
+                    Button(asked.call.question) { calls.wanted = asked.place }
                 }
             }
         }
@@ -40,10 +40,10 @@ public struct CallMenuLabel: View {
             if !calls.waiting.isEmpty { Text(calls.waiting.count, format: .number) }
         }
         .accessibilityLabel(calls.waiting.isEmpty ? "Yonda" : "Yonda, \(calls.waiting.count) waiting for you")
-        .onChange(of: calls.wanted, initial: true) { _, port in
-            guard let port else { return }
+        .onChange(of: calls.wanted, initial: true) { _, place in
+            guard let place else { return }
             calls.wanted = nil
-            openWindow(id: CallWindow.id, value: port)
+            openWindow(id: CallWindow.id, value: place)
             NSApp.activate()
         }
     }
@@ -56,13 +56,13 @@ struct WaitingCalls: View {
     var body: some View {
         if !calls.waiting.isEmpty {
             Section("Waiting for You") {
-                ForEach(calls.waiting, id: \.number) { call in
+                ForEach(calls.waiting) { asked in
                     Button {
-                        calls.wanted = call.page.port
+                        calls.wanted = asked.place
                     } label: {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(call.question).lineLimit(2)
-                            Text(call.project ?? "localhost:\(call.page.port)")
+                            Text(asked.call.question).lineLimit(2)
+                            Text(asked.host.map { "\(asked.project) on \($0)" } ?? asked.project)
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
@@ -70,7 +70,7 @@ struct WaitingCalls: View {
                         .contentShape(.rect)
                     }
                     .buttonStyle(.plain)
-                    .help(call.question)
+                    .help(asked.call.question)
                 }
                 if let reason = calls.unannounced {
                     Text(reason)

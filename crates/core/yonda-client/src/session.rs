@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
+use yonda_protocol::call::{Call, CallState, Kept, Standing, standing, state};
 use yonda_protocol::{HostMessage, Kind, ListeningPort};
 
 use crate::forward::{Forward, ForwardPlan};
@@ -65,6 +66,21 @@ pub enum MirrorEvent {
     Serving {
         servers: Vec<DevServer>,
     },
+    /// What agents on the host ask the person, after any of it changed.
+    Calling {
+        calls: Vec<HostCall>,
+    },
+}
+
+/// A call made on the host, as somebody on this machine is to answer it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HostCall {
+    pub call: Call,
+    pub state: CallState,
+    /// Whether the page it is about is still the one served there.
+    pub standing: Standing,
+    /// The port that leads to the page on this machine; none while there is no such port.
+    pub local_port: Option<u16>,
 }
 
 /// A dev server on the host, as somebody on this machine would look for it.
@@ -91,6 +107,8 @@ pub struct MirrorSession<F: PortForwarder> {
     /// who builds on both will have something at 5173.
     pub settle_for_another_port: bool,
     told: Option<Vec<DevServer>>,
+    calls: Vec<Kept>,
+    told_calls: Vec<HostCall>,
 }
 
 impl<F: PortForwarder> MirrorSession<F> {
@@ -103,6 +121,8 @@ impl<F: PortForwarder> MirrorSession<F> {
             latest: Vec::new(),
             settle_for_another_port: false,
             told: None,
+            calls: Vec::new(),
+            told_calls: Vec::new(),
         }
     }
 
@@ -114,6 +134,25 @@ impl<F: PortForwarder> MirrorSession<F> {
         }
         self.told = Some(servers.clone());
         Some(servers)
+    }
+
+    /// The calls made on the host, if they or the pages they are about have changed.
+    pub fn changed_calls(&mut self) -> Option<Vec<HostCall>> {
+        let calls: Vec<HostCall> = self
+            .calls
+            .iter()
+            .map(|kept| HostCall {
+                call: kept.call.clone(),
+                state: state(kept),
+                standing: standing(&kept.call, &self.latest),
+                local_port: self.active.get(&kept.call.page.port).map(|forward| forward.local_port),
+            })
+            .collect();
+        if calls == self.told_calls {
+            return None;
+        }
+        self.told_calls.clone_from(&calls);
+        Some(calls)
     }
 
     /// By project, so that the servers of one are together, and those of none come last.
@@ -176,6 +215,10 @@ impl<F: PortForwarder> MirrorSession<F> {
                 self.latest = message.ports.clone().unwrap_or_default();
                 self.reconcile()
             }
+            Kind::Calls => {
+                self.calls = message.calls.clone().unwrap_or_default();
+                Vec::new()
+            }
             Kind::Ping => {
                 if self.blocked.is_empty() {
                     Vec::new()
@@ -193,6 +236,8 @@ impl<F: PortForwarder> MirrorSession<F> {
         self.blocked.clear();
         self.latest.clear();
         self.told = None;
+        self.calls.clear();
+        self.told_calls.clear();
         vec![MirrorEvent::Disconnected {
             dropped_forwards: dropped,
         }]
@@ -461,5 +506,45 @@ mod tests {
         let events = session.handle(&HostMessage::snapshot(vec![named(4000, Some("shop · two"))]));
         assert!(!events.iter().any(|event| matches!(event, MirrorEvent::Mirrored { .. })));
         assert_eq!(session.changed().unwrap()[0].project.as_deref(), Some("shop · two"));
+    }
+
+    #[test]
+    fn a_call_on_the_host_leads_to_the_page_here() {
+        let forwarder = FakeForwarder::default();
+        forwarder.refused.borrow_mut().insert(5173);
+        let mut session = MirrorSession::new(&forwarder, 0);
+        session.settle_for_another_port = true;
+        session.handle(&HostMessage::snapshot(vec![port(5173, "::1")]));
+        assert_eq!(session.changed_calls(), None);
+
+        let call: Call = yonda_protocol::call::decode(
+            r#"{"number":3,"at":1,"question":"Quick enough?","page":{"port":5173,"connectHost":"::1","path":"/a"},"project":"app"}"#,
+        )
+        .unwrap();
+        let waiting = Kept {
+            call: call.clone(),
+            answer: None,
+            closed: None,
+            taken: false,
+        };
+        // As the host writes it and this side reads it.
+        let line = HostMessage::calls(vec![waiting]).encoded_line();
+        session.handle(&HostMessage::decode(&line).unwrap());
+        let expected = HostCall {
+            call,
+            state: CallState::Waiting,
+            standing: Standing::Same,
+            local_port: Some(15173),
+        };
+        assert_eq!(session.changed_calls(), Some(vec![expected.clone()]));
+        assert_eq!(session.changed_calls(), None);
+
+        session.handle(&HostMessage::snapshot(vec![]));
+        let gone = HostCall {
+            standing: Standing::Gone,
+            local_port: None,
+            ..expected
+        };
+        assert_eq!(session.changed_calls(), Some(vec![gone]));
     }
 }

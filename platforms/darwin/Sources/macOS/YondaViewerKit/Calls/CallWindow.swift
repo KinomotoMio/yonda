@@ -15,8 +15,8 @@ public struct CallWindow: Scene {
     }
 
     public var body: some Scene {
-        WindowGroup("Call", id: Self.id, for: UInt16.self) { $port in
-            if let port { CallView(port: port, calls: calls) }
+        WindowGroup("Call", id: Self.id, for: CallPlace.self) { $place in
+            if let place { CallView(place: place, calls: calls) }
         }
         .defaultSize(width: 1100, height: 780)
         .defaultLaunchBehavior(.suppressed)
@@ -26,30 +26,32 @@ public struct CallWindow: Scene {
 }
 
 struct CallView: View {
-    let port: UInt16
+    let place: CallPlace
     let calls: Calls
     @State private var page = LivePage()
     @State private var standing = Standing.same
     /// The call the page was last loaded for.
     @State private var shown: UInt32?
+    /// Where it was then. After a reconnection the page may be at another port here.
+    @State private var opened: URL?
     @Environment(\.controlActiveState) private var activity
 
-    private var progress: CallProgress? { calls.current(at: port) }
+    private var asked: Asked? { calls.current(at: place) }
 
     var body: some View {
         VStack(spacing: 0) {
-            PageArea(page: page, call: progress?.call, standing: standing)
+            PageArea(page: page, asked: asked, standing: standing)
             Divider()
-            if let progress {
-                Reply(calls: calls, page: page, progress: progress, standing: standing)
-                    .id(progress.call.number)
+            if let asked {
+                Reply(calls: calls, page: page, asked: asked, standing: standing)
+                    .id(asked.id)
                     .transition(.opacity)
             }
         }
-        .animation(.smooth(duration: 0.25), value: progress?.call.number)
+        .animation(.smooth(duration: 0.25), value: asked?.id)
         .frame(minWidth: 560, minHeight: 420)
-        .navigationTitle(progress?.call.project ?? "localhost:\(port)")
-        .navigationSubtitle(progress.map { $0.call.page.path == "/" ? "" : $0.call.page.path } ?? "")
+        .navigationTitle(asked?.project ?? "localhost:\(place.port)")
+        .navigationSubtitle(subtitle)
         .toolbar {
             ToolbarItemGroup {
                 Button("Reload", systemImage: "arrow.clockwise", action: page.reload)
@@ -59,40 +61,45 @@ struct CallView: View {
                     .help("Open the page in your browser. You can still answer here.")
             }
         }
-        .task(id: progress?.call.number) { await follow() }
+        .task(id: asked?.id) { await follow() }
         .onChange(of: activity, initial: true) { _, activity in attend(activity == .key) }
         .onDisappear { attend(false) }
     }
 
+    /// The part of the site, and whose it is when that is not plain.
+    private var subtitle: String {
+        [asked.flatMap { $0.call.page.path == "/" ? nil : $0.call.page.path }, place.host]
+            .compactMap { $0 }.joined(separator: " on ")
+    }
+
     /// Loads the page for each new call, and again once its server is back.
     private func follow() async {
-        guard let call = progress?.call else { return }
-        while !Task.isCancelled {
-            let now = await calls.standing(of: call)
+        while !Task.isCancelled, let asked {
+            let now = await calls.standing(of: asked)
             guard !Task.isCancelled else { return }
             let isBack = standing != .same && now == .same
             if standing != now { standing = now }
-            if now == .same, shown != call.number || isBack, let address = LivePage.address(of: call.page) {
-                shown = call.number
+            if now == .same, let address = asked.address, shown != asked.call.number || isBack || opened != address {
+                (shown, opened) = (asked.call.number, address)
                 page.open(address)
             }
-            try? await Task.sleep(for: .seconds(2))
+            try? await Task.sleep(for: .seconds(asked.there == nil ? 2 : 0.5))
         }
     }
 
     private func attend(_ here: Bool) {
-        if here { calls.attended = port } else if calls.attended == port { calls.attended = nil }
+        if here { calls.attended = place } else if calls.attended == place { calls.attended = nil }
     }
 
     private func openInBrowser() {
-        let address = page.view.web.url ?? progress.flatMap { LivePage.address(of: $0.call.page) }
+        let address = page.view.web.url ?? asked?.address
         if let address { NSWorkspace.shared.open(address) }
     }
 }
 
 private struct PageArea: View {
     let page: LivePage
-    let call: Call?
+    let asked: Asked?
     let standing: Standing
 
     var body: some View {
@@ -107,7 +114,7 @@ private struct PageArea: View {
             case .another(let project):
                 ContentUnavailableView(
                     "Another Project Is Here Now", systemImage: "arrow.triangle.swap",
-                    description: Text("Port \(port) now serves \(project ?? "something else"). You were called about \(call?.project ?? "another page")."))
+                    description: Text("Port \(port) now serves \(project ?? "something else"). You were called about \(asked?.call.project ?? "another page")."))
             case .same:
                 if let problem = page.problem {
                     ContentUnavailableView {
@@ -124,7 +131,7 @@ private struct PageArea: View {
     }
 
     /// Without the separator a number gets in running text.
-    private var port: String { call.map { String($0.page.port) } ?? "" }
+    private var port: String { asked.map { String($0.call.page.port) + ($0.host.map { " of \($0)" } ?? "") } ?? "" }
 }
 
 private struct WebArea: NSViewRepresentable {
@@ -138,7 +145,7 @@ private struct WebArea: NSViewRepresentable {
 private struct Reply: View {
     let calls: Calls
     let page: LivePage
-    let progress: CallProgress
+    let asked: Asked
     let standing: Standing
     @State private var words = ""
     @State private var problem: String?
@@ -152,12 +159,12 @@ private struct Reply: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .firstTextBaseline, spacing: 16) {
-                Text(progress.call.question)
+                Text(asked.call.question)
                     .font(.title3.weight(.medium))
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
-                if progress.state == .waiting {
+                if asked.state == .waiting {
                     Button("Set Aside") { send(.setAside) }
                         .buttonStyle(.borderless)
                         .foregroundStyle(.secondary)
@@ -166,7 +173,7 @@ private struct Reply: View {
             }
             // Of one height whatever is in it, or the page above would be laid out anew.
             Group {
-                if progress.state == .waiting {
+                if asked.state == .waiting {
                     answering
                 } else {
                     Text(outcome).foregroundStyle(.secondary)
@@ -235,7 +242,7 @@ private struct Reply: View {
 
     /// What became of the call, for a person who stays to see it.
     private var outcome: String {
-        switch progress.state {
+        switch asked.state {
         case .waiting: ""
         case .answered: "Sent. The agent has not read it yet."
         case .taken: "The agent has your answer. If it calls about this page again, the question appears here."
@@ -254,7 +261,7 @@ private struct Reply: View {
                 at: UInt64(Date().timeIntervalSince1970), verdict: verdict, words: said.isEmpty ? nil : said,
                 seen: shows ? await page.seen() : nil, pointed: verdict == .said ? page.pointed : nil, picture: nil)
             do {
-                try await calls.answer(progress.call, with: answer, picture: shows ? await page.picture() : nil)
+                try await calls.answer(asked, with: answer, picture: shows ? await page.picture() : nil)
                 page.forget()
                 if verdict == .setAside { dismiss() }
             } catch {

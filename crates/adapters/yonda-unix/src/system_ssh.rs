@@ -7,6 +7,7 @@ use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use yonda_protocol::call::{Answer, encode};
 use yonda_protocol::{HostMessage, Kind};
 
 use yonda_client::{MirrorEvent, MirrorSession};
@@ -103,6 +104,22 @@ impl SystemSshMirror {
         }
     }
 
+    /// Hands the person's answer to a call made on the host, with a picture (PNG) of what
+    /// they saw, over the connection there is. `Err` says why it is not there.
+    pub fn answer(&self, number: u32, answer: &Answer, picture: Option<&[u8]>) -> Result<(), String> {
+        let command = host_command(self.options.remote_yonda.as_deref(), &format!("host answer {number}"));
+        let mut input = encode(answer).into_bytes();
+        input.push(b'\n');
+        input.extend_from_slice(picture.unwrap_or_default());
+        let result = SshControl::run_with(&self.control.session_arguments(&command), input);
+        if result.status == 0 {
+            return Ok(());
+        }
+        let said = result.stderr.lines().map(str::trim).rfind(|line| !line.is_empty());
+        let said = said.map(|line| line.strip_prefix("yonda: ").unwrap_or(line).to_string());
+        Err(said.unwrap_or_else(|| format!("ssh exited with status {}", result.status)))
+    }
+
     fn running(&self) -> MutexGuard<'_, Running> {
         self.running.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -175,6 +192,9 @@ impl SystemSshMirror {
                     && let Some(servers) = session.changed()
                 {
                     on_event(MirrorEvent::Serving { servers });
+                }
+                if let Some(calls) = session.changed_calls() {
+                    on_event(MirrorEvent::Calling { calls });
                 }
             }
 

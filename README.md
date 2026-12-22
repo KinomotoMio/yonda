@@ -180,7 +180,8 @@ stop. Run only one sharing service per account.
 
 ## Let an agent call you
 
-An agent on this Mac can ask you to try what it made. Add a line like this to a prompt, or
+An agent can ask you to try what it made, on this Mac or on the one this Mac is connected
+to. Add a line like this to a prompt, or
 to the instructions your agent reads in every project:
 
 > When something is ready for me to try, run `yonda call --help`, then call me and wait.
@@ -197,8 +198,10 @@ changes in the same window.
 - Keep Yonda itself in `/Applications` or `~/Applications`. macOS refuses notifications to
   this build anywhere else. Calls also appear in the menu bar and the sidebar.
 - Closing Yonda's windows leaves it in the menu bar, so that you can be called.
-- Calls work for http pages on the Mac you are using. Calls from another Mac are not
-  available yet.
+- To be called from another Mac, connect to it once. Yonda stays connected with its windows
+  closed, connects again after the network was away, and does so when you next open it.
+  The page opens here, and your answer goes to the agent there. **Disconnect** ends that.
+- Calls are about http pages.
 - No answer is never taken for a yes. An answer is also no proof of who gave it, so do not
   use it to authorize something that needs one.
 

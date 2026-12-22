@@ -3,32 +3,69 @@ import Observation
 import YondaCore
 import YondaSupport
 
+/// Where the page of a call is served. Each has a window of its own.
+struct CallPlace: Hashable, Codable, Sendable {
+    /// The Mac it is served on, if that is another one.
+    var host: String?
+    var port: UInt16
+}
+
+/// A call as the person has it before them.
+struct Asked: Equatable, Identifiable, Sendable {
+    /// The Mac it was made on, if that is another one.
+    var host: String?
+    var call: Call
+    var state: CallState
+    /// For a call made elsewhere, what is known of its page there and where it is here.
+    var there: There?
+
+    struct There: Equatable, Sendable {
+        var standing: Standing
+        var localPort: UInt16?
+    }
+
+    var id: String { "\(host ?? "")/\(call.number)" }
+    var place: CallPlace { CallPlace(host: host, port: call.page.port) }
+    /// What to call it by, briefly.
+    var project: String { call.project ?? "localhost:\(call.page.port)" }
+
+    /// Where the page is opened on this Mac; nil while there is no way to it.
+    var address: URL? {
+        guard let there else { return LivePage.address(of: call.page) }
+        return there.localPort.flatMap { LivePage.address(of: Page(port: $0, connectHost: "localhost", path: call.page.path)) }
+    }
+}
+
 /// Telling the person about calls when they are not looking at Yonda.
 @MainActor
 protocol CallNotices: AnyObject {
-    func announce(_ call: Call)
-    func takeBack(_ numbers: [UInt32])
+    func announce(_ asked: Asked)
+    func takeBack(_ calls: [Asked.ID])
 }
 
-/// What agents on this machine are asking the person. They are files that the agents'
-/// commands write, so this looks at them once a second and says what changed.
+/// What agents are asking the person: those on this Mac, and those on the one it is
+/// connected to. Here they are files that the agents' commands write, so this looks at them
+/// once a second. The other Mac tells of its own.
 @MainActor
 @Observable
 public final class Calls {
     /// The calls of the last week, the latest first.
-    private(set) var all: [CallProgress] = []
+    private(set) var all: [Asked] = []
     /// Why calls cannot be read, if they cannot.
     private(set) var problem: String?
     /// Why the person gets no notification of a call, if they get none.
     var unannounced: String?
-    /// The port whose call is to be shown, set when the person follows a notification.
-    var wanted: UInt16?
-    /// The port whose window the person is working in. Its calls appear there, unannounced.
-    @ObservationIgnored var attended: UInt16?
+    /// The place whose call is to be shown, set when the person follows a notification.
+    var wanted: CallPlace?
+    /// The place whose window the person is working in. Its calls appear there, unannounced.
+    @ObservationIgnored var attended: CallPlace?
 
     @ObservationIgnored let desk: any CallDeskProtocol
+    @ObservationIgnored private var servers: HostServers?
+    @ObservationIgnored private var here: [Asked] = []
+    @ObservationIgnored private var elsewhere: [Asked] = []
     @ObservationIgnored private var notices: (any CallNotices)?
-    @ObservationIgnored private var announced: Set<UInt32> = []
+    @ObservationIgnored private var announced: Set<Asked.ID> = []
     @ObservationIgnored private var watch: Task<Void, Never>?
 
     public convenience init() {
@@ -42,15 +79,15 @@ public final class Calls {
     }
 
     /// The calls nobody has answered, in the order they were made.
-    var waiting: [Call] {
-        all.reversed().filter { $0.state == .waiting }.map(\.call)
+    var waiting: [Asked] {
+        all.reversed().filter { $0.state == .waiting }
     }
 
-    /// What the window for `port` is about: the call that has waited longest there or, when
+    /// What the window for `place` is about: the call that has waited longest there or, when
     /// none waits, the latest one, so that the person sees what became of their answer.
-    func current(at port: UInt16) -> CallProgress? {
-        let here = all.filter { $0.call.page.port == port }
-        return here.last { $0.state == .waiting } ?? here.first
+    func current(at place: CallPlace) -> Asked? {
+        let there = all.filter { $0.place == place }
+        return there.last { $0.state == .waiting } ?? there.first
     }
 
     public func start() {
@@ -64,35 +101,63 @@ public final class Calls {
         }
     }
 
+    /// Hears of the calls made on the Mac that `session` is connected to.
+    public func follow(_ session: Session) {
+        follow(session.servers) { [weak session] in session?.hostLabel ?? "" }
+    }
+
+    func follow(_ servers: HostServers, label: @escaping () -> String) {
+        self.servers = servers
+        servers.onCalls = { [weak self] calls in
+            let host = label()
+            self?.elsewhere = calls.map {
+                Asked(host: host, call: $0.call, state: $0.state, there: .init(standing: $0.standing, localPort: $0.localPort))
+            }
+            self?.settle()
+        }
+    }
+
     func look() async {
         let desk = desk
         do {
             let found = try await Task.detached { try desk.progress() }.value
             problem = nil
-            if found != all { all = found }
+            here = found.map { Asked(call: $0.call, state: $0.state) }
+            settle()
         } catch {
             problem = message(of: error)
-            return
         }
+    }
+
+    private func settle() {
+        let found = (here + elsewhere).sorted { $0.call.at > $1.call.at }
+        if found != all { all = found }
         let waiting = waiting
-        for call in waiting where announced.insert(call.number).inserted && call.page.port != attended {
-            notices?.announce(call)
+        for asked in waiting where announced.insert(asked.id).inserted && asked.place != attended {
+            notices?.announce(asked)
         }
-        let over = announced.subtracting(waiting.map(\.number))
+        let over = announced.subtracting(waiting.map(\.id))
         if !over.isEmpty {
             announced.subtract(over)
             notices?.takeBack(Array(over))
         }
     }
 
-    func answer(_ call: Call, with answer: Answer, picture: Data?) async throws {
-        let desk = desk
-        try await Task.detached { try desk.answer(number: call.number, answer: answer, picture: picture) }.value
-        await look()
+    func answer(_ asked: Asked, with answer: Answer, picture: Data?) async throws {
+        let number = asked.call.number
+        if asked.host != nil {
+            guard let servers else { throw YondaError.Failed(message: "not connected") }
+            try await servers.answer(number, with: answer, picture: picture)
+        } else {
+            let desk = desk
+            try await Task.detached { try desk.answer(number: number, answer: answer, picture: picture) }.value
+            await look()
+        }
     }
 
-    func standing(of call: Call) async -> Standing {
+    func standing(of asked: Asked) async -> Standing {
+        if let there = asked.there { return there.standing == .same && there.localPort == nil ? .gone : there.standing }
         let desk = desk
-        return await Task.detached { desk.standing(call: call) }.value
+        return await Task.detached { desk.standing(call: asked.call) }.value
     }
 }

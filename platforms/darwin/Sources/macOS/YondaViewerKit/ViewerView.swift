@@ -39,7 +39,8 @@ public struct ViewerView<Footer: View>: View {
                 session.refresh()
             }
         }
-        .onDisappear { session.disconnect() }
+        // The connection stays: an agent there may call at any time.
+        .onDisappear(perform: session.closeWindow)
     }
 
     private var subtitle: String {

@@ -9,6 +9,7 @@ use std::io;
 
 use yonda_protocol::ListeningPort;
 use yonda_protocol::call::{Answer, Call, Closed, Kept, Page, Verdict};
+pub use yonda_protocol::call::{CallState, Standing, standing, state};
 
 /// How long a call is kept after it was made, in seconds: a week, whatever came of it.
 pub const KEPT_FOR: u64 = 7 * 24 * 60 * 60;
@@ -34,63 +35,6 @@ pub trait CallStore: Send + Sync {
     /// Notes that an agent has been given the answer.
     fn take(&self, number: u32) -> io::Result<()>;
     fn remove(&self, number: u32) -> io::Result<()>;
-}
-
-/// How far a call has come.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CallState {
-    Waiting,
-    /// The person answered; no agent has read it yet.
-    Answered,
-    /// An agent has the answer.
-    Taken,
-    Withdrawn,
-    Replaced {
-        by: u32,
-    },
-}
-
-/// An answer counts even if the call was closed while the person was writing it.
-pub fn state(kept: &Kept) -> CallState {
-    match (&kept.answer, kept.closed) {
-        (Some(_), _) if kept.taken => CallState::Taken,
-        (Some(_), _) => CallState::Answered,
-        (None, Some(Closed::Withdrawn)) => CallState::Withdrawn,
-        (None, Some(Closed::Replaced { by })) => CallState::Replaced { by },
-        (None, None) => CallState::Waiting,
-    }
-}
-
-/// Whether the page a call is about is still there to try.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Standing {
-    Same,
-    /// Nothing is served at that port any more.
-    Gone,
-    /// Something else is. Showing it as if it were what the call is about would mislead.
-    Another {
-        project: Option<String>,
-    },
-}
-
-/// A server that was restarted is the same one, so it is recognised by where it runs and not
-/// by its process.
-pub fn standing(call: &Call, ports: &[ListeningPort]) -> Standing {
-    let Some(now) = ports.iter().find(|port| port.port == call.page.port) else {
-        return Standing::Gone;
-    };
-    let same_place = match (&call.served_from, &now.cwd) {
-        (Some(then), Some(now)) => then == now,
-        // Not known, so there is nothing to say against it.
-        _ => true,
-    };
-    if same_place || (call.project.is_some() && call.project == now.project) {
-        Standing::Same
-    } else {
-        Standing::Another {
-            project: now.project.clone(),
-        }
-    }
 }
 
 /// Reads what an agent gives as the page: a port, a port and a path, or the address a dev
@@ -202,6 +146,15 @@ impl Calls {
             all.extend(self.store.read(number)?);
         }
         Ok(all)
+    }
+
+    /// What somebody connected from another machine is shown: the calls that wait, and the
+    /// latest one about each port, for what became of it.
+    pub fn for_elsewhere(&self) -> io::Result<Vec<Kept>> {
+        let mut ports = std::collections::BTreeSet::new();
+        let mut shown = self.kept()?;
+        shown.retain(|kept| ports.insert(kept.call.page.port) || state(kept) == CallState::Waiting);
+        Ok(shown)
     }
 
     pub fn one(&self, number: u32) -> io::Result<Option<Kept>> {
@@ -479,5 +432,26 @@ mod tests {
                 project: Some("blog".to_string())
             }
         );
+    }
+
+    #[test]
+    fn elsewhere_the_calls_that_wait_are_shown_and_what_became_of_the_latest() {
+        let calls = calls();
+        let ask = |at: &str| calls.make(page(at).unwrap(), "Good?", None, 1).unwrap().number;
+        let numbers = || -> Vec<u32> {
+            calls
+                .for_elsewhere()
+                .unwrap()
+                .iter()
+                .map(|kept| kept.call.number)
+                .collect()
+        };
+        let (first, second, other) = (ask("5173/a"), ask("5173/b"), ask("3000"));
+        assert_eq!(numbers(), [other, second, first]);
+
+        for number in [first, second, other] {
+            calls.answer(number, &answer(Verdict::Good, None), None).unwrap();
+        }
+        assert_eq!(numbers(), [other, second]);
     }
 }

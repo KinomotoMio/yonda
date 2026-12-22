@@ -47,6 +47,50 @@ struct SessionLoopbackTests {
         }
     }
 
+    /// An agent on the host runs the command and waits. The person answers over here.
+    @Test func answerACallMadeOnTheHost() async throws {
+        let env = ProcessInfo.processInfo.environment
+        let ssh = try #require(env["YONDA_TEST_SSH_CONFIG"])
+        let helper = try #require(env["YONDA_TEST_REMOTE"])
+        let target = try #require(env["YONDA_TEST_TARGET"])
+        let port = try #require(env["YONDA_TEST_SERVER_PORT"].flatMap(UInt16.init))
+        let session = Session(arguments: Arguments(["--host", target, "--ssh-arg", "-F", "--ssh-arg", ssh, "--remote-yonda", helper]))
+        defer { session.disconnect(andWait: true) }
+        let nobody = FileManager.default.temporaryDirectory.appending(path: "yonda-none-\(UUID().uuidString)")
+        let calls = Calls(desk: CallDesk.open(directory: nobody.path))
+        calls.follow(session)
+        session.connect()
+
+        let agent = Process()
+        agent.executableURL = URL(filePath: helper)
+        agent.arguments = ["call", "\(port)/marker.txt", "够快吗？", "--no-open", "--json"]
+        agent.environment = env.filter { $0.key != "YONDA_HOME" }.merging(["HOME": try #require(env["YONDA_TEST_HOST_HOME"])]) { $1 }
+        let output = Pipe()
+        agent.standardOutput = output
+        try agent.run()
+        defer { agent.terminate() }
+
+        try await awaitEvent("the call", session) { calls.waiting.first?.address != nil }
+        let asked = try #require(calls.waiting.first)
+        #expect(asked.call.question == "够快吗？")
+        #expect(asked.host == session.hostLabel)
+        #expect(await calls.standing(of: asked) == .same)
+        let (page, _) = try await URLSession.shared.data(from: #require(asked.address))
+        #expect(String(decoding: page, as: UTF8.self).hasPrefix("yonda-ok"))
+
+        // As large as a real picture of a page, and not text.
+        let picture = Data((0..<600_000).map { UInt8(truncatingIfNeeded: $0 &* 31) })
+        let answer = Answer(at: 1, verdict: .said, words: "再快一点", seen: nil, pointed: nil, picture: nil)
+        try await calls.answer(asked, with: answer, picture: picture)
+        let printed = try await Task.detached { try output.fileHandleForReading.readToEnd() }.value ?? Data()
+        let heard = try #require(JSONSerialization.jsonObject(with: printed) as? [String: Any])
+        let given = try #require(heard["answer"] as? [String: Any])
+        #expect(given["words"] as? String == "再快一点")
+        #expect(try Data(contentsOf: URL(filePath: #require(given["picture"] as? String))) == picture)
+        try await awaitEvent("the agent to have it", session) { calls.waiting.isEmpty && calls.all.first?.state == .taken }
+        await #expect(throws: YondaError.self) { try await calls.answer(asked, with: answer, picture: nil) }
+    }
+
     @Test func useTheNativeSessionOverSsh() async throws {
         let env = ProcessInfo.processInfo.environment
         let ssh = try #require(env["YONDA_TEST_SSH_CONFIG"])

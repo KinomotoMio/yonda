@@ -155,6 +155,36 @@ impl SshControl {
         }
     }
 
+    /// The same, for a command that reads `input` to its end.
+    pub fn run_with(arguments: &[String], input: Vec<u8>) -> RunResult {
+        let started = Command::new("ssh")
+            .args(arguments)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .and_then(|mut ssh| {
+                let mut stdin = ssh.stdin.take().expect("stdin is piped");
+                // Beside the reading: a command that complains early is not to be waited for.
+                let writing = std::thread::spawn(move || std::io::Write::write_all(&mut stdin, &input));
+                let output = ssh.wait_with_output();
+                let _ = writing.join();
+                output
+            });
+        match started {
+            Ok(output) => RunResult {
+                status: exit_code(output.status),
+                stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+                stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+            },
+            Err(error) => RunResult {
+                status: 127,
+                stdout: String::new(),
+                stderr: format!("could not start ssh: {error}"),
+            },
+        }
+    }
+
     fn control_path_text(&self) -> String {
         self.control_path.to_string_lossy().into_owned()
     }

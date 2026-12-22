@@ -38,12 +38,9 @@ pub fn resolver() -> ProjectResolver {
 /// A watcher of this machine's ports: the ones worth mirroring, or with `include_all`
 /// every one. `None` where this operating system has no port source yet.
 pub fn watcher(include_all: bool) -> Option<PortWatcher> {
-    Some(PortWatcher::new(
-        source()?,
-        (!include_all).then(policy),
-        resolver(),
-        system::hostname(),
-    ))
+    let mut watcher = PortWatcher::new(source()?, (!include_all).then(policy), resolver(), system::hostname());
+    watcher.calls = Some(crate::calls::here());
+    Some(watcher)
 }
 
 /// Everything listening on this machine right now, whether or not it would be mirrored.

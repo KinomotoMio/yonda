@@ -2,7 +2,10 @@ use std::time::{Duration, Instant};
 
 use yonda_protocol::{HostMessage, ListeningPort};
 
+use yonda_protocol::call::Kept;
+
 use super::{MirrorPolicy, PortSource, ProjectResolver};
+use crate::calls::{CallState, Calls, state};
 
 /// The host side of port mirroring: reports the ports worth mirroring, and again whenever
 /// they change. Knows nothing about where its messages go, or how ports are found.
@@ -17,6 +20,8 @@ pub struct PortWatcher {
     /// With nothing to report for this long, a `ping` goes out — which is also how an
     /// orphaned watcher finds out nobody is listening any more.
     pub idle_limit: Duration,
+    /// Where agents on this machine leave their calls, to be passed on too.
+    pub calls: Option<Calls>,
 }
 
 impl PortWatcher {
@@ -35,27 +40,46 @@ impl PortWatcher {
             hostname,
             interval: Duration::from_secs(1),
             idle_limit: Duration::from_secs(10),
+            calls: None,
         }
     }
 
     pub fn current_ports(&mut self) -> Vec<ListeningPort> {
-        let ports = self.source.scan(&mut self.resolver);
-        match &self.policy {
-            Some(policy) => policy.filter(ports),
-            None => ports,
-        }
+        let calls = self.current_calls();
+        self.ports_with(&calls)
     }
 
-    /// Emits a `hello`, then a `snapshot` on every change. Returns when `emit` returns false,
+    /// A page the person is called to is offered whatever the policy makes of its server.
+    fn ports_with(&mut self, calls: &[Kept]) -> Vec<ListeningPort> {
+        let mut ports = self.source.scan(&mut self.resolver);
+        if let Some(policy) = &self.policy {
+            let called = |port: u16| {
+                let mut waiting = calls.iter().filter(|kept| state(kept) == CallState::Waiting);
+                waiting.any(|kept| kept.call.page.port == port)
+            };
+            ports.retain(|port| policy.should_mirror(port) || called(port.port));
+        }
+        ports
+    }
+
+    /// None where calls cannot be read: there is nobody here to tell why.
+    fn current_calls(&self) -> Vec<Kept> {
+        let calls = self.calls.as_ref().map(Calls::for_elsewhere);
+        calls.and_then(Result::ok).unwrap_or_default()
+    }
+
+    /// Emits a `hello`, then a `snapshot` on every change, and the `calls` likewise. Returns when `emit` returns false,
     /// meaning the consumer is gone.
     pub fn run(&mut self, mut emit: impl FnMut(&HostMessage) -> bool) {
         if !emit(&HostMessage::hello(self.hostname.clone())) {
             return;
         }
         let mut last: Option<Vec<ListeningPort>> = None;
+        let mut last_calls = Vec::new();
         let mut last_write = Instant::now();
         loop {
-            let ports = self.current_ports();
+            let calls = self.current_calls();
+            let ports = self.ports_with(&calls);
             if last.as_ref() != Some(&ports) {
                 if !emit(&HostMessage::snapshot(ports.clone())) {
                     return;
@@ -66,6 +90,14 @@ impl PortWatcher {
                 if !emit(&HostMessage::ping()) {
                     return;
                 }
+                last_write = Instant::now();
+            }
+            // After the ports, so that a page is there by the time the call about it is.
+            if calls != last_calls {
+                if !emit(&HostMessage::calls(calls.clone())) {
+                    return;
+                }
+                last_calls = calls;
                 last_write = Instant::now();
             }
             std::thread::sleep(self.interval);

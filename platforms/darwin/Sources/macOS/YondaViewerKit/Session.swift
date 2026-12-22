@@ -148,6 +148,14 @@ public final class Session {
         connectWindows(listener)
     }
 
+    /// Connects again to the host this was connected to when the app last quit.
+    public func restore() {
+        guard remembersHosts, let host = UserDefaults.standard.string(forKey: Self.connectedKey) else { return }
+        connect(to: host)
+    }
+
+    private static let connectedKey = "connectedHost"
+
     /// The servers answered. After a lost connection that means the windows can be had again
     /// too, and the one that was shown is asked for once they are listed.
     private func serversConnected() {
@@ -211,6 +219,7 @@ public final class Session {
 
     /// `andWait` when the app is about to quit.
     public func disconnect(andWait: Bool = false) {
+        if remembersHosts, !andWait { UserDefaults.standard.removeObject(forKey: Self.connectedKey) }
         interrupted = nil
         servers.disconnect(andWait: andWait)
         disconnectWindows()
@@ -379,6 +388,7 @@ public final class Session {
         recentHosts.insert(host, at: 0)
         recentHosts = Array(recentHosts.prefix(6))
         UserDefaults.standard.set(recentHosts, forKey: "recentHosts")
+        UserDefaults.standard.set(host, forKey: Self.connectedKey)
     }
 }
 
