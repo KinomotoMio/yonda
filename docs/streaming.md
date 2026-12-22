@@ -60,9 +60,10 @@ The host chooses a **strategy** for each of three decisions.
 - **Pacing** (`yonda-host::pacing`) sets the encoder's bitrate and frame rate and
   decides when to pause sending. The default is `steps`.
 - **Transport** (`yonda-direct`) controls when QUIC packets may leave. The default
-  is `cubic`. Video inside SSH bypasses this layer.
+  is `none`, which leaves that to the pacing. Video inside SSH bypasses this layer.
 - **Repair** (`yonda-host::repair`) decides how to resume after a loss, and how much is
-  sent to avoid having to. The default is `keyframe`, with no spares.
+  sent to avoid having to. The default is `ltr`, with up to half
+  a frame in spares where the path loses any.
 
 List the strategies, their sources, known limitations and parameters with
 
@@ -75,7 +76,7 @@ and `none`, which holds nothing back and leaves how much is sent to the pacing s
 alone. `gcc` over `none` is Google Congestion Control as it was designed to run, with no
 second controller under it.
 
-A keyframe is self-contained. Experimental `ltr` can instead send a smaller frame
+A keyframe is self-contained. `ltr` instead sends a smaller frame
 based on a long-term reference the client reported handing to its decoder. It falls
 back to keyframes when the client or encoder lacks support. Selecting `ltr` before
 opening a window lets the encoder keep references from the start. Enabling it for the
@@ -385,13 +386,50 @@ that is, had nothing new for 150 ms or longer. December 2026, 20 seconds each:
 
 | Pacing, repair, transport | 260 ms, 3.5% lost | The same, in runs of 5 | 80 ms, 2% lost, 4 Mbit/s, hold-ups |
 |---|---|---|---|
-| `steps`, `keyframe`, `cubic` (the defaults) | 100%, no pictures | 98%, 4 a second | 99%, 3 a second |
+| `steps`, `keyframe`, `cubic` (the defaults then) | 100%, no pictures | 98%, 4 a second | 99%, 3 a second |
 | `steps`, `keyframe`, `bbr` | 86%, 2 a second | 48%, 11 a second | 52%, 6 a second |
 | `steps`, `ltr`, `bbr` | 99%, 3 a second | 34%, 7 a second | 38%, 8 a second |
 | `steps`, `ltr:spare=0.5`, `none` | 5%, 19 a second | 23%, 16 a second | 16%, 17 a second |
 | `gcc:probing=1`, `ltr:spare=0.5`, `none` | 14%, 26 a second | 17%, 25 a second | 14%, 27 a second |
 
 On a path of 12 ms that loses nothing all of them showed 30 a second and never stood still.
+
+#### A screen that rests
+
+A screen that is worked on is still most of the time, and then all of it moves. `rests`
+before the seconds makes the bench's screen do that: three seconds still, one and a half
+scrolled, at up to 60 frames a second.
+
+```bash
+cargo run --release -p yonda-direct --example weak_paths rests 18 steps/ltr
+```
+
+On a path like a home network's (5 ms, one packet in a thousand lost, held up for 120 ms
+every three seconds), 18 seconds each, December 2026:
+
+| Defaults | While it scrolled | Stood still |
+|---|---|---|
+| `steps` from 2 Mbit/s to 30 frames a second, `keyframe`, `cubic` | 28 frames a second of 0.064 bits a pixel | 2.6% |
+| `steps` as it is now, to 60 frames a second, `ltr`, `none` | 58 frames a second of 0.107 bits a pixel | 0% |
+
+Three things were in the way, and a record of a real stream between two Macs on one
+wireless network showed all three. `steps` learnt nothing while there was little to send,
+so it scrolled at 3 Mbit/s on a network that carries fifty times that: now three frames
+shown within 30 ms of being sent are taken for a local network, and it goes to 16 Mbit/s
+at once. `cubic`'s window, which grows only while it is full, stayed at 19 to 33 kB: the
+second keyframe of a stream did not fit, frames were left out, and the picture stood still
+for 412 ms as the window opened. And 30 frames a second was the most that was asked for.
+More than 30 are sent only where each still has 0.05 bits a pixel.
+
+With the screen moving all the time, the defaults stood still for 2.5% of that path, 19% and
+63% of the two relay paths and 15% of the hotspot. The 63% is the path that loses packets
+in runs: `steps` climbs to all it carries there, and larger frames are hit more often. It
+lay between 36 and 67% over three turns, and is the case to work on next.
+
+On the real network, frames that followed another within 60 ms took more than 80 ms to be
+shown in 4% of cases, and those after a longer rest in 13 to 16%, up to 437 ms. That the
+wireless link dozes when little is sent is not the reason: a small packet every 50 ms made
+no difference to how long the path took. What does is not known.
 
 The three turns of one strategy can lie far apart where it does badly: `steps`, `ltr`, `bbr`
 stood still for 31 to 98% of the second path. Those with spares and no second controller

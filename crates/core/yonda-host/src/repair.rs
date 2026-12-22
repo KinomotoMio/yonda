@@ -21,32 +21,32 @@ pub struct Repair {
 }
 
 /// The repair strategy used when none is chosen.
-pub const DEFAULT: &str = "keyframe";
+pub const DEFAULT: &str = "ltr";
 
 /// The repair strategies there are, each saying what it does, when to choose it and where
 /// it comes from.
 pub fn strategies() -> Vec<Strategy> {
     vec![
         Strategy {
-            name: DEFAULT.to_string(),
+            name: "keyframe".to_string(),
             layer: Layer::Repair,
             summary: "After a loss, sends a keyframe: a picture that builds on nothing.".to_string(),
-            description: "The default, and what every client and every encoder can do. A keyframe is many times the \
+            description: "What every client and every encoder can do. A keyframe is many times the \
                           size of another frame, so on a path that loses a few datagrams in a hundred keyframes have \
                           been seen to take a quarter to nearly half of all bytes, and one in seven to ten of them to \
                           be lost itself, which costs another round trip with the picture standing still. At a low \
                           rate one keyframe is most of a second's bits."
                 .to_string(),
             source: "This project; what H.264 calls an IDR picture.".to_string(),
-            default: true,
+            default: false,
             experimental: false,
-            parameters: vec![spare()],
+            parameters: vec![spare(0.0)],
         },
         Strategy {
-            name: "ltr".to_string(),
+            name: DEFAULT.to_string(),
             layer: Layer::Repair,
             summary: "After a loss, sends one frame built only on frames the client said it decoded.".to_string(),
-            description: "The encoder keeps frames for long (long-term references), is told which of them the client \
+            description: "The default. The encoder keeps frames for long (long-term references), is told which of them the client \
                           decoded, and after a loss builds one frame on such a frame. That frame is the size of any \
                           other, so it is lost again far less often than a keyframe and takes none of the picture's \
                           bits. The wait is the same: the client has to say it lost something, and that takes a round \
@@ -61,14 +61,14 @@ pub fn strategies() -> Vec<Strategy> {
             source: "Long-term reference frames of H.264 (ITU-T H.264, 8.2.5), as VideoToolbox's low-latency encoder \
                      offers them; the reference picture selection of RFC 4585 is the same idea."
                 .to_string(),
-            default: false,
-            experimental: true,
-            parameters: vec![spare()],
+            default: true,
+            experimental: false,
+            parameters: vec![spare(0.5)],
         },
     ]
 }
 
-fn spare() -> Parameter {
+fn spare(default: f64) -> Parameter {
     Parameter {
         name: "spare".to_string(),
         description: "The most spare pieces a frame may be sent with, as a share of its own pieces. Any spare stands \
@@ -78,7 +78,7 @@ fn spare() -> Parameter {
                       crates/core/yonda-protocol/src/spare.rs.)"
             .to_string(),
         unit: "of a frame".to_string(),
-        default: 0.0,
+        default,
         least: 0.0,
         most: 1.0,
     }
@@ -202,22 +202,11 @@ mod tests {
             mends: false,
             spare: 0.0,
         };
-        assert_eq!(repair(None), Ok(plain));
+        let mending = |spare| Repair { mends: true, spare };
+        assert_eq!(repair(None), Ok(mending(0.5)));
+        assert_eq!(of("ltr"), Ok(mending(0.5)));
+        assert_eq!(of("ltr:spare=0"), Ok(mending(0.0)));
         assert_eq!(of("keyframe"), Ok(plain));
-        assert_eq!(
-            of("ltr"),
-            Ok(Repair {
-                mends: true,
-                spare: 0.0
-            })
-        );
-        assert_eq!(
-            of("ltr:spare=0.5"),
-            Ok(Repair {
-                mends: true,
-                spare: 0.5
-            })
-        );
         assert!(of("ltr:spare=2").is_err());
         assert!(repair(Some(&Choice::parse("fec").unwrap())).is_err());
         assert!(repair(Some(&Choice::parse("ltr:often=2").unwrap())).is_err());

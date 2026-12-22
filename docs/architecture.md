@@ -377,14 +377,14 @@ resolves state paths in `system.rs`. The Swift app reads `YONDA_DEBUG` in
 |---|---|---|
 | `YONDA_PACING` | host | A pacing strategy by name, with what is set on it: `steps:start=1000000`. |
 | `YONDA_TRANSPORT` | host | A transport strategy the same way: `bbr`, or `none` to leave it all to the pacer. |
-| `YONDA_REPAIR` | host | Selects `keyframe` recovery or experimental `ltr` recovery using a long-term reference frame. |
+| `YONDA_REPAIR` | host | Selects `ltr` recovery using a long-term reference frame, the default, or `keyframe` recovery. |
 | `YONDA_DIRECT=off` | either side | Keeps video, input and feedback inside SSH. |
 | `YONDA_TRACE=<file>` | host; on a client, set to anything | Host traces go to the named file. Client diagnostics go to standard error and can include SSH proxy configuration. |
 | `YONDA_HOME` | host and client | Where Yonda keeps its sockets and calls, instead of `~/.yonda`. |
 | `YONDA_DEBUG` | the app | Logs input events including key codes and pointer actions, and when pictures arrive. Keep this output private. |
 
 `yonda strategies` lists the choices, parameters and defaults. By default the host
-uses `steps` for pacing, `cubic` for QUIC transport and `keyframe` for repair.
+uses `steps` for pacing, `none` for QUIC transport and `ltr` for repair.
 On the host, `yonda host pacing` shows the active choices. The commands
 `yonda host pacing <strategy>`, `yonda host transport <strategy>` and
 `yonda host repair <strategy>` apply to running and future streams until the host

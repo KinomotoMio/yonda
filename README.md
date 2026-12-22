@@ -278,7 +278,7 @@ replace `build/Yonda.app`**, disconnecting viewers that use that copy.
 - [Contributing](CONTRIBUTING.md) covers development and testing.
 - [Architecture](docs/architecture.md) explains the current interfaces and data flow.
 - [Applications across platforms](docs/platforms.md) maps products to modules and explains how to add a port.
-- [Streaming](docs/streaming.md) describes the default `steps`, `cubic` and `keyframe`
+- [Streaming](docs/streaming.md) describes the default `steps`, `none` and `ltr`
   strategies, runtime controls, measurements and replay limits.
 - [Release guide](docs/distribution.md) covers source tags and optional local packaging.
 

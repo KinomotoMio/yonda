@@ -268,7 +268,7 @@ fn a_host_is_told_to_pace_by_another_strategy_and_a_running_stream_goes_on_with_
         ServerMessage::Chosen {
             pacing: "steps".to_string(),
             transport: None,
-            repair: Some("keyframe".to_string()),
+            repair: Some(repair::DEFAULT.to_string()),
             problem: None
         }
     );
@@ -278,7 +278,7 @@ fn a_host_is_told_to_pace_by_another_strategy_and_a_running_stream_goes_on_with_
         ServerMessage::Chosen {
             pacing: "gcc:start=1000000".to_string(),
             transport: None,
-            repair: Some("keyframe".to_string()),
+            repair: Some(repair::DEFAULT.to_string()),
             problem: None
         }
     );
@@ -630,7 +630,7 @@ fn a_host_is_told_to_carry_connections_with_another_transport_and_streams_begin_
         ServerMessage::Chosen {
             pacing: "gcc".to_string(),
             transport: Some("none:window=4000000".to_string()),
-            repair: Some("keyframe".to_string()),
+            repair: Some(repair::DEFAULT.to_string()),
             problem: None
         }
     );
@@ -647,7 +647,7 @@ fn a_host_is_told_to_carry_connections_with_another_transport_and_streams_begin_
         ServerMessage::Chosen {
             pacing: "gcc".to_string(),
             transport: Some("none:window=4000000".to_string()),
-            repair: Some("keyframe".to_string()),
+            repair: Some(repair::DEFAULT.to_string()),
             problem: Some("there is no reno".to_string())
         }
     );
@@ -834,7 +834,7 @@ fn a_stream_is_announced_and_starts_at_a_keyframe() {
     sink.frame(frame(false, 3));
     assert_eq!(client.video(), frame(true, 2));
     assert_eq!(client.video(), frame(false, 3));
-    assert_eq!(client.provider.log(), ["start window 2", "keyframe"]);
+    assert_eq!(client.provider.log(), ["start window 2", "will mend", "keyframe"]);
 }
 
 #[test]
@@ -848,7 +848,15 @@ fn opening_another_window_ends_the_first_stream() {
     assert_eq!(client.video(), frame(true, 2));
     assert_eq!(
         client.provider.log(),
-        ["start window 1", "keyframe", "stop", "start window 2", "keyframe"]
+        [
+            "start window 1",
+            "will mend",
+            "keyframe",
+            "stop",
+            "start window 2",
+            "will mend",
+            "keyframe"
+        ]
     );
 }
 
@@ -882,6 +890,7 @@ fn input_reaches_the_open_window_and_failures_are_reported() {
         client.provider.log(),
         [
             "start window 1",
+            "will mend",
             "keyframe",
             "input Key { usage: 40, down: true, modifiers: 0 }"
         ]

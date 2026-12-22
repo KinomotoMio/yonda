@@ -69,7 +69,7 @@ fn transport(control: Arc<observe::Observing>) -> Arc<quinn::TransportConfig> {
 }
 
 /// The transport strategy used when none is chosen.
-const DEFAULT_TRANSPORT: &str = "cubic";
+const DEFAULT_TRANSPORT: &str = "none";
 
 /// The strategies there are for deciding when packets of the direct connection may leave,
 /// each saying what it does, when to choose it, where it comes from and what can be set.
@@ -90,8 +90,10 @@ pub fn strategies() -> Vec<Strategy> {
             name: "cubic".to_string(),
             layer: Layer::Transport,
             summary: "Takes every lost packet for congestion, and sends less after each.".to_string(),
-            description: "The default, because it is the standard one and the library's own default. Right for paths that \
-                          lose packets only when they are overfull. Known to do badly: on a wireless or mobile path that \
+            description: "The standard one, and the library's own default. Right for paths that \
+                          lose packets only when they are overfull. Known to do badly: its window grows only while it is \
+                          full, which a screen at rest never does, so on a home network it was seen to stay at 19 to 33 kB, \
+                          less than a keyframe, and frames were left out for it; on a wireless or mobile path that \
                           loses a packet in fifty for reasons of its own, its window shrinks at each loss and does not \
                           recover between them. On such a path it was seen to fall to 10 kB at 280 ms there and back, \
                           which carries about 300 kbit/s. (`bbr` carried 7 Mbit/s between the same two machines a \
@@ -100,7 +102,7 @@ pub fn strategies() -> Vec<Strategy> {
             source: "CUBIC, RFC 9438 (and RFC 9002 for QUIC's loss recovery around it). The implementation is quinn's \
                      (quinn-proto 0.11, `congestion::Cubic`)."
                 .to_string(),
-            default: true,
+            default: false,
             experimental: false,
             parameters: vec![initial_window()],
         },
@@ -126,20 +128,19 @@ pub fn strategies() -> Vec<Strategy> {
             name: "none".to_string(),
             layer: Layer::Transport,
             summary: "Holds nothing back: how much is sent is left to the pacing strategy alone.".to_string(),
-            description: "For running a pacing strategy that was made to be the only controller, as `gcc` was, and for \
-                          telling which of the two layers a stream's trouble came from. The window never moves, \
+            description: "The default: the pacing strategy sees how late frames are and how many are lost, and a second \
+                          controller under it that is not told of the first held back what the first had room for. The window never moves, \
                           whatever is lost or late; packets are still spread out, at one and a quarter windows a round \
                           trip. Known to do badly: with the `fixed` pacing strategy nothing at all answers a path that \
                           carries less, and whatever shares that path pays for it; and a keyframe leaves as fast as \
-                          the window allows, which a path with little room for a burst may not take. Not yet run on a \
-                          real connection."
+                          the window allows, which a path with little room for a burst may not take."
                 .to_string(),
             source: "This project: a controller for quinn (quinn-proto 0.11, `congestion::Controller`) that decides \
                      nothing. The arrangement, an application's rate control over a transport without one, is RTP over \
                      UDP's, which RFC 8083 and RFC 8836 set the conditions for."
                 .to_string(),
-            default: false,
-            experimental: true,
+            default: true,
+            experimental: false,
             parameters: vec![Parameter {
                 name: "window".to_string(),
                 description: "Bytes allowed on their way unacknowledged, always. Far more than a stream has in flight, \
@@ -689,8 +690,8 @@ mod tests {
     fn a_running_connection_goes_on_with_the_transport_chosen_since() {
         use yonda_host::share::Offers;
 
-        let listener = Listener::bind(None, quiet()).unwrap();
-        assert_eq!(listener.transport(), "cubic");
+        assert_eq!(Listener::bind(None, quiet()).unwrap().transport(), DEFAULT_TRANSPORT);
+        let listener = Listener::bind(Some(&Choice::parse("cubic").unwrap()), quiet()).unwrap();
         let (token, links) = listener.offer().unwrap();
         let (arrivals, arrived) = channel();
         let _direct = Direct::connect(
