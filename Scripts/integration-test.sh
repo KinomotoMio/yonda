@@ -175,7 +175,10 @@ if "$REMOTE_BIN" help | grep -q "host attach"; then
 
     step "strategies: the host is told to pace by another and to carry with another, and the next stream is"
     OUT="$(YONDA_HOME="$TMP/home/.yonda" "$BIN" host pacing)" || die "could not ask what the host paces by: $OUT"
-    case "$OUT" in "Streams are paced by steps, a loss is answered with keyframe, and direct connections carried with cubic.") ;; *) die "unexpected answer: $OUT" ;; esac
+    case "$OUT" in "Streams are paced by steps, a loss is answered with ltr, and direct connections carried with none.") ;; *) die "unexpected answer: $OUT" ;; esac
+    # From the others, so that choosing the defaults further on is a change as well.
+    YONDA_HOME="$TMP/home/.yonda" "$BIN" host transport cubic > /dev/null || die "could not choose another transport"
+    YONDA_HOME="$TMP/home/.yonda" "$BIN" host repair keyframe > /dev/null || die "could not choose another repair"
     if OUT="$(YONDA_HOME="$TMP/home/.yonda" "$BIN" host pacing swift 2>&1)"; then die "a strategy there is not was chosen"; fi
     case "$OUT" in *"Nothing changed for that. Streams are paced by steps, "*) ;; *) die "unexpected message: $OUT" ;; esac
     OUT="$(YONDA_HOME="$TMP/home/.yonda" "$BIN" host pacing gcc:start=1500000)" || die "could not choose a strategy: $OUT"
@@ -276,6 +279,7 @@ if "$REMOTE_BIN" help | grep -q "host attach"; then
     step "app: a client that says it lost frames is mended by the encoder, without a keyframe"
     here() { YONDA_HOME="$TMP/home/.yonda" "$BIN" host "$@"; }
     lost() { "$BIN" window yonda-it 1 --frames 90 --lose-after 60 "${ssh_opts[@]}" 2>&1 | grep -o '([0-9]* keyframes, [0-9]* that mend'; }
+    here repair keyframe > /dev/null || die "could not choose keyframes"
     WITH_KEYFRAMES="$(lost)"
     case "$WITH_KEYFRAMES" in *" 0 that mend") ;; *) die "a frame that mends was sent with a keyframe chosen: $WITH_KEYFRAMES" ;; esac
     here repair ltr > /dev/null || die "could not choose a repair on the app"
