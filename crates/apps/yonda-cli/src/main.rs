@@ -1,4 +1,5 @@
 mod call;
+mod hook;
 mod host;
 mod record_commands;
 mod support;
@@ -21,6 +22,8 @@ For an agent, on the machine it works on:
   yonda call <page> \"<question>\"   Ask the person to try a page you serve, and wait for what
                                  they say. Read `yonda call --help` before the first call
   yonda calls [<number>]        The calls of the last week, or one and its answer
+  yonda hook                    For the agent's own hooks: tells it of calls, and to make one
+                                 when it stops and you are away. `yonda hook --help` sets it up
 
 On this machine:
   yonda up <host>               Mirror the host's project ports to localhost here
@@ -283,6 +286,14 @@ fn run(tokens: &[String]) -> Result<(), UsageError> {
                     at_most,
                     args.has("--json"),
                 );
+            }
+        }
+        "hook" => {
+            let args = Arguments::parse(rest, &["--help", "-h"], &[])?;
+            if args.has("--help") || args.has("-h") {
+                say(hook::HELP);
+            } else {
+                hook::run();
             }
         }
         "strategies" => {

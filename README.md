@@ -186,8 +186,17 @@ stop. Run only one sharing service per account.
 ## Let an agent call you
 
 An agent can ask you to try what it made, on this Mac or on the one this Mac is connected
-to. Add a line like this to a prompt, or
-to the instructions your agent reads in every project:
+to. Set it up once, by telling your agent:
+
+> Run `yonda hook --help` and add Yonda's hook to your settings.
+
+From then on Claude Code or Codex knows it can call you. While you are here it tells you in
+the conversation, as ever. When it is about to stop and you have left, and your project is
+serving a page, it is reminded to call you if that page needs your eyes. You are taken to have
+left when the screen is locked, when nothing was touched for two minutes, or when the agent
+runs over SSH.
+
+Without the hook, ask for a call in a prompt:
 
 > When something is ready for me to try, run `yonda call --help`, then call me and wait.
 
@@ -227,6 +236,7 @@ Replace the placeholders before running these commands.
 |---|---|
 | `yonda call <page> "<question>"` | For an agent: ask the person to try a page, and wait for the answer. |
 | `yonda calls` | List the calls of the last week. Add a number to read one and its answer. |
+| `yonda hook` | For an agent's own hooks: tells it of calls, and reminds it to make one when you are away. `yonda hook --help` says how to add it. |
 | `yonda up <host>` | Mirror project ports on the client. Keep it running to follow new servers and reconnect after interruptions. Press Control-C to stop. |
 | `yonda drop <host> <file>` | Copy a file into `~/.yonda/drops` on the host and put the remote path on the client clipboard. Add `--no-copy` to print it only. |
 | `yonda windows <host>` | List windows and displays available to the viewer. |

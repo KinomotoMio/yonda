@@ -124,6 +124,16 @@ step "server restarts -> mirror comes back"
 serve
 wait_until 15 fetch || die "port was not mirrored again"
 
+if [ "$(uname)" = Darwin ]; then
+  step "hook: an agent that stops while nobody is here is reminded to call, once"
+  stops() { printf '{"hook_event_name":"Stop","stop_hook_active":%s,"cwd":"%s"}' "$1" "$PWD" | SSH_CONNECTION=elsewhere YONDA_HOME="$TMP/hook" "$BIN" hook; }
+  OUT="$(stops false)"
+  case "$OUT" in *'"decision":"block"'*"http://localhost:$PORT"*) ;; *) die "the agent was not reminded: $OUT" ;; esac
+  OUT="$(stops true)"; [ -z "$OUT" ] || die "the agent was reminded again: $OUT"
+  YONDA_HOME="$TMP/hook" "$BIN" call "$PORT" "Does it work?" --no-wait --no-open > /dev/null || die "could not call"
+  OUT="$(stops false)"; [ -z "$OUT" ] || die "the agent was reminded while a call waits: $OUT"
+fi
+
 if "$REMOTE_BIN" help | grep -q "host attach"; then
   ssh_opts=(--ssh-arg -F --ssh-arg "$TMP/ssh_config" --remote-yonda "$REMOTE_BIN")
 
