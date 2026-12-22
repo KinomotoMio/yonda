@@ -140,6 +140,10 @@ pub struct Kept {
     /// Whether an agent has been given the answer.
     #[serde(default)]
     pub taken: bool,
+    /// Whether an agent is kept from stopping until there is an answer, or was and was let go
+    /// without one.
+    #[serde(default)]
+    pub waited: bool,
 }
 
 /// How far a call has come.

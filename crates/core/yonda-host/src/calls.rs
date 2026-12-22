@@ -43,6 +43,8 @@ pub trait CallStore: Send + Sync {
     fn close(&self, number: u32, closed: &Closed) -> io::Result<()>;
     /// Notes that an agent has been given the answer.
     fn take(&self, number: u32) -> io::Result<()>;
+    /// Notes that an agent is kept from stopping until there is an answer, or no longer.
+    fn wait(&self, number: u32, waits: bool) -> io::Result<()>;
     fn remove(&self, number: u32) -> io::Result<()>;
 }
 
@@ -223,6 +225,11 @@ impl Calls {
         self.store.take(number)
     }
 
+    /// Notes that an agent is kept from stopping until there is an answer, or no longer.
+    pub fn wait(&self, number: u32, waits: bool) -> io::Result<()> {
+        self.store.wait(number, waits)
+    }
+
     fn waiting(&self, number: u32) -> Result<(), String> {
         let kept = self.one(number).map_err(|error| error.to_string())?;
         match kept.as_ref().map(state) {
@@ -233,6 +240,27 @@ impl Calls {
             None => Err(format!("there is no call {number}")),
         }
     }
+}
+
+/// The calls made in `session` that the agent has not heard the end of, the earliest first: an
+/// answer it has not read, or a question that waits. An agent is held up for a question only
+/// once. If it was let go without an answer, the person went on some other way, and is not to
+/// be kept from the agent by a question they passed over.
+pub fn unheard(kept: &[Kept], session: &str) -> Vec<u32> {
+    let is_its_own = |kept: &&Kept| {
+        let caller = kept.call.caller.as_ref();
+        caller.and_then(|caller| caller.session.as_deref()) == Some(session)
+    };
+    kept.iter()
+        .rev()
+        .filter(is_its_own)
+        .filter(|kept| match state(kept) {
+            CallState::Waiting => !kept.waited,
+            CallState::Answered => true,
+            CallState::Taken | CallState::Withdrawn | CallState::Replaced { .. } => false,
+        })
+        .map(|kept| kept.call.number)
+        .collect()
 }
 
 fn same_page(a: &Page, b: &Page) -> bool {
@@ -266,6 +294,7 @@ mod tests {
                 answer: None,
                 closed: None,
                 taken: false,
+                waited: false,
             };
             all.insert(call.number, kept);
             Ok(true)
@@ -280,6 +309,10 @@ mod tests {
         }
         fn take(&self, number: u32) -> io::Result<()> {
             self.0.lock().unwrap().get_mut(&number).unwrap().taken = true;
+            Ok(())
+        }
+        fn wait(&self, number: u32, waits: bool) -> io::Result<()> {
+            self.0.lock().unwrap().get_mut(&number).unwrap().waited = waits;
             Ok(())
         }
         fn remove(&self, number: u32) -> io::Result<()> {
@@ -396,6 +429,32 @@ mod tests {
     }
 
     #[test]
+    fn an_agent_hears_the_end_of_its_own_calls_and_is_held_up_for_each_once() {
+        let calls = calls();
+        let ask = |at: &str, session: Option<&str>| {
+            let caller = session.map(|session| Caller {
+                session: Some(session.to_string()),
+                ..Caller::default()
+            });
+            calls.make(page(at).unwrap(), "Good?", None, caller, 1).unwrap().number
+        };
+        let (first, second) = (ask("5173/a", Some("mine")), ask("5173/b", Some("mine")));
+        ask("5173/c", Some("another"));
+        ask("5173/d", None);
+        let mine = || unheard(&calls.kept().unwrap(), "mine");
+        assert_eq!(mine(), [first, second]);
+
+        // Let go without an answer, it is not held up again, and still hears the answer.
+        calls.wait(first, true).unwrap();
+        assert_eq!(mine(), [second]);
+        calls.answer(first, &answer(Verdict::Good, None), None).unwrap();
+        assert_eq!(mine(), [first, second]);
+        calls.take(first).unwrap();
+        calls.withdraw(second).unwrap();
+        assert!(mine().is_empty());
+    }
+
+    #[test]
     fn asking_about_the_same_page_again_replaces_the_question() {
         let calls = calls();
         let ask = |text: &str| {
@@ -455,6 +514,7 @@ mod tests {
             answer: Some(answer(Verdict::Good, None)),
             closed: Some(Closed::Replaced { by: 2 }),
             taken: false,
+            waited: false,
         };
         assert_eq!(state(&kept), CallState::Answered);
     }

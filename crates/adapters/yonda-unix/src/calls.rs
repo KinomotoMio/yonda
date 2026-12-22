@@ -5,7 +5,7 @@
 //! ```text
 //! calls/3/call.json      what was asked        calls/3/closed.json   withdrawn, or replaced
 //! calls/3/answer.json    what was answered     calls/3/picture.png   what the person saw
-//! calls/3/taken          the agent has read it
+//! calls/3/taken          the agent has read it   calls/3/waited    an agent is held up for it
 //! ```
 //!
 //! A file is written beside its place and then moved there, so a reader never finds half
@@ -27,6 +27,7 @@ const ANSWER: &str = "answer.json";
 const CLOSED: &str = "closed.json";
 const PICTURE: &str = "picture.png";
 const TAKEN: &str = "taken";
+const WAITED: &str = "waited";
 
 /// The calls kept on this machine for this user.
 pub fn here() -> Calls {
@@ -87,6 +88,7 @@ impl CallStore for CallDirectory {
             answer,
             closed: text(&directory.join(CLOSED))?.and_then(|text| decode(&text)),
             taken: directory.join(TAKEN).exists(),
+            waited: directory.join(WAITED).exists(),
         }))
     }
 
@@ -122,6 +124,17 @@ impl CallStore for CallDirectory {
 
     fn take(&self, number: u32) -> io::Result<()> {
         put(&self.of(number), TAKEN, b"")
+    }
+
+    fn wait(&self, number: u32, waits: bool) -> io::Result<()> {
+        let directory = self.of(number);
+        if waits {
+            return put(&directory, WAITED, b"");
+        }
+        match fs::remove_file(directory.join(WAITED)) {
+            Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
+            removed => removed,
+        }
     }
 
     fn remove(&self, number: u32) -> io::Result<()> {
@@ -211,6 +224,22 @@ mod tests {
         let picture = kept.answer.unwrap().picture.unwrap();
         assert_eq!(fs::read(picture).unwrap(), b"a picture");
         assert!(under(&scratch.0).answer(call.number, &good(), None).is_err());
+    }
+
+    #[test]
+    fn that_an_agent_was_held_up_is_known_to_the_next_program_until_it_is_not() {
+        let scratch = Scratch::new("waited");
+        let number = under(&scratch.0)
+            .make(page("5173").unwrap(), "Good?", None, None, 1)
+            .unwrap()
+            .number;
+        let waited = || under(&scratch.0).one(number).unwrap().unwrap().waited;
+        under(&scratch.0).wait(number, true).unwrap();
+        assert!(waited());
+        for _ in 0..2 {
+            under(&scratch.0).wait(number, false).unwrap();
+            assert!(!waited());
+        }
     }
 
     #[test]

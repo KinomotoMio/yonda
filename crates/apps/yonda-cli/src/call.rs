@@ -296,6 +296,7 @@ mod tests {
             answer,
             closed: None,
             taken: false,
+            waited: false,
         }
     }
 

@@ -526,6 +526,7 @@ mod tests {
             answer: None,
             closed: None,
             taken: false,
+            waited: false,
         };
         // As the host writes it and this side reads it.
         let line = HostMessage::calls(vec![waiting]).encoded_line();

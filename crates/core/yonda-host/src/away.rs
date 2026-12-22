@@ -143,6 +143,7 @@ mod tests {
             }),
             closed: None,
             taken: verdict.is_some(),
+            waited: false,
         }
     }
 
