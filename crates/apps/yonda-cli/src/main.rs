@@ -1,3 +1,4 @@
+mod call;
 mod host;
 mod record_commands;
 mod support;
@@ -15,6 +16,11 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 const USAGE: &str = "\
 yonda — use another machine as your dev machine, from this one.
+
+For an agent, on the machine it works on:
+  yonda call <page> \"<question>\"   Ask the person to try a page you serve, and wait for what
+                                 they say. Read `yonda call --help` before the first call
+  yonda calls [<number>]        The calls of the last week, or one and its answer
 
 On this machine:
   yonda up <host>               Mirror the host's project ports to localhost here
@@ -221,6 +227,55 @@ fn run(tokens: &[String]) -> Result<(), UsageError> {
             };
             record_commands::run_replay(file, args.value("--pacing"), every(&args)?, args.value("--output"));
         }
+        "call" => {
+            let args = Arguments::parse(
+                rest,
+                &["--no-wait", "--json", "--no-open", "--help", "-h"],
+                &["--at-most"],
+            )?;
+            if args.has("--help") || args.has("-h") {
+                say(call::HELP);
+                return Ok(());
+            }
+            let [page, question] = args.positionals.as_slice() else {
+                return Err(UsageError(format!(
+                    "a call takes a page and one question, in quotes\n\n{}",
+                    call::HELP
+                )));
+            };
+            call::ask(&call::Ask {
+                page,
+                question,
+                wait: !args.has("--no-wait"),
+                at_most: at_most(&args)?,
+                json: args.has("--json"),
+                open: !args.has("--no-open"),
+            });
+        }
+        "calls" => {
+            let args = Arguments::parse(rest, &["--wait", "--json", "--withdraw"], &["--at-most"])?;
+            let number = match args.positionals.as_slice() {
+                [] => {
+                    call::list(args.has("--json"));
+                    return Ok(());
+                }
+                [number] => number
+                    .parse::<u32>()
+                    .map_err(|_| UsageError(format!("{number} is not the number of a call")))?,
+                _ => return Err(UsageError("usage: yonda calls [<number>]".to_string())),
+            };
+            if args.has("--withdraw") {
+                call::withdraw(number);
+            } else {
+                let at_most = at_most(&args)?;
+                call::one(
+                    number,
+                    args.has("--wait") || at_most.is_some(),
+                    at_most,
+                    args.has("--json"),
+                );
+            }
+        }
         "strategies" => {
             let args = Arguments::parse(rest, &["--json"], &[])?;
             if let Some(extra) = args.positionals.first() {
@@ -241,6 +296,16 @@ fn run(tokens: &[String]) -> Result<(), UsageError> {
         other => return Err(UsageError(format!("unknown command: {other}\n\n{USAGE}"))),
     }
     Ok(())
+}
+
+/// How many seconds to wait for an answer, if not as long as it takes.
+fn at_most(args: &Arguments) -> Result<Option<u64>, UsageError> {
+    args.value("--at-most")
+        .map(|text| {
+            text.parse::<u64>()
+                .map_err(|_| UsageError("--at-most must be a number of seconds".to_string()))
+        })
+        .transpose()
 }
 
 /// How many streams before the latest the record asked for is of.

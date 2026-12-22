@@ -273,7 +273,8 @@ connection carries latency-sensitive traffic once it is established.
 | Listing, opening and closing windows; the offer of a direct connection | the SSH connection | Rare, ordered, and has to arrive. | works |
 | Video of a window | datagrams on a direct QUIC connection over UDP; inside SSH where UDP does not get through | A late picture is worth nothing, so nothing may wait for a lost packet. | works (macOS) |
 | Input and client feedback about frame processing | a stream of the direct connection or SSH | Must arrive in order without queuing behind video. | works (macOS) |
-| Other programs and agents using Yonda | the `yonda` command | `yonda host ports --json` and `yonda strategies --json` provide structured output. | CLI only |
+| Other programs and agents using Yonda | the `yonda` command | `yonda host ports`, `yonda strategies`, `yonda call` and `yonda calls` print JSON with `--json`. | CLI only |
+| An agent asking a person to try a page, and the answer | files the agent's machine keeps for a week, under `~/.yonda/calls` | Neither has to be there while the other is. | works on one machine |
 | Numeric stream records | a separate SSH connection, even during a stream | Fetch a complete record for [analysis and pacing replay](streaming.md#finding-out-why-a-stream-behaves-as-it-does). | works (command only) |
 | Sound, clipboard, notifications | — | | not built |
 
