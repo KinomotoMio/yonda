@@ -118,18 +118,21 @@ you to grant permissions again. If you have a development certificate, you can
    Check that `ssh -o BatchMode=yes <host> true` succeeds without a prompt.
    The viewer has no terminal for SSH questions.
 3. **Open a running page.** Open Yonda or YondaViewer on the client, enter the same
-   SSH destination and press Return. **Running** in the sidebar lists the host's
-   dev servers, each with its project and, in a worktree, its branch. A click shows its
+   SSH destination under **Connect to Another Mac** and press Return. The window shows the
+   host's dev servers as they look, each with its project and, in a worktree, its branch,
+   and the full app shows those of this Mac too. A click opens the
    page, running, and **Open in Browser** in the toolbar takes it to where you are signed
    in. If its port is in use on this Mac, Yonda picks another one. The host
    needs the `yonda` command for this, and neither sharing nor any permission.
+   To show a page, Yonda loads it once out of sight, signed in to nothing, and again
+   when you come back to the window after a while.
 4. **Share the host's windows**, if you want those too. On the host, in
    **Yonda → Settings → Sharing**, enable **Share this
    Mac’s windows**. Grant **Screen & System Audio Recording** to capture windows
    and **Accessibility** to control them. Quit and reopen Yonda after granting
    screen recording permission.
-5. **View a window.** On the client, click **Try Again** under **Windows**, or connect
-   again, and select a window or display in the sidebar.
+5. **View a window.** On the client, click **Try Again** below the host's pages, or connect
+   again, and choose a window or display there.
 
 **Who can control the host?** Anyone able to run commands as the sharing account
 can connect to the service while sharing is on. There is no separate approval
@@ -197,7 +200,7 @@ changes in the same window.
   Add the full path of that directory to `writable_roots` under
   `[sandbox_workspace_write]` in Codex's `config.toml`, and leave Yonda open.
 - Keep Yonda itself in `/Applications` or `~/Applications`. macOS refuses notifications to
-  this build anywhere else. Calls also appear in the menu bar and the sidebar.
+  this build anywhere else. Calls also appear in the menu bar and first in the window.
 - Closing Yonda's windows leaves it in the menu bar, so that you can be called.
 - To be called from another Mac, connect to it once. Yonda stays connected with its windows
   closed, connects again after the network was away, and does so when you next open it.

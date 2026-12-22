@@ -1,0 +1,405 @@
+import AppKit
+import SwiftUI
+import YondaCore
+
+/// Where the window begins: all that is running, as it looks now. What somebody asks about
+/// comes first, and is the only thing in colour.
+struct Home: View {
+    @Bindable var session: Session
+    /// Nil where this app takes no calls from agents on this Mac.
+    let calls: Calls?
+    let here: ServersHere
+    let stills: Stills
+    /// Shows a page of this Mac's own.
+    let show: (UInt16) -> Void
+    @Environment(\.controlActiveState) private var activity
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 40) {
+                if let calls, !calls.waiting.isEmpty { waiting(calls) }
+                if session.phase == .connected {
+                    HostPages(session: session, stills: stills, except: called(on: session.hostLabel))
+                    HostWindows(session: session)
+                }
+                if calls != nil, !pagesHere.isEmpty { thisMac }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 28)
+            .padding(.top, 8)
+            .padding(.bottom, 110)
+        }
+        .scrollEdgeEffectStyle(.soft, for: .all)
+        .overlay { if isEmpty { Nothing(takesCalls: calls != nil) } }
+        .overlay(alignment: .bottom) {
+            if session.phase != .connected { HostLine(session: session) }
+        }
+        .containerBackground(.regularMaterial, for: .window)
+        .task {
+            guard calls != nil else { return }
+            while !Task.isCancelled {
+                await here.look()
+                try? await Task.sleep(for: .seconds(3))
+            }
+        }
+        .onChange(of: wanted, initial: true) { stills.want(wanted) }
+        .onChange(of: activity) { if activity == .key { stills.want(wanted) } }
+        .onDisappear(perform: stills.rest)
+    }
+
+    private func waiting(_ calls: Calls) -> some View {
+        Shelf(title: "Waiting for You", isLarge: true, count: calls.waiting.count) {
+            ForEach(calls.waiting) { asked in
+                let (name, branch) = DevServer.parts(of: asked.project)
+                PageCard(
+                    title: name, branch: branch, detail: asked.host, address: asked.address,
+                    still: asked.address.flatMap { stills.stills[$0] }, question: asked.call.question, isAlone: calls.waiting.count == 1
+                ) { calls.wanted = asked.place }
+            }
+        } note: {
+            if let reason = calls.unannounced { Text(reason) }
+        }
+    }
+
+    private var thisMac: some View {
+        Running(
+            title: Text("This Mac"), servers: pagesHere, stills: stills, open: show,
+            accessory: { AgentLine().buttonStyle(.borderless).foregroundStyle(.secondary) })
+    }
+
+    private var pagesHere: [DevServer] {
+        let called = called(on: nil)
+        return (here.running ?? []).filter { !called.contains($0.port) }
+    }
+
+    /// The ports of the pages somebody asks about, which are shown for that already.
+    private func called(on host: String?) -> Set<UInt16> {
+        Set((calls?.waiting ?? []).filter { $0.host == host }.map(\.call.page.port))
+    }
+
+    private var wanted: [URL] {
+        let called = (calls?.waiting ?? []).compactMap(\.address)
+        let there = session.phase == .connected ? (session.servers.running ?? []).compactMap(\.address) : []
+        return called + (there + (calls == nil ? [] : pagesHere.compactMap(\.address))).filter { !called.contains($0) }
+    }
+
+    private var isEmpty: Bool {
+        session.phase != .connected && calls?.waiting.isEmpty != false && pagesHere.isEmpty && (calls == nil || here.running != nil)
+    }
+}
+
+/// All that runs on one Mac: the pages as they look, and in small what answers without one.
+struct Running<Accessory: View, Note: View>: View {
+    let title: Text
+    let servers: [DevServer]
+    let stills: Stills
+    let open: (UInt16) -> Void
+    @ViewBuilder var accessory: Accessory
+    @ViewBuilder var note: Note
+
+    init(
+        title: Text, servers: [DevServer], stills: Stills, open: @escaping (UInt16) -> Void,
+        @ViewBuilder accessory: () -> Accessory = { EmptyView() }, @ViewBuilder note: () -> Note = { EmptyView() }
+    ) {
+        self.title = title
+        self.servers = servers
+        self.stills = stills
+        self.open = open
+        self.accessory = accessory()
+        self.note = note()
+    }
+
+    private func still(_ server: DevServer) -> Stills.Still? { server.address.flatMap { stills.stills[$0] } }
+
+    var body: some View {
+        let pages = servers.filter { still($0) != .notAPage }
+        let others = servers.filter { still($0) == .notAPage }
+        Shelf(title, isLarge: false, count: pages.count) {
+            ForEach(pages, id: \.port) { server in
+                PageCard(server: server, still: still(server)) { open(server.port) }
+            }
+        } accessory: {
+            accessory
+        } note: {
+            if !others.isEmpty {
+                Tiles {
+                    ForEach(others, id: \.port) { server in
+                        Tile(title: server.name, detail: "localhost:\(server.localPort ?? server.port)", action: { open(server.port) }) {
+                            Image(systemName: "curlybraces").font(.system(size: 17)).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
+            note
+        }
+        .animation(.smooth(duration: 0.35), value: others.count)
+    }
+}
+
+/// Small things in rows, for what has no picture.
+struct Tiles<Content: View>: View {
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 230), spacing: 12)], alignment: .leading, spacing: 12) { content }
+    }
+}
+
+struct Tile<Icon: View>: View {
+    let title: String
+    let detail: String?
+    let action: () -> Void
+    @ViewBuilder let icon: Icon
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                icon.frame(width: 34, height: 34)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(verbatim: title).font(.body).foregroundStyle(.primary)
+                    if let detail { Text(verbatim: detail).font(.caption.monospacedDigit()).foregroundStyle(.secondary) }
+                }
+                .lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .padding(10)
+            .background(.primary.opacity(isHovered ? 0.09 : 0.045), in: .rect(cornerRadius: 16, style: .continuous))
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+        .animation(.smooth(duration: 0.15), value: isHovered)
+        .help(title)
+    }
+}
+
+/// A heading and what is under it, in as many columns as do it justice.
+struct Shelf<Cards: View, Accessory: View, Note: View>: View {
+    let title: Text
+    let isLarge: Bool
+    let count: Int
+    let cards: Cards
+    let accessory: Accessory
+    let note: Note
+    @State private var width: CGFloat = 0
+
+    init(
+        title: LocalizedStringKey, isLarge: Bool, count: Int, @ViewBuilder cards: () -> Cards,
+        @ViewBuilder accessory: () -> Accessory = { EmptyView() }, @ViewBuilder note: () -> Note = { EmptyView() }
+    ) {
+        self.init(Text(title), isLarge: isLarge, count: count, cards: cards, accessory: accessory, note: note)
+    }
+
+    init(
+        _ title: Text, isLarge: Bool, count: Int, @ViewBuilder cards: () -> Cards,
+        @ViewBuilder accessory: () -> Accessory = { EmptyView() }, @ViewBuilder note: () -> Note = { EmptyView() }
+    ) {
+        self.title = title
+        self.isLarge = isLarge
+        self.count = count
+        self.cards = cards()
+        self.accessory = accessory()
+        self.note = note()
+    }
+
+    private var columns: [GridItem] {
+        let fit = max(1, Int((width + 24) / ((isLarge ? 420 : 270) + 24)))
+        // Few of them are larger.
+        let used = min(fit, max(count, isLarge ? 1 : 2))
+        return Array(repeating: GridItem(.flexible(), spacing: 24, alignment: .top), count: used)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(alignment: .firstTextBaseline) {
+                title.font(.title2.weight(.semibold))
+                Spacer()
+                accessory
+            }
+            if count > 0 { LazyVGrid(columns: columns, alignment: .leading, spacing: 28) { cards } }
+            note.font(.callout).foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+    }
+}
+
+/// One page, as it looks, with its name under it.
+struct PageCard: View {
+    let title: String
+    let branch: String?
+    let detail: String?
+    let address: URL?
+    let still: Stills.Still?
+    var question: String?
+    /// It has the window's width to itself, and shows the upper part of the page.
+    var isAlone = false
+    let open: () -> Void
+    /// Where it is found on this Mac, when that is not plain.
+    var note: Text?
+
+    @State private var isHovered = false
+    @Environment(\.openURL) private var openURL
+
+    private static let radius: CGFloat = 18
+    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: Self.radius, style: .continuous) }
+
+    var body: some View {
+        Button(action: open) {
+            VStack(alignment: .leading, spacing: 12) {
+                picture
+                caption
+            }
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .overlay(alignment: .topTrailing) {
+            if isHovered, let address {
+                Button("Open in Browser", systemImage: "safari") { openURL(address) }
+                    .labelStyle(.iconOnly)
+                    .font(.system(size: 15))
+                    .frame(width: 34, height: 34)
+                    .contentShape(.circle)
+                    .buttonStyle(.plain)
+                    .glassEffect(.regular.interactive(), in: .circle)
+                    .padding(10)
+                    .help(address.absoluteString)
+                    .transition(.opacity)
+            }
+        }
+        .help(note ?? Text(verbatim: address?.absoluteString ?? ""))
+        .onHover { isHovered = $0 }
+        .animation(.smooth(duration: 0.2), value: isHovered)
+        .contextMenu {
+            if let address {
+                Button("Open in Browser") { openURL(address) }
+                Button("Copy Address") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(address.absoluteString, forType: .string)
+                }
+            }
+        }
+    }
+
+    private var picture: some View {
+        Color.clear
+            .aspectRatio(isAlone ? 2.2 : Stills.size.width / Stills.size.height, contentMode: .fit)
+            .overlay(alignment: .top) {
+                if case .picture(let picture) = still {
+                    Image(nsImage: picture)
+                        .resizable()
+                        .aspectRatio(contentMode: .fill)
+                        .transition(.opacity)
+                } else {
+                    Rectangle()
+                        .fill(.background)
+                        .overlay {
+                            Text(verbatim: address.map { "\($0.host() ?? ""):\($0.port ?? 80)" } ?? "")
+                                .font(.title3.monospacedDigit())
+                                .foregroundStyle(.tertiary)
+                        }
+                }
+            }
+            .animation(.smooth(duration: 0.35), value: still)
+            .clipShape(shape)
+            .overlay { shape.strokeBorder(.primary.opacity(0.1), lineWidth: 0.5) }
+            .overlay(alignment: .bottomLeading) { if let question { asking(question) } }
+            .background {
+                // Lit from behind by whoever is asking.
+                if question != nil {
+                    shape.fill(Color.call).padding(6).blur(radius: 26).opacity(isHovered ? 0.6 : 0.42)
+                }
+            }
+            .shadow(color: .black.opacity(isHovered ? 0.2 : 0.1), radius: isHovered ? 20 : 12, y: isHovered ? 10 : 5)
+            .scaleEffect(isHovered ? 1.012 : 1)
+    }
+
+    private func asking(_ question: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Circle().fill(Color.call).frame(width: 9, height: 9)
+            Text(question)
+                .font(.title3.weight(.semibold))
+                .lineLimit(2)
+                .multilineTextAlignment(.leading)
+        }
+        .padding(.horizontal, 18)
+        .padding(.vertical, 12)
+        .glassEffect(.regular, in: .rect(cornerRadius: 22))
+        .padding(14)
+    }
+
+    private var caption: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(title).font(.headline).lineLimit(1)
+            if let branch {
+                Text("\(Image(systemName: "arrow.triangle.branch")) \(branch)")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            Spacer(minLength: 0)
+            if let detail {
+                Text(verbatim: detail)
+                    .font(.subheadline.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(.horizontal, 4)
+    }
+}
+
+extension PageCard {
+    init(server: DevServer, still: Stills.Still?, open: @escaping () -> Void) {
+        self.init(
+            title: server.name, branch: server.branch, detail: String(server.port), address: server.address, still: still, open: open)
+        if let address = server.address?.absoluteString {
+            if server.localPort != server.port { note = Text("\(address), because port \(String(server.port)) is in use on this Mac") }
+        } else {
+            note = Text("This Mac has no free port for it")
+        }
+    }
+}
+
+/// What makes an agent call: a line to give it. Works on this Mac with nothing to connect to.
+struct AgentLine: View {
+    @State private var copied = false
+
+    static let line = String(localized: "When something is ready for me to try, run `yonda call --help`, then call me and wait.")
+
+    var body: some View {
+        Button {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(Self.line, forType: .string)
+            copied = true
+            Task {
+                try? await Task.sleep(for: .seconds(2))
+                copied = false
+            }
+        } label: {
+            Label(copied ? "Copied" : "Copy the Line for Your Agent", systemImage: copied ? "checkmark" : "doc.on.doc")
+                .contentTransition(.symbolEffect(.replace))
+        }
+        .help(Self.line)
+    }
+}
+
+/// Nothing runs, and nobody asks.
+private struct Nothing: View {
+    let takesCalls: Bool
+
+    var body: some View {
+        VStack(spacing: 22) {
+            MarkView().frame(height: 84)
+            VStack(spacing: 6) {
+                Text("Nothing Is Running").font(.title2.weight(.semibold))
+                Text(takesCalls ? "A page an agent serves on this Mac appears here." : "Connect to a Mac to see what is running there.")
+                    .foregroundStyle(.secondary)
+            }
+            if takesCalls { AgentLine().buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.large) }
+        }
+        .multilineTextAlignment(.center)
+        .padding(.bottom, 60)
+    }
+}

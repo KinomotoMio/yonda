@@ -277,6 +277,12 @@ public final class Session {
         shownServer = port
     }
 
+    /// Shows neither a page nor a window, and stays connected.
+    func leave() {
+        if openWindow != nil || opening != nil { closeWindow() }
+        shownServer = nil
+    }
+
     func opened(window: UInt32, size: CGSize) {
         viewer = nextViewerState(state: viewer, event: .opened(window: window))
         pictureSize = size

@@ -88,6 +88,15 @@ final class LivePage: NSObject {
         if self.colours != colours { self.colours = colours }
     }
 
+    /// What the person sees of it now, small.
+    func still() async -> NSImage? {
+        let small = WKSnapshotConfiguration()
+        small.rect = view.open
+        small.snapshotWidth = 960
+        guard view.web.url != nil, problem == nil, !view.open.isEmpty else { return nil }
+        return try? await view.web.takeSnapshot(configuration: small)
+    }
+
     /// Looks again at how tall the page is. A page may grow at any time.
     func measure() async {
         await look()

@@ -1,25 +1,25 @@
 import SwiftUI
 
 /// Both macOS viewers use one window and command set. The enclosing app
-/// owns the session and can add controls below the list of windows.
-package struct ViewerWindow<Footer: View>: Scene {
+/// owns the session and can add a control to the toolbar.
+package struct ViewerWindow<Accessory: View>: Scene {
     private let id: String
     private let session: Session
     private let calls: Calls?
-    private let footer: Footer
+    private let accessory: Accessory
 
-    /// `calls` are listed above the windows, by an app that is told of them.
-    package init(id: String, session: Session, calls: Calls? = nil, @ViewBuilder sidebarFooter: () -> Footer = { EmptyView() }) {
+    /// `calls` come first in the window of an app that is told of them.
+    package init(id: String, session: Session, calls: Calls? = nil, @ViewBuilder accessory: () -> Accessory = { EmptyView() }) {
         self.id = id
         self.session = session
         self.calls = calls
-        self.footer = sidebarFooter()
+        self.accessory = accessory()
     }
 
     package var body: some Scene {
         Window("Yonda", id: id) {
-            ViewerView(session: session, calls: calls) { footer }
-                .frame(minWidth: 760, minHeight: 480)
+            ViewerView(session: session, calls: calls) { accessory }
+                .frame(minWidth: 640, minHeight: 440)
         }
         .defaultSize(width: 1180, height: 760)
         .commands { ViewerCommands(session: session) }

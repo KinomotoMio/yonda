@@ -1,0 +1,107 @@
+import AppKit
+import Foundation
+import Network
+import Testing
+import YondaCore
+import YondaSupport
+@testable import YondaViewerKit
+
+/// Answers every request by its path, on a port of its own.
+private final class SmallServer: Sendable {
+    private let listener: NWListener
+
+    init() async throws {
+        let listener = try NWListener(using: .tcp, on: .any)
+        self.listener = listener
+        listener.newConnectionHandler = { connection in
+            connection.start(queue: .global())
+            connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { data, _, _, _ in
+                let path = data.flatMap { String(data: $0, encoding: .utf8) }?.split(separator: " ").dropFirst().first ?? ""
+                let (status, type, body) =
+                    switch path {
+                    case "/": ("200 OK", "text/html", "<body style='margin:0;background:#0a0'>")
+                    case "/api": ("200 OK", "application/json", "{}")
+                    default: ("404 Not Found", "text/html", "<h1>nothing</h1>")
+                    }
+                let answer = "HTTP/1.1 \(status)\r\nContent-Type: \(type)\r\nContent-Length: \(body.utf8.count)\r\nConnection: close\r\n\r\n\(body)"
+                connection.send(content: Data(answer.utf8), completion: .contentProcessed { _ in connection.cancel() })
+            }
+        }
+        await withCheckedContinuation { (ready: CheckedContinuation<Void, Never>) in
+            listener.stateUpdateHandler = { if case .ready = $0 { ready.resume() } }
+            listener.start(queue: .global())
+        }
+        listener.stateUpdateHandler = nil
+    }
+
+    deinit { listener.cancel() }
+
+    func address(_ path: String) throws -> URL {
+        let port = try #require(listener.port).rawValue
+        return try #require(URL(string: "http://localhost:\(port)\(path)"))
+    }
+}
+
+@MainActor
+@Suite struct HomeTests {
+    private func until(_ done: () -> Bool) async throws {
+        for _ in 0..<400 {
+            if done() { return }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        Issue.record("waited ten seconds")
+    }
+
+    @Test func aPageIsToldFromWhatHasNone() async throws {
+        let server = try await SmallServer()
+        let (page, api, gone) = (try server.address("/"), try server.address("/api"), try server.address("/gone"))
+        let stills = Stills()
+        stills.want([page, api, gone])
+        try await until { stills.stills.count == 3 }
+        #expect(stills.stills[api] == .notAPage)
+        #expect(stills.stills[gone] == .notAPage)
+        guard case .picture(let picture) = stills.stills[page] else { Issue.record("no picture of the page"); return }
+        let pixels = try #require(picture.tiffRepresentation.flatMap(NSBitmapImageRep.init(data:)))
+        let colour = try #require(pixels.colorAt(x: pixels.pixelsWide / 2, y: pixels.pixelsHigh / 2)?.usingColorSpace(.sRGB))
+        #expect(colour.greenComponent > 0.5 && colour.redComponent < 0.3)
+    }
+
+    @Test func aPageIsLoadedOnceAndNeverAfterThePersonHasBeenThere() async throws {
+        let (one, two) = (URL(string: "http://localhost:1")!, URL(string: "http://localhost:2")!)
+        var loaded: [URL] = []
+        let stills = Stills { page in
+            loaded.append(page)
+            return .notAPage
+        }
+        stills.want([one, two])
+        try await until { loaded.count == 2 }
+        // The window looks again whenever anything changes. That alone loads nothing.
+        stills.want([one, two])
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(loaded == [one, two])
+        stills.want([one, two], age: 0)
+        try await until { loaded.count == 4 }
+
+        let left = NSImage(size: NSSize(width: 4, height: 4))
+        await stills.keep(one) { left }
+        stills.want([one, two], age: 0)
+        try await until { loaded.count == 5 }
+        #expect(loaded.last == two)
+        #expect(stills.stills[one] == .picture(left))
+    }
+
+    @Test func aProjectIsNamedWithoutItsBranch() {
+        let there = DevServer(project: "shop · agent/new-sidebar", process: "node", port: 5174, localPort: 5174)
+        #expect(there.name == "shop" && there.branch == "agent/new-sidebar")
+        let plain = DevServer(project: nil, process: "ruby", port: 4000, localPort: nil)
+        #expect(plain.name == "ruby" && plain.branch == nil && plain.address == nil)
+    }
+
+    @Test func leavingAPageKeepsTheConnection() {
+        let session = Session(arguments: Arguments(["--host", "studio"]), servers: HostServers(), clipboard: SharedClipboard())
+        session.show(server: 5173)
+        #expect(session.shownServer == 5173)
+        session.leave()
+        #expect(session.shownServer == nil)
+    }
+}

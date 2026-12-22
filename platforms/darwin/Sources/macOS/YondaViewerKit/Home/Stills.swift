@@ -1,0 +1,131 @@
+import AppKit
+import Observation
+import WebKit
+import YondaCore
+
+/// Small pictures of the pages that are running, for the person to choose from.
+///
+/// A page is loaded to be photographed, one at a time and out of sight, signed in to nothing
+/// and with no sound: when it is new here, and when the person comes back to the window after
+/// a while. A page the person has been in is kept as they left it instead.
+@MainActor
+@Observable
+final class Stills {
+    enum Still: Equatable {
+        case picture(NSImage)
+        /// Something answers there, and it is not a page: an API, or an error.
+        case notAPage
+    }
+
+    private(set) var stills: [URL: Still] = [:]
+    /// The pages the person has been in.
+    @ObservationIgnored private var visited: Set<URL> = []
+    @ObservationIgnored private let photograph: @MainActor (URL) async -> Still?
+    @ObservationIgnored private var taken: [URL: Date] = [:]
+    @ObservationIgnored private var wanted: [URL] = []
+    @ObservationIgnored private var work: Task<Void, Never>?
+
+    static let size = CGSize(width: 1280, height: 800)
+
+    init(photograph: @escaping @MainActor (URL) async -> Still? = { await Photographer().still(of: $0) }) {
+        self.photograph = photograph
+    }
+
+    /// Sees to it that there is a picture of each, no older than `age`.
+    func want(_ pages: [URL], age: TimeInterval = 60) {
+        wanted = pages.filter { page in
+            !visited.contains(page) && taken[page].map { -$0.timeIntervalSinceNow > age } ?? true
+        }
+        guard work == nil, !wanted.isEmpty else { return }
+        work = Task { [weak self] in
+            while let self, let page = self.wanted.first, !Task.isCancelled {
+                self.wanted.removeFirst()
+                self.taken[page] = .now
+                if let still = await self.photograph(page), !self.visited.contains(page) { self.stills[page] = still }
+            }
+            self?.work = nil
+        }
+    }
+
+    func rest() { wanted = [] }
+
+    /// The person leaves `page`, and `picture` is how it looks then.
+    func keep(_ page: URL, picture: () async -> NSImage?) async {
+        visited.insert(page)
+        if let picture = await picture() { stills[page] = .picture(picture) }
+    }
+}
+
+/// Loads one page and takes its picture.
+@MainActor
+private final class Photographer: NSObject, WKNavigationDelegate {
+    private let web: WKWebView
+    private var ended: CheckedContinuation<Bool, Never>?
+    private var isAPage = true
+
+    override init() {
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .nonPersistent()
+        configuration.mediaTypesRequiringUserActionForPlayback = .all
+        web = WKWebView(frame: CGRect(origin: .zero, size: Stills.size), configuration: configuration)
+        super.init()
+        web.navigationDelegate = self
+        web.appearance = NSApp?.effectiveAppearance
+    }
+
+    /// Nil when nothing answered in time, which may be different the next time.
+    func still(of page: URL) async -> Stills.Still? {
+        let limit = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(8))
+            self?.end(false)
+        }
+        defer {
+            limit.cancel()
+            web.stopLoading()
+        }
+        let loaded = await withCheckedContinuation { ended in
+            self.ended = ended
+            web.load(URLRequest(url: page, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 8))
+        }
+        guard isAPage else { return .notAPage }
+        guard loaded else { return nil }
+        // Most pages draw themselves only after they have loaded.
+        try? await Task.sleep(for: .milliseconds(700))
+        let small = WKSnapshotConfiguration()
+        small.snapshotWidth = 960
+        return (try? await web.takeSnapshot(configuration: small)).map { .picture($0) }
+    }
+
+    private func end(_ loaded: Bool) {
+        ended?.resume(returning: loaded)
+        ended = nil
+    }
+
+    func webView(_ web: WKWebView, decidePolicyFor response: WKNavigationResponse) async -> WKNavigationResponsePolicy {
+        guard response.isForMainFrame else { return .allow }
+        let status = (response.response as? HTTPURLResponse)?.statusCode ?? 200
+        isAPage = response.response.mimeType == "text/html" && status < 400
+        return isAPage ? .allow : .cancel
+    }
+
+    func webView(_ web: WKWebView, didFinish navigation: WKNavigation!) { end(true) }
+    func webView(_ web: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) { end(false) }
+    func webView(_ web: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) { end(false) }
+}
+
+/// What is running on this Mac, looked at while the person has it before them.
+@MainActor
+@Observable
+final class ServersHere {
+    /// Nil until it has been looked at, which may find nothing.
+    private(set) var running: [DevServer]?
+    @ObservationIgnored private let list: @Sendable () -> [DevServer]
+
+    init(list: @escaping @Sendable () -> [DevServer] = { serversHere() }) { self.list = list }
+
+    func look() async {
+        let list = list
+        let found = await Task.detached { list() }.value
+        if found != running { running = found }
+    }
+}

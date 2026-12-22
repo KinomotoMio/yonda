@@ -28,12 +28,10 @@
 "To be notified of calls, move Yonda into the Applications folder" = "要收到呼叫的通知，请把 Yonda 移到“应用程序”文件夹";
 "To be notified of calls, allow Yonda in System Settings, under Notifications" = "要收到呼叫的通知，请在“系统设置 › 通知”里允许 Yonda";
 "When something is ready for me to try, run `yonda call --help`, then call me and wait." = "做好了能试的东西，先运行 `yonda call --help` 看用法，然后叫我，等我回应。";
-"Agents on this Mac can call you as you are. Tell yours how:" = "这台 Mac 上的 Agent 现在就能叫你。把方法告诉它：";
 "Copy the Line for Your Agent" = "拷贝给 Agent 的那句话";
 "Copied" = "已拷贝";
 
 /* Pages */
-"Running" = "正在运行";
 "Running on %@" = "%@ 上正在运行";
 "Nothing" = "没有";
 "Looking…" = "正在查看…";
@@ -63,9 +61,6 @@
 /* Connecting */
 "Yonda" = "Yonda";
 "Mac" = "Mac";
-"Where is the work running?" = "活儿在哪台 Mac 上跑？";
-"Go to that Mac by the name you use with ssh." = "填你用 ssh 连它时的名字。";
-"name or user@address" = "名字或用户@地址";
 "Connect" = "连接";
 "Cancel" = "取消";
 "Connection" = "连接";
@@ -73,25 +68,15 @@
 "Stop Connecting" = "停止连接";
 "Disconnect" = "断开连接";
 "Disconnect from %@" = "断开与 %@ 的连接";
-"Recent" = "最近";
-"Macs you connect to are kept here." = "连过的 Mac 会留在这里。";
 "Remove from Recents" = "从最近中移除";
-"Choose a page that is running there, in the sidebar." = "在边栏里选一个正在运行的页面。";
-"Choose a page that is running there, or one of its windows, in the sidebar." = "在边栏里选一个正在运行的页面，或一个窗口。";
 "The other Mac cannot be reached right now." = "现在连不上另一台 Mac。";
 "The connection was lost." = "连接断了。";
 
 /* Windows of the other Mac */
-"Windows" = "窗口";
-"Desktop" = "桌面";
-"Displays" = "显示器";
-"Everything on %@" = "%@ 上的全部内容";
 "Its windows are not connected." = "没有连上它的窗口。";
 "Opening…" = "正在打开…";
 "Dismiss" = "关闭";
-"Stop Viewing" = "停止查看";
 "Stop Viewing Window" = "停止查看窗口";
-"Stop viewing this window. It stays open on %@." = "停止查看这个窗口。它在 %@ 上仍然开着。";
 "Refresh Windows" = "刷新窗口列表";
 "Text" = "文字";
 "Text Bar" = "文字栏";
@@ -152,3 +137,14 @@
 "Stop Sharing" = "停止共享";
 "Open Yonda" = "打开 Yonda";
 "Quit Yonda" = "退出 Yonda";
+
+/* All that is running */
+"All That Is Running" = "正在运行的一切";
+"Back to all that is running" = "回到正在运行的一切";
+"this Mac" = "这台 Mac";
+"Windows on %@" = "%@ 上的窗口";
+"Nothing Is Running" = "现在没有东西在跑";
+"A page an agent serves on this Mac appears here." = "Agent 在这台 Mac 上跑起来的页面，会出现在这里。";
+"Connect to a Mac to see what is running there." = "连上一台 Mac，看看那边在跑什么。";
+"Connect to Another Mac" = "连接另一台 Mac";
+"name or user@address, as for ssh" = "名字或用户@地址，和 ssh 一样填";

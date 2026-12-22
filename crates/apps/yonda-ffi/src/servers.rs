@@ -40,6 +40,24 @@ pub trait ServerObserver: Send + Sync {
     fn ended(&self, problem: Option<String>);
 }
 
+/// What is running on this machine that a person would want to look at: what a client of it
+/// would be offered. Looks at every process, so not on a thread that draws. Empty on a
+/// platform that cannot list its ports yet.
+#[uniffi::export]
+pub fn servers_here() -> Vec<DevServer> {
+    #[cfg(unix)]
+    let ports = yonda_unix::ports::watcher(false).map(|mut watcher| watcher.current_ports());
+    #[cfg(not(unix))]
+    let ports: Option<Vec<yonda_protocol::ListeningPort>> = None;
+    let here = |port: yonda_protocol::ListeningPort| DevServer {
+        project: port.project,
+        process: port.process,
+        port: port.port,
+        local_port: Some(port.port),
+    };
+    ports.unwrap_or_default().into_iter().map(here).collect()
+}
+
 #[derive(uniffi::Object)]
 pub struct ServerMirror {
     #[cfg(unix)]

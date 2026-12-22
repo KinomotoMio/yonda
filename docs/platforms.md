@@ -45,10 +45,10 @@ viewer on the client machine.
 The [Swift package](../platforms/darwin/Package.swift) composes the three native products.
 Both viewers use [`ViewerWindow`](../platforms/darwin/Sources/macOS/YondaViewerKit/ViewerWindow.swift)
 for their window and menu commands and [`ViewerView`](../platforms/darwin/Sources/macOS/YondaViewerKit/ViewerView.swift)
-for the sidebar and content.
-The full app supplies its sharing footer through a view builder. The standalone
+for what is running and what is chosen from it.
+The full app supplies its sharing button through a view builder. The standalone
 viewer leaves it empty. [`YondaHostUI`](../platforms/darwin/Sources/macOS/YondaHostUI/Sharing.swift)
-provides the settings, permission prompts, footer and menu to the full app.
+provides the settings, permission prompts, button and menu to the full app.
 The terminal host has no dependency on these controls. Both host products use
 the same window provider and Rust server. The app manages them through
 `HostService` and the terminal program uses `HostCommand`.

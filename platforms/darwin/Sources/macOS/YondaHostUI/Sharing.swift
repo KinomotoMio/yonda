@@ -82,8 +82,8 @@ private struct PermissionRow: View {
     }
 }
 
-/// The bottom of the sidebar: whether this Mac is shared, and the way to the switch.
-package struct SharingFooter: View {
+/// In the toolbar: whether this Mac is shared, and the way to the switch.
+package struct SharingButton: View {
     private let sharing: HostService
 
     package init(sharing: HostService) {
@@ -96,23 +96,13 @@ package struct SharingFooter: View {
 
     package var body: some View {
         SettingsLink {
-            HStack(spacing: 8) {
-                if needsAttention {
-                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.yellow)
-                }
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("This Mac")
-                    Text(needsAttention ? "Sharing needs permission" : sharing.isSharing ? "Sharing its windows" : "Not shared")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                Spacer(minLength: 0)
+            if needsAttention {
+                Label("Sharing needs permission", systemImage: "exclamationmark.triangle").labelStyle(.titleAndIcon)
+            } else {
+                Label(sharing.isSharing ? "Sharing its windows" : "Not shared", systemImage: sharing.isSharing ? "rectangle.inset.filled.on.rectangle" : "rectangle.on.rectangle")
+                    .labelStyle(.iconOnly)
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
-            .contentShape(.rect)
         }
-        .buttonStyle(.plain)
         .help("Choose whether other devices can see this Mac’s windows")
     }
 }

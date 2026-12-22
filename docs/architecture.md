@@ -488,7 +488,7 @@ capture still needs a manual check with permission to record the screen.
   different in another engine. macOS refuses notifications to an app without a developer's
   signature unless the app itself is in an Applications folder; a link there, which is
   what the installer makes, is not enough. The app then says why, and shows calls in its
-  menu bar item and sidebar.
+  menu bar item and window.
 - **Controls.** The app offers automatic or custom picture settings. Strategy
   selection, record export, port mirroring and file drop use the CLI.
   Agents can invoke the CLI directly. There is no MCP server.

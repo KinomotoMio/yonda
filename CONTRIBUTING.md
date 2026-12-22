@@ -32,12 +32,12 @@ it. The following entry points work for a contributor or a coding agent.
 
 | Change | Start here | First check |
 |---|---|---|
-| Viewer sidebar or toolbar in both apps | [ViewerView.swift](platforms/darwin/Sources/macOS/YondaViewerKit/ViewerView.swift) | Build the full app and standalone viewer. Compare both windows. |
+| Viewer window or toolbar in both apps | [ViewerView.swift](platforms/darwin/Sources/macOS/YondaViewerKit/ViewerView.swift) and [Home](platforms/darwin/Sources/macOS/YondaViewerKit/Home) | Build the full app and standalone viewer. Compare both windows, with something running and with nothing. |
 | Yonda's colour, mark or icon | [Look.swift](platforms/darwin/Sources/macOS/YondaViewerKit/Look.swift) and [Yonda.icon](platforms/darwin/Icon/Yonda.icon) | The colour means that something needs the person: use it for nothing else. Look at both appearances, and at the icon at 16 points. |
-| Window size or menu commands in both viewers | [ViewerWindow.swift](platforms/darwin/Sources/macOS/YondaViewerKit/ViewerWindow.swift) | Check the default size, menu shortcuts and full app sharing footer. |
+| Window size or menu commands in both viewers | [ViewerWindow.swift](platforms/darwin/Sources/macOS/YondaViewerKit/ViewerWindow.swift) | Check the default size, menu shortcuts and full app sharing button. |
 | Connection attempts or window selection | [ViewerState](crates/core/yonda-client/src/viewer.rs) and [Session](platforms/darwin/Sources/macOS/YondaViewerKit/Session.swift) | Run `cargo test -p yonda-client viewer` and the Swift `SessionTests`. Include a cancelled attempt and a pending replacement. |
 | Viewer quality or resize behavior | [Pixel limits and rates](crates/core/yonda-client/src/picture.rs) and [ViewingSettings](platforms/darwin/Sources/macOS/YondaViewerKit/ViewingSettings.swift) | Run `cargo test -p yonda-client picture` and the Swift `PictureTests`. Cover saved settings and a host that sends a smaller picture. |
-| Sharing controls in the full app | [Sharing.swift](platforms/darwin/Sources/macOS/YondaHostUI/Sharing.swift) | Check the settings, sidebar footer and menu while sharing is on and off. |
+| Sharing controls in the full app | [Sharing.swift](platforms/darwin/Sources/macOS/YondaHostUI/Sharing.swift) | Check the settings, toolbar button and menu while sharing is on and off. |
 | Window discovery on the host | [ScreenWindowProvider.swift](platforms/darwin/Sources/macOS/YondaHostKit/ScreenWindowProvider.swift) | Check the list with both host products. Record the permissions and Spaces used. |
 | Window checks from the CLI | [window_commands.rs](crates/apps/yonda-cli/src/window_commands.rs) | Run the probe without opening a viewer. Frame counts confirm receipt only. |
 | Stream metrics and their presentation | [Record measures](crates/core/yonda-protocol/src/record/digest.rs) and [CLI output](crates/apps/yonda-cli/src/record_commands.rs) | Compare summaries of the same saved record before and after the change. |

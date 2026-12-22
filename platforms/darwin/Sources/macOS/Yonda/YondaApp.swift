@@ -36,7 +36,7 @@ struct YondaApp: App {
 
     var body: some Scene {
         ViewerWindow(id: windowID, session: delegate.session, calls: delegate.calls) {
-            SharingFooter(sharing: delegate.sharing)
+            SharingButton(sharing: delegate.sharing)
         }
         .defaultLaunchBehavior(isCalled ? .suppressed : .automatic)
 

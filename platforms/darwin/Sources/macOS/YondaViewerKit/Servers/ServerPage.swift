@@ -12,7 +12,12 @@ struct ServerPage: View {
     var body: some View {
         PageArea(page: page, absence: absence)
             .task(id: server?.address) {
-                if let address = server?.address { page.show(address) } else { page.left() }
+                guard let address = server?.address else { return page.left() }
+                page.show(address)
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .seconds(1))
+                    await page.measure()
+                }
             }
     }
 
