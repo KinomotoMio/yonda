@@ -213,6 +213,13 @@ private struct Reply: View {
 
     private var question: some View {
         VStack(alignment: .leading, spacing: 6) {
+            if let caller = asked.caller {
+                Text(caller)
+                    .font(.callout)
+                    .foregroundStyle(.primary.opacity(0.75))
+                    .lineLimit(1)
+                    .padding(.bottom, -3)
+            }
             Text(asked.call.question)
                 .font(.title3.weight(.semibold))
                 .textSelection(.enabled)
@@ -350,12 +357,14 @@ private struct Reply: View {
     private var outcomeText: LocalizedStringKey {
         switch asked.state {
         case .waiting: ""
-        case .answered: "Sent. The agent has not read it yet."
-        case .taken: "The agent has your answer. If it calls about this page again, the question appears here."
-        case .withdrawn: "The agent took the question back."
-        case .replaced: "The agent asked again."
+        case .answered: "Sent. \(agent) has not read it yet."
+        case .taken: "\(agent) has your answer. If it calls about this page again, the question appears here."
+        case .withdrawn: "\(agent) took the question back."
+        case .replaced: "\(agent) asked again."
         }
     }
+
+    private var agent: String { asked.call.caller?.agent ?? String(localized: "The agent") }
 
     private func send(_ verdict: Verdict) {
         sending = true

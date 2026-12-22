@@ -53,7 +53,8 @@ struct Home: View {
                 let (name, branch) = DevServer.parts(of: asked.project)
                 PageCard(
                     title: name, branch: branch, detail: asked.host, address: asked.address,
-                    still: asked.address.flatMap { stills.stills[$0] }, question: asked.call.question, isAlone: calls.waiting.count == 1
+                    still: asked.address.flatMap { stills.stills[$0] }, question: asked.call.question, caller: asked.caller,
+                    isAlone: calls.waiting.count == 1
                 ) { calls.wanted = asked.place }
             }
         } note: {
@@ -233,6 +234,7 @@ struct PageCard: View {
     let address: URL?
     let still: Stills.Still?
     var question: String?
+    var caller: String?
     /// It has the window's width to itself, and shows the upper part of the page.
     var isAlone = false
     let open: () -> Void
@@ -318,10 +320,18 @@ struct PageCard: View {
     private func asking(_ question: String) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
             Circle().fill(Color.call).frame(width: 9, height: 9)
-            Text(question)
-                .font(.title3.weight(.semibold))
-                .lineLimit(2)
-                .multilineTextAlignment(.leading)
+            VStack(alignment: .leading, spacing: 2) {
+                if let caller {
+                    Text(caller)
+                        .font(.callout)
+                        .foregroundStyle(.primary.opacity(0.75))
+                        .lineLimit(1)
+                }
+                Text(question)
+                    .font(.title3.weight(.semibold))
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+            }
         }
         .padding(.horizontal, 18)
         .padding(.vertical, 12)

@@ -8,7 +8,7 @@
 use std::io;
 
 use yonda_protocol::ListeningPort;
-use yonda_protocol::call::{Answer, Call, Closed, Kept, Page, Verdict};
+use yonda_protocol::call::{Answer, Call, Caller, Closed, Kept, Page, Verdict};
 pub use yonda_protocol::call::{CallState, Standing, standing, state};
 
 /// How long a call is kept after it was made, in seconds: a week, whatever came of it.
@@ -16,6 +16,15 @@ pub const KEPT_FOR: u64 = 7 * 24 * 60 * 60;
 
 /// A question longer than this, in characters, is not read at a glance.
 pub const LONGEST_QUESTION: usize = 280;
+
+/// What an agent says it is working on is cut to this many characters: it is there to be
+/// recognised, not read.
+const LONGEST_TASK: usize = 60;
+
+/// The variable each agent sets for the commands it runs, with the name of the conversation
+/// in it. Codex comes first: it is what another agent hands work to, and may have been started
+/// with that one's variables.
+const AGENTS: [(&str, &str); 2] = [("CODEX_THREAD_ID", "Codex"), ("CLAUDE_CODE_SESSION_ID", "Claude Code")];
 
 /// Where calls are kept on this machine, so that they outlive the programs that make and
 /// answer them.
@@ -76,6 +85,31 @@ fn is_here(name: &str) -> bool {
     matches!(name, "" | "localhost" | "127.0.0.1" | "0.0.0.0" | "[::1]" | "[::]")
 }
 
+/// Who is calling: the agent whose command this is, by the `variable`s it was started with, and
+/// what it says it was asked to do.
+pub fn caller(variable: impl Fn(&str) -> Option<String>, task: Option<&str>) -> Option<Caller> {
+    let agent = AGENTS
+        .iter()
+        .find_map(|(name, agent)| Some((*agent, variable(name).filter(|session| !session.is_empty())?)));
+    let task = task
+        .map(|task| shortened(task, LONGEST_TASK))
+        .filter(|task| !task.is_empty());
+    (agent.is_some() || task.is_some()).then(|| Caller {
+        agent: agent.as_ref().map(|(agent, _)| (*agent).to_string()),
+        task,
+        session: agent.map(|(_, session)| session),
+    })
+}
+
+/// On one line, and with an ellipsis for what is over `longest` characters.
+fn shortened(text: &str, longest: usize) -> String {
+    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    match line.char_indices().nth(longest) {
+        None => line,
+        Some((end, _)) => format!("{}…", line[..end].trim_end()),
+    }
+}
+
 /// The calls kept on this machine.
 pub struct Calls {
     store: Box<dyn CallStore>,
@@ -93,6 +127,7 @@ impl Calls {
         mut page: Page,
         question: &str,
         server: Option<&ListeningPort>,
+        caller: Option<Caller>,
         now: u64,
     ) -> Result<Call, String> {
         let question = question.trim();
@@ -114,6 +149,7 @@ impl Calls {
             page,
             project: server.and_then(|server| server.project.clone()),
             served_from: server.and_then(|server| server.cwd.clone()),
+            caller,
         };
         self.add(&mut call).map_err(|error| error.to_string())?;
         Ok(call)
@@ -312,18 +348,18 @@ mod tests {
     #[test]
     fn a_call_needs_a_question_that_can_be_read_at_a_glance() {
         let calls = calls();
-        assert!(calls.make(page("5173").unwrap(), "  ", None, 1).is_err());
+        assert!(calls.make(page("5173").unwrap(), "  ", None, None, 1).is_err());
         let long = "？".repeat(LONGEST_QUESTION + 1);
-        assert!(calls.make(page("5173").unwrap(), &long, None, 1).is_err());
+        assert!(calls.make(page("5173").unwrap(), &long, None, None, 1).is_err());
         assert!(calls.kept().unwrap().is_empty());
-        assert!(calls.make(page("5173").unwrap(), &long[..3], None, 1).is_ok());
+        assert!(calls.make(page("5173").unwrap(), &long[..3], None, None, 1).is_ok());
     }
 
     #[test]
     fn a_call_knows_whose_page_it_is_about() {
         let from = server(5173, "/work/shop/web", "shop");
         let call = calls()
-            .make(page("5173").unwrap(), " Quick enough? ", Some(&from), 9)
+            .make(page("5173").unwrap(), " Quick enough? ", Some(&from), None, 9)
             .unwrap();
 
         assert_eq!((call.number, call.at, call.question.as_str()), (1, 9, "Quick enough?"));
@@ -333,9 +369,41 @@ mod tests {
     }
 
     #[test]
+    fn a_call_says_which_agent_makes_it_and_what_for() {
+        let only = |set: &'static str| move |name: &str| (name == set).then(|| "a-1".to_string());
+        let codex = caller(only("CODEX_THREAD_ID"), Some(" 把购买按钮\n改得更显眼 ")).unwrap();
+        assert_eq!(codex.agent.as_deref(), Some("Codex"));
+        assert_eq!(codex.task.as_deref(), Some("把购买按钮 改得更显眼"));
+        assert_eq!(codex.session.as_deref(), Some("a-1"));
+        assert_eq!(
+            caller(|_| Some("both".to_string()), None).unwrap().agent.as_deref(),
+            Some("Codex")
+        );
+        assert_eq!(
+            caller(only("CLAUDE_CODE_SESSION_ID"), None).unwrap().agent.as_deref(),
+            Some("Claude Code")
+        );
+
+        assert_eq!(caller(|_| None, None), None);
+        let unknown = caller(|_| Some(String::new()), Some(&"长".repeat(200))).unwrap();
+        assert_eq!((unknown.agent, unknown.session), (None, None));
+        assert_eq!(unknown.task.unwrap().chars().count(), LONGEST_TASK + 1);
+
+        let call = calls()
+            .make(page("5173").unwrap(), "Good?", None, Some(codex.clone()), 1)
+            .unwrap();
+        assert_eq!(call.caller, Some(codex));
+    }
+
+    #[test]
     fn asking_about_the_same_page_again_replaces_the_question() {
         let calls = calls();
-        let ask = |text: &str| calls.make(page(text).unwrap(), "Better?", None, 10).unwrap().number;
+        let ask = |text: &str| {
+            calls
+                .make(page(text).unwrap(), "Better?", None, None, 10)
+                .unwrap()
+                .number
+        };
         let (first, other, second) = (ask("5173/a"), ask("5173/b"), ask("5173/a"));
 
         assert_eq!(state_of(&calls, first), CallState::Replaced { by: second });
@@ -348,7 +416,10 @@ mod tests {
     #[test]
     fn silence_is_never_an_answer_and_the_first_answer_stands() {
         let calls = calls();
-        let number = calls.make(page("5173").unwrap(), "Good?", None, 10).unwrap().number;
+        let number = calls
+            .make(page("5173").unwrap(), "Good?", None, None, 10)
+            .unwrap()
+            .number;
         assert_eq!(state_of(&calls, number), CallState::Waiting);
         assert!(calls.answer(number, &answer(Verdict::Said, Some(" ")), None).is_err());
         assert_eq!(state_of(&calls, number), CallState::Waiting);
@@ -367,7 +438,10 @@ mod tests {
     #[test]
     fn a_withdrawn_call_cannot_be_answered() {
         let calls = calls();
-        let number = calls.make(page("5173").unwrap(), "Good?", None, 10).unwrap().number;
+        let number = calls
+            .make(page("5173").unwrap(), "Good?", None, None, 10)
+            .unwrap()
+            .number;
         calls.withdraw(number).unwrap();
         let refused = calls.answer(number, &answer(Verdict::Good, None), None).unwrap_err();
         assert!(refused.contains("withdrawn"), "{refused}");
@@ -377,7 +451,7 @@ mod tests {
     #[test]
     fn an_answer_given_while_the_call_was_being_closed_still_counts() {
         let kept = Kept {
-            call: calls().make(page("5173").unwrap(), "Good?", None, 10).unwrap(),
+            call: calls().make(page("5173").unwrap(), "Good?", None, None, 10).unwrap(),
             answer: Some(answer(Verdict::Good, None)),
             closed: Some(Closed::Replaced { by: 2 }),
             taken: false,
@@ -388,13 +462,16 @@ mod tests {
     #[test]
     fn calls_are_let_go_after_a_week() {
         let calls = calls();
-        let old = calls.make(page("5173").unwrap(), "Good?", None, 10).unwrap().number;
+        let old = calls
+            .make(page("5173").unwrap(), "Good?", None, None, 10)
+            .unwrap()
+            .number;
         let recent = calls
-            .make(page("3000").unwrap(), "Good?", None, KEPT_FOR)
+            .make(page("3000").unwrap(), "Good?", None, None, KEPT_FOR)
             .unwrap()
             .number;
         let new = calls
-            .make(page("4000").unwrap(), "Good?", None, KEPT_FOR + 11)
+            .make(page("4000").unwrap(), "Good?", None, None, KEPT_FOR + 11)
             .unwrap()
             .number;
 
@@ -405,7 +482,9 @@ mod tests {
     #[test]
     fn a_page_is_the_same_while_the_same_project_serves_it() {
         let then = server(5173, "/work/shop/web", "shop");
-        let call = calls().make(page("5173").unwrap(), "Good?", Some(&then), 1).unwrap();
+        let call = calls()
+            .make(page("5173").unwrap(), "Good?", Some(&then), None, 1)
+            .unwrap();
 
         let mut restarted = then.clone();
         restarted.pid = 2;
@@ -437,7 +516,7 @@ mod tests {
     #[test]
     fn elsewhere_the_calls_that_wait_are_shown_and_what_became_of_the_latest() {
         let calls = calls();
-        let ask = |at: &str| calls.make(page(at).unwrap(), "Good?", None, 1).unwrap().number;
+        let ask = |at: &str| calls.make(page(at).unwrap(), "Good?", None, None, 1).unwrap().number;
         let numbers = || -> Vec<u32> {
             calls
                 .for_elsewhere()

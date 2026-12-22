@@ -15,7 +15,12 @@ public struct CallMenu: View {
         } else {
             Section("Waiting for You") {
                 ForEach(calls.waiting) { asked in
-                    Button(asked.call.question) { calls.wanted = asked.place }
+                    Button {
+                        calls.wanted = asked.place
+                    } label: {
+                        Text(asked.call.question)
+                        Text(asked.caller ?? asked.project)
+                    }
                 }
             }
         }

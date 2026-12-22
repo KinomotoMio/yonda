@@ -234,7 +234,7 @@ Replace the placeholders before running these commands.
 
 | Command | Effect |
 |---|---|
-| `yonda call <page> "<question>"` | For an agent: ask the person to try a page, and wait for the answer. |
+| `yonda call <page> "<question>" --task "<words>"` | For an agent: ask the person to try a page, saying what it was asked to do, and wait for the answer. |
 | `yonda calls` | List the calls of the last week. Add a number to read one and its answer. |
 | `yonda hook` | For an agent's own hooks: tells it of calls, and reminds it to make one when you are away. `yonda hook --help` says how to add it. |
 | `yonda up <host>` | Mirror project ports on the client. Keep it running to follow new servers and reconnect after interruptions. Press Control-C to stop. |

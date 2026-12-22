@@ -20,6 +20,22 @@ pub struct Page {
     pub path: String,
 }
 
+/// Which agent makes a call, and what for. The person may have several at work, and has left
+/// the conversation this one is in.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Caller {
+    /// What people know it as: `Codex`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
+    /// What it was asked to do, in a few words of its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task: Option<String>,
+    /// The conversation it is in, by the name the agent gives its commands and its hooks alike.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<String>,
+}
+
 /// What an agent asks a person to try, and what it wants to know.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -37,6 +53,9 @@ pub struct Call {
     /// has since taken the same port is told apart.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub served_from: Option<String>,
+    /// Who is asking, if known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub caller: Option<Caller>,
 }
 
 /// What the person's answer comes to.
@@ -207,10 +226,12 @@ mod tests {
             },
             project: None,
             served_from: None,
+            caller: None,
         };
         let text = encode(&call);
 
         assert!(!text.contains("project") && text.contains("connectHost"), "{text}");
+        assert!(!text.contains("caller"), "{text}");
         assert_eq!(decode(&text), Some(call));
     }
 

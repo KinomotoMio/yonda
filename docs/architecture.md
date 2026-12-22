@@ -349,10 +349,12 @@ project serves, and not while a call about it waits or soon after one was set as
 agents it is for, Claude Code and Codex, hand a hook the same event and understand the same
 reply. It never keeps an agent from stopping because something went wrong in it.
 
-1. An agent runs `yonda call <page> "<question>"`. The command checks that something
-   listens at the page's port and hands the call to the core
+1. An agent runs `yonda call <page> "<question>" --task "<what it was asked to do>"`. The
+   command checks that something listens at the page's port and hands the call to the core
    ([`Calls`](../crates/core/yonda-host/src/calls.rs)). Any earlier question still
-   waiting about the same page gives way to it.
+   waiting about the same page gives way to it. Which agent it is, and which conversation of
+   its own, the core tells by the variables Codex and Claude Code set for their commands. The
+   person reads the agent and the task above the question.
 2. The call is written under `~/.yonda/calls`, in a directory of its own that only the
    same user can open. No service takes part. The window service listens only while
    windows are shared, and a machine without a desktop can make a call too.

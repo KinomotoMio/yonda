@@ -20,10 +20,11 @@
 "Point at a part of the page (⇧⌘P)" = "指着页面上的一处说（⇧⌘P）";
 "Stop pointing at %@" = "不再指着“%@”";
 "Stop pointing at this" = "不再指着它";
-"Sent. The agent has not read it yet." = "已送出，Agent 还没有读到。";
-"The agent has your answer. If it calls about this page again, the question appears here." = "Agent 收到了。它再为这个页面叫你时，问题会出现在这里。";
-"The agent took the question back." = "Agent 收回了这个问题。";
-"The agent asked again." = "Agent 重新问了一次。";
+"The agent" = "Agent";
+"Sent. %@ has not read it yet." = "已送出，%@ 还没有读到。";
+"%@ has your answer. If it calls about this page again, the question appears here." = "%@ 收到了。它再为这个页面叫你时，问题会出现在这里。";
+"%@ took the question back." = "%@ 收回了这个问题。";
+"%@ asked again." = "%@ 重新问了一次。";
 "Your answer was not sent: %@" = "你的回应没有送出：%@";
 "To be notified of calls, move Yonda into the Applications folder" = "要收到呼叫的通知，请把 Yonda 移到“应用程序”文件夹";
 "To be notified of calls, allow Yonda in System Settings, under Notifications" = "要收到呼叫的通知，请在“系统设置 › 通知”里允许 Yonda";

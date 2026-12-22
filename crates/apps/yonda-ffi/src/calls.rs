@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 pub use yonda_host::calls::{CallState, Standing};
-pub use yonda_protocol::call::{Answer, Call, Page, Pointed, Seen, Verdict};
+pub use yonda_protocol::call::{Answer, Call, Caller, Page, Pointed, Seen, Verdict};
 
 use crate::YondaError;
 
@@ -23,6 +23,14 @@ pub struct Call {
     pub page: Page,
     pub project: Option<String>,
     pub served_from: Option<String>,
+    pub caller: Option<Caller>,
+}
+
+#[uniffi::remote(Record)]
+pub struct Caller {
+    pub agent: Option<String>,
+    pub task: Option<String>,
+    pub session: Option<String>,
 }
 
 #[uniffi::remote(Enum)]

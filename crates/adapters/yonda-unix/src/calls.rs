@@ -200,7 +200,7 @@ mod tests {
         let scratch = Scratch::new("answer");
         assert!(under(&scratch.0).kept().unwrap().is_empty());
         let call = under(&scratch.0)
-            .make(page("5173/a").unwrap(), "Good?", None, 1)
+            .make(page("5173/a").unwrap(), "Good?", None, None, 1)
             .unwrap();
         under(&scratch.0)
             .answer(call.number, &good(), Some(b"a picture"))
@@ -217,7 +217,10 @@ mod tests {
     fn what_is_kept_is_for_this_user_only() {
         let scratch = Scratch::new("mode");
         let calls = under(&scratch.0);
-        let number = calls.make(page("5173").unwrap(), "Good?", None, 1).unwrap().number;
+        let number = calls
+            .make(page("5173").unwrap(), "Good?", None, None, 1)
+            .unwrap()
+            .number;
         calls.answer(number, &good(), Some(b"a picture")).unwrap();
         let directory = scratch.0.join("calls").join(number.to_string());
 
@@ -238,7 +241,7 @@ mod tests {
                 let state = scratch.0.clone();
                 std::thread::spawn(move || {
                     let page = page(&format!("{}", 3000 + at)).unwrap();
-                    under(&state).make(page, "Good?", None, 1).unwrap().number
+                    under(&state).make(page, "Good?", None, None, 1).unwrap().number
                 })
             })
             .collect();
@@ -253,7 +256,10 @@ mod tests {
     fn what_cannot_be_understood_is_passed_over() {
         let scratch = Scratch::new("strange");
         let calls = under(&scratch.0);
-        let number = calls.make(page("5173").unwrap(), "Good?", None, 1).unwrap().number;
+        let number = calls
+            .make(page("5173").unwrap(), "Good?", None, None, 1)
+            .unwrap()
+            .number;
         for strange in ["notes", "77"] {
             fs::create_dir_all(scratch.0.join("calls").join(strange)).unwrap();
         }
@@ -270,7 +276,7 @@ mod tests {
         fs::create_dir_all(&scratch.0).unwrap();
         fs::set_permissions(&scratch.0, fs::Permissions::from_mode(0o500)).unwrap();
         let refused = under(&scratch.0)
-            .make(page("5173").unwrap(), "Good?", None, 1)
+            .make(page("5173").unwrap(), "Good?", None, None, 1)
             .unwrap_err();
         fs::set_permissions(&scratch.0, fs::Permissions::from_mode(0o700)).unwrap();
 

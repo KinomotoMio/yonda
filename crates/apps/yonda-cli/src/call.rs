@@ -7,13 +7,15 @@ use yonda_protocol::call::{Kept, Verdict};
 pub const HELP: &str = "\
 yonda call — ask the person to come and try something you made.
 
-  yonda call <page> \"<question>\"
+  yonda call <page> \"<question>\" --task \"<what you were asked to do>\"
 
 <page> is a port, a port with a path, or the address your dev server printed:
   5173      5173/settings      http://localhost:5173/settings
 
 The person gets a notification. It opens the running page with your question under it. They
 use the page, point at part of it if they like, and answer. The command prints the answer.
+They are not in your conversation then, and may have other agents at work: --task tells them
+in a few words whose question it is, \"Make the Buy button stand out\".
 
 When to call
   Something is ready to be tried, and how it looks or feels decides what you do next.
@@ -27,6 +29,7 @@ Waiting
   No answer is not a yes. Do something else meanwhile, or stop there.
 
 Options
+  --task <words>        What you were asked to do, in a few words, in the person's language
   --at-most <seconds>   Stop waiting after this long. The call stays
   --no-wait             Print the call's number and return
   --json                Print the call and its answer as JSON
@@ -113,6 +116,7 @@ fn summary(state: CallState) -> &'static str {
 pub struct Ask<'a> {
     pub page: &'a str,
     pub question: &'a str,
+    pub task: Option<&'a str>,
     pub wait: bool,
     pub at_most: Option<u64>,
     pub json: bool,
@@ -126,7 +130,7 @@ pub use here::{ask, list, one, withdraw};
 mod here {
     use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-    use yonda_host::calls::{CallState, Calls, page, state};
+    use yonda_host::calls::{CallState, Calls, caller, page, state};
     use yonda_protocol::call::{Kept, encode};
     use yonda_unix::{app, calls, ports};
 
@@ -152,8 +156,9 @@ mod here {
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |since| since.as_secs());
+        let caller = caller(|name| std::env::var(name).ok(), ask.task);
         let call = calls
-            .make(page, ask.question, server, now)
+            .make(page, ask.question, server, caller, now)
             .unwrap_or_else(|problem| fail(&problem, 2));
         if ask.open && !app::wake() {
             warn(
@@ -199,12 +204,14 @@ mod here {
         }
         for kept in kept.iter().filter(|_| !json) {
             let call = &kept.call;
+            let agent = call.caller.as_ref().and_then(|caller| caller.agent.as_ref());
             say(&format!(
-                "{:>4}  {}  {}{}  {}",
+                "{:>4}  {}  {}{}  {}{}",
                 call.number,
                 summary(state(kept)),
                 call.page.port,
                 call.page.path,
+                agent.map(|agent| format!("{agent}: ")).unwrap_or_default(),
                 call.question
             ));
         }
@@ -284,6 +291,7 @@ mod tests {
                 },
                 project: None,
                 served_from: None,
+                caller: None,
             },
             answer,
             closed: None,

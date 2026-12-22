@@ -21,7 +21,7 @@ final class SystemNotices: NSObject, CallNotices, UNUserNotificationCenterDelega
         guard let center else { return }
         let content = UNMutableNotificationContent()
         content.title = asked.project
-        if let host = asked.host { content.subtitle = host }
+        content.subtitle = [asked.caller, asked.host].compactMap(\.self).joined(separator: " · ")
         content.body = asked.call.question
         content.sound = .default
         content.userInfo = ["port": Int(asked.place.port), "host": asked.host ?? ""]

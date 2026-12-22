@@ -117,7 +117,7 @@ private func until(_ done: () -> Bool) async throws {
         observer.connected(hostname: "studio")
 
         let call = Call(
-            number: 1, at: 5, question: "Quick enough?", page: Page(port: 5173, connectHost: "::1", path: "/a"), project: "shop", servedFrom: nil)
+            number: 1, at: 5, question: "Quick enough?", page: Page(port: 5173, connectHost: "::1", path: "/a"), project: "shop", servedFrom: nil, caller: nil)
         func said(_ state: CallState) -> [HostCall] { [HostCall(call: call, state: state, standing: .same, localPort: 15173)] }
         observer.calling(calls: said(.waiting))
         try await until { notices.announced.count == 1 }

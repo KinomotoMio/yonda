@@ -243,7 +243,7 @@ fn run(tokens: &[String]) -> Result<(), UsageError> {
             let args = Arguments::parse(
                 rest,
                 &["--no-wait", "--json", "--no-open", "--help", "-h"],
-                &["--at-most"],
+                &["--task", "--at-most"],
             )?;
             if args.has("--help") || args.has("-h") {
                 say(call::HELP);
@@ -258,6 +258,7 @@ fn run(tokens: &[String]) -> Result<(), UsageError> {
             call::ask(&call::Ask {
                 page,
                 question,
+                task: args.value("--task"),
                 wait: !args.has("--no-wait"),
                 at_most: at_most(&args)?,
                 json: args.has("--json"),

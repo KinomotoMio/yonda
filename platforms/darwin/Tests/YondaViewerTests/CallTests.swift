@@ -17,9 +17,9 @@ private final class Notices: CallNotices {
 private final class State {
     let directory = FileManager.default.temporaryDirectory.appending(path: "yonda-call-tests-\(UUID().uuidString)")
 
-    func call(_ number: UInt32, port: UInt16 = 5173, path: String = "/") throws {
+    func call(_ number: UInt32, port: UInt16 = 5173, path: String = "/", caller: String = "null") throws {
         let text = """
-            {"number":\(number),"at":1800000000,"question":"Quick enough?","page":{"port":\(port),"connectHost":"127.0.0.1","path":"\(path)"},"project":"shop"}
+            {"number":\(number),"at":1800000000,"question":"Quick enough?","page":{"port":\(port),"connectHost":"127.0.0.1","path":"\(path)"},"project":"shop","caller":\(caller)}
             """
         try write(text, as: "call.json", of: number)
     }
@@ -56,6 +56,15 @@ struct CallTests {
         #expect(notices.announced == ["/1", "/2"])
         #expect(notices.takenBack == ["/1"])
         #expect(calls.waiting.map(\.call.number) == [2])
+    }
+
+    @Test func aCallSaysWhoAsksAndWhatForAsFarAsThatIsKnown() async throws {
+        let calls = calls
+        try state.call(1, port: 1)
+        try state.call(2, port: 2, caller: #"{"agent":"Codex","session":"a-1"}"#)
+        try state.call(3, port: 3, caller: #"{"agent":"Codex","task":"Make Buy stand out"}"#)
+        await calls.look()
+        #expect(calls.waiting.map(\.caller) == [nil, "Codex", "Codex · Make Buy stand out"])
     }
 
     @Test func aCallAboutThePageInFrontOfThePersonIsNotAnnounced() async throws {

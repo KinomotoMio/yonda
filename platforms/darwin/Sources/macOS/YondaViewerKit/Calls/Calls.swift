@@ -28,6 +28,11 @@ struct Asked: Equatable, Identifiable, Sendable {
     var place: CallPlace { CallPlace(host: host, port: call.page.port) }
     /// What to call it by, briefly.
     var project: String { call.project ?? "localhost:\(call.page.port)" }
+    /// Who is asking and what for, as far as they said.
+    var caller: String? {
+        let known = [call.caller?.agent, call.caller?.task].compactMap(\.self)
+        return known.isEmpty ? nil : known.joined(separator: " · ")
+    }
 
     /// Where the page is opened on this Mac; nil while there is no way to it.
     var address: URL? {
