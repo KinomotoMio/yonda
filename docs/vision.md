@@ -13,6 +13,10 @@ lines belong to you. You step away as the author of a request. When the
 work needs your judgment, you come back as the first reader of the result.
 Trying what the agent built tells you what to write next.
 
+You should not have to keep checking whether it is time to come back. The agent knows when
+it has something for you to try and a question only you can answer. **The agent calls, and
+answering the call puts you in front of the result.**
+
 ## The moment that matters
 
 A message saying “done” cannot tell you whether the sidebar feels right.
@@ -29,6 +33,9 @@ of that work to the developer to make the next decision.
   setup. For a web app, bring the live page into a local browser. For a
   native app, bring the relevant window. A server can have something worth
   trying even when it has no desktop.
+- **Call only for judgment.** A call has something to try and one question about it. Being
+  done is not a reason to interrupt someone. What the person says goes back to the agent
+  in a form it can act on, and silence is never taken for a yes.
 - **Keep the work running.** Leaving a view should leave the build, the
   conversation and the application running. If the target has changed,
   say so before showing a different result.

@@ -168,6 +168,27 @@ Run the host in the logged-in desktop session. Follow its permission messages,
 restart it after granting access, and leave it running. Press **Control-C** to
 stop. Run only one sharing service per account.
 
+## Let an agent call you
+
+An agent on this Mac can ask you to try what it made. Add a line like this to a prompt, or
+to the instructions your agent reads in every project:
+
+> When something is ready for me to try, run `yonda call --help`, then call me and wait.
+
+You get a notification with the agent's question. It opens the running page. Use it, click
+**Point** to pick the part you mean, and answer. The agent receives your words, a selector
+for what you pointed at, and a picture. When it asks about the page again, the question
+changes in the same window.
+
+- The agent needs `yonda` on its `PATH`. See [Terminal workflows](#terminal-workflows).
+- Keep Yonda itself in `/Applications` or `~/Applications`. macOS refuses notifications to
+  this build anywhere else. Calls also appear in the menu bar and the sidebar.
+- Closing Yonda's windows leaves it in the menu bar, so that you can be called.
+- Calls work for http pages on the Mac you are using. Calls from another Mac are not
+  available yet.
+- No answer is never taken for a yes. An answer is also no proof of who gave it, so do not
+  use it to authorize something that needs one.
+
 ## Terminal workflows
 
 If you followed [Terminal only](#terminal-only), skip this setup. If you
@@ -182,6 +203,8 @@ Replace the placeholders before running these commands.
 
 | Command | Effect |
 |---|---|
+| `yonda call <page> "<question>"` | For an agent: ask the person to try a page, and wait for the answer. |
+| `yonda calls` | List the calls of the last week. Add a number to read one and its answer. |
 | `yonda up <host>` | Mirror project ports on the client. Keep it running to follow new servers and reconnect after interruptions. Press Control-C to stop. |
 | `yonda drop <host> <file>` | Copy a file into `~/.yonda/drops` on the host and put the remote path on the client clipboard. Add `--no-copy` to print it only. |
 | `yonda windows <host>` | List windows and displays available to the viewer. |
