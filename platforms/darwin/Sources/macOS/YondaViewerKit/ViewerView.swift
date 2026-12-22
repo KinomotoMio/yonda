@@ -159,9 +159,12 @@ public struct ViewerView<Accessory: View>: View {
         }
         .hidden(shownPage == nil)
 
-        ToolbarItem {
-            Toggle("Text Bar", systemImage: "keyboard", isOn: $showTextBar)
-                .help("Show the bar for sending text typed on this Mac")
+        ToolbarItemGroup {
+            if session.openWindow != nil {
+                PictureMenu()
+                Toggle("Text Bar", systemImage: "keyboard", isOn: $showTextBar)
+                    .help("Show the bar for sending text typed on this Mac")
+            }
         }
         .hidden(session.openWindow == nil)
 

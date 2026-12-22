@@ -152,9 +152,10 @@ forwarding have separate controls.
   the host gets the finished characters. While you do, the host's own input method
   is set aside. The bar for sending a longer text at once is in the toolbar.
 - Hover over the toolbar info icon for round-trip delay, bitrate, resolution and
-  frame rate. Click to keep the readout open. **Settings → Viewing** offers
-  automatic adaptation or **Custom** limits. A fixed rate can cause stalls on a
-  slower link.
+  frame rate. Click to keep the readout open. The picture's size, frame rate and
+  bitrate are chosen beside it, or in **Settings → Viewing**. Left alone they suit
+  the connection. A bitrate you choose is held, and can cause stalls on a slower
+  link.
 - Each viewer shows one window or display at a time. Resizing a window on the host
   keeps the original stream dimensions. Audio and pointer shape are unavailable.
 - Copy in the host's window and paste here, or the other way round, text or a picture.

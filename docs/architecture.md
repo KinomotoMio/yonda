@@ -210,14 +210,14 @@ of silence starting at 2.5 seconds, and only for a host that has declared
 periodic feedback. An older host can stay quiet on a static picture.
 
 The [picture policy](../crates/core/yonda-client/src/picture.rs) converts
-viewer choices to capture options. Automatic mode requests the available
-pixels at 30 fps and lets the host adapt the bitrate. Custom mode offers
-15, 30 or 60 fps at 1–50 Mbit/s and a choice of fitting the window, full
-size, 1080p or 720p. Only automatic and fit follow a resize. After a change
-of more than 5% along either axis, the viewer asks again if the delivered
-picture reached either previous limit within two pixels or no longer fits
-by more than two pixels. Display scale, saved preferences and the delay
-while a user resizes the window remain native.
+viewer choices to capture options. Size, frame rate and bitrate are chosen
+apart from each other: fitting the window (the default), full size, 1080p or
+720p; at most 60 (the default), 30 or 15 frames a second; and a bitrate left
+to the host (the default) or held at 1–50 Mbit/s. Only fit follows a resize.
+The viewer asks again when the picture would come out more than 5% smaller,
+or more than 5% larger and the host had more to give: the delivered picture
+reached either previous limit within two pixels. Display scale, saved
+preferences and the delay while a user resizes the window remain native.
 
 When a window channel ends, [the client](../crates/core/yonda-client/src/window.rs)
 sends the observer an optional `ConnectionFailure`. A local disconnect has
@@ -388,7 +388,7 @@ uses `steps` for pacing, `none` for QUIC transport and `ltr` for repair.
 On the host, `yonda host pacing` shows the active choices. The commands
 `yonda host pacing <strategy>`, `yonda host transport <strategy>` and
 `yonda host repair <strategy>` apply to running and future streams until the host
-restarts. A viewer's *Custom* rate stays fixed. See
+restarts. A bitrate chosen in a viewer stays fixed. See
 [streaming.md](streaming.md#how-much-is-sent) for how a switch starts a new record.
 
 The build and test scripts describe their own variables.
@@ -489,6 +489,6 @@ capture still needs a manual check with permission to record the screen.
   signature unless the app itself is in an Applications folder; a link there, which is
   what the installer makes, is not enough. The app then says why, and shows calls in its
   menu bar item and window.
-- **Controls.** The app offers automatic or custom picture settings. Strategy
+- **Controls.** The app offers the size, frame rate and bitrate of the picture. Strategy
   selection, record export, port mirroring and file drop use the CLI.
   Agents can invoke the CLI directly. There is no MCP server.

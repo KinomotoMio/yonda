@@ -1,11 +1,7 @@
 import SwiftUI
 
-/// Settings: whether Yonda chooses the picture or the person does, and what they choose.
+/// Settings: what the person chooses of the picture, and what goes with it.
 public struct ViewingSettings: View {
-    @AppStorage(PictureChoice.modeKey) private var mode = PictureMode.automatic
-    @AppStorage(PictureChoice.sizeKey) private var size = PictureSize.fit
-    @AppStorage(PictureChoice.framesKey) private var framesPerSecond = PictureChoice.defaultFrames
-    @AppStorage(PictureChoice.megabitsKey) private var megabits = PictureChoice.defaultMegabits
     @AppStorage("showStreamStats") private var showStats = false
     @AppStorage(SharedClipboard.key) private var sharesClipboard = true
 
@@ -14,29 +10,9 @@ public struct ViewingSettings: View {
     public var body: some View {
         Form {
             Section {
-                Picker("Picture", selection: $mode) {
-                    Text("Automatic").tag(PictureMode.automatic)
-                    Text("Custom").tag(PictureMode.custom)
-                }
-                .pickerStyle(.segmented)
-                if mode == .custom {
-                    Picker("Size", selection: $size) {
-                        ForEach(PictureSize.allCases, id: \.self) { Text($0.title).tag($0) }
-                    }
-                    Picker("Frames a second", selection: $framesPerSecond) {
-                        ForEach(PictureChoice.frameRates, id: \.self) { Text("\($0)").tag($0) }
-                    }
-                    LabeledContent("Bitrate") {
-                        Slider(value: $megabits, in: PictureChoice.megabits, step: 1)
-                        Text("\(Int(megabits)) Mbit/s")
-                            .monospacedDigit()
-                            .frame(width: 76, alignment: .trailing)
-                    }
-                }
+                PicturePickers()
             } footer: {
-                Text(mode == .automatic
-                    ? "Yonda finds what the connection carries and keeps the picture prompt, giving up sharpness and then frames when it has to, and taking them back when it can."
-                    : "The picture holds to this whatever the connection does. On a connection that cannot carry it, it stops and starts instead of adjusting.")
+                Text("Yonda finds what the connection carries and keeps the picture prompt: when it has to, it gives up frames beyond thirty, then sharpness, then more frames, and takes them back when it can. A bitrate you choose is held to whatever the connection does, and one that cannot carry it stops and starts.")
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             Section {

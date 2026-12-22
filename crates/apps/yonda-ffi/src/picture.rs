@@ -11,7 +11,6 @@ pub struct PixelSize {
 
 #[uniffi::remote(Enum)]
 pub enum PicturePreset {
-    Automatic,
     Fit,
     Full,
     Hd1080,
@@ -21,14 +20,13 @@ pub enum PicturePreset {
 #[uniffi::remote(Record)]
 pub struct PictureRate {
     pub frames_per_second: u32,
-    pub megabits: f64,
+    pub megabits: Option<f64>,
 }
 
 #[uniffi::remote(Record)]
 pub struct PictureControls {
     pub frame_rates: Vec<u32>,
-    pub min_megabits: f64,
-    pub max_megabits: f64,
+    pub megabits: Vec<f64>,
     pub default_rate: PictureRate,
 }
 
@@ -48,8 +46,8 @@ pub fn viewer_follows_room(preset: PicturePreset) -> bool {
 }
 
 #[uniffi::export]
-pub fn viewer_capture_options(preset: PicturePreset, room: PixelSize, custom: PictureRate) -> CaptureOptions {
-    preset.options(room, custom).into()
+pub fn viewer_capture_options(preset: PicturePreset, room: PixelSize, rate: PictureRate) -> CaptureOptions {
+    preset.options(room, rate).into()
 }
 
 #[uniffi::export]
