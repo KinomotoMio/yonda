@@ -113,23 +113,27 @@ struct WindowTitle: View {
     }
 }
 
-/// Leaves nothing of the system's between the toolbar's glass and what is behind it. Hiding
-/// the toolbar's background still leaves the veil that a list fades out under, also once
-/// there is no list; an edge that goes on behind the toolbar would show a seam for it.
-struct ClearTitlebar: NSViewRepresentable {
-    let isClear: Bool
+/// Makes the window dark or light for what is shown in it, or leaves that to the system.
+/// (`preferredColorScheme` does not: once it has been dark, taking the preference back
+/// makes the window light again and leaves what is in it white on that.)
+struct WindowAppearance: NSViewRepresentable {
+    let isDark: Bool?
 
-    final class Clearer: NSView {
-        var isClear = false {
-            didSet { window?.titlebarAppearsTransparent = isClear }
+    final class Setter: NSView {
+        var isDark: Bool? {
+            didSet { if isDark != oldValue { apply() } }
         }
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
-            window?.titlebarAppearsTransparent = isClear
+            apply()
+        }
+
+        private func apply() {
+            window?.appearance = isDark.flatMap { NSAppearance(named: $0 ? .darkAqua : .aqua) }
         }
     }
 
-    func makeNSView(context: Context) -> Clearer { Clearer() }
-    func updateNSView(_ nsView: Clearer, context: Context) { nsView.isClear = isClear }
+    func makeNSView(context: Context) -> Setter { Setter() }
+    func updateNSView(_ nsView: Setter, context: Context) { nsView.isDark = isDark }
 }

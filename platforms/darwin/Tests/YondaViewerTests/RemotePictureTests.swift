@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import Testing
 @testable import YondaViewerKit
 
@@ -48,5 +49,38 @@ import Testing
         let row = NSBitmapImageRep(cgImage: edge.row)
         #expect([0, 10, 100, 199].allSatisfy { row.colorAt(x: $0, y: 0)!.redComponent == 1 })
         #expect(edge.ends.count == 2)
+    }
+
+    /// What is in the window is dark while the picture is, and then as the system has it.
+    @MainActor @Test func theWindowIsLeftAsTheSystemHasItAfterADarkPicture() async throws {
+        final class Seen { var schemes: [ColorScheme] = [] }
+        struct Probe: View {
+            let isDark: Bool?
+            let seen: Seen
+            @Environment(\.colorScheme) private var scheme
+            var body: some View {
+                Color.clear
+                    .background { WindowAppearance(isDark: isDark) }
+                    .onChange(of: scheme, initial: true) { seen.schemes.append(scheme) }
+            }
+        }
+        let seen = Seen()
+        let host = NSHostingView(rootView: Probe(isDark: nil, seen: seen))
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 200, height: 100), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        func settle(on scheme: ColorScheme?) async throws {
+            for _ in 0..<100 where seen.schemes.last != scheme { try await Task.sleep(for: .milliseconds(10)) }
+        }
+        try await settle(on: window.effectiveAppearance.name == .darkAqua ? .dark : .light)
+        let system = try #require(seen.schemes.last)
+        let other = system == .dark ? ColorScheme.light : .dark
+        host.rootView = Probe(isDark: other == .dark, seen: seen)
+        try await settle(on: other)
+        #expect(seen.schemes.last == other)
+        host.rootView = Probe(isDark: nil, seen: seen)
+        try await settle(on: system)
+        #expect(seen.schemes.last == system)
+        #expect(window.appearance == nil)
     }
 }

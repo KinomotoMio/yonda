@@ -45,9 +45,8 @@ public struct ViewerView<Accessory: View>: View {
             .navigationSubtitle(subtitle)
             .toolbar(removing: .title)
             .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
-            .background { ClearTitlebar(isClear: !isHome) }
             .toolbar { toolbar }
-            .preferredColorScheme(isDarkAbove.map { $0 ? .dark : .light })
+            .background { WindowAppearance(isDark: isDarkAbove) }
             .overlay(alignment: .top) {
                 if session.phase == .connected, let problem = session.notice {
                     ProblemBanner(text: problem, dismiss: session.dismissProblem)
