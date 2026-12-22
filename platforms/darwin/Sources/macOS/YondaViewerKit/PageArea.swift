@@ -11,10 +11,18 @@ struct PageArea: View {
 
     let page: LivePage
     var absence: Absence?
+    /// How much of the bottom is under what floats over the page there.
+    var coveredBelow: CGFloat = 0
 
     var body: some View {
         ZStack {
-            WebArea(view: page.view)
+            // The toolbar goes on in the colour the page begins with. The page itself keeps
+            // below it: run on under it, WebKit fills that part with a colour of its own.
+            (page.colours.map { Color(nsColor: $0.top) } ?? Color(nsColor: .windowBackgroundColor))
+                .ignoresSafeArea()
+                .animation(.smooth(duration: 0.3), value: page.colours)
+                .opacity(absence == nil ? 1 : 0)
+            WebArea(view: page.view, below: coveredBelow)
                 .opacity(absence == nil && page.problem == nil ? 1 : 0)
             if let absence {
                 ContentUnavailableView {
@@ -38,9 +46,12 @@ struct PageArea: View {
 
 private struct WebArea: NSViewRepresentable {
     let view: PointableWebView
+    let below: CGFloat
 
     func makeNSView(context: Context) -> PointableWebView { view }
-    func updateNSView(_ nsView: PointableWebView, context: Context) {}
+    func updateNSView(_ nsView: PointableWebView, context: Context) {
+        nsView.covered = NSEdgeInsets(top: 0, left: 0, bottom: below, right: 0)
+    }
 }
 
 /// What can be done with a page, in the toolbar over it.

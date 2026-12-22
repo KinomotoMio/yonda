@@ -34,30 +34,48 @@ struct CallView: View {
     @State private var shown: UInt32?
     /// Where it was then. After a reconnection the page may be at another port here.
     @State private var opened: URL?
+    /// The page keeps clear of this much at the bottom, and shows through the glass there.
+    @State private var replyHeight: CGFloat = 0
     @Environment(\.controlActiveState) private var activity
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var systemScheme
 
     private var asked: Asked? { calls.current(at: place) }
 
     var body: some View {
-        VStack(spacing: 0) {
-            PageArea(page: page, absence: absence)
-            if let asked {
-                Divider()
-                Reply(calls: calls, page: page, asked: asked, standing: standing)
-                    .id(asked.id)
-                    .transition(.opacity)
+        PageArea(page: page, absence: absence, coveredBelow: page.scrolls ? replyHeight : 0)
+            .overlay(alignment: .bottom) {
+                if let asked {
+                    Reply(calls: calls, page: page, asked: asked, standing: standing)
+                        .id(asked.id)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { replyHeight = $0 }
+                        // The page is as light or dark as it is, and glass has to go with that.
+                        .environment(\.colorScheme, scheme(page.colours?.isDarkBelow))
+                        .transition(.blurReplace)
+                }
             }
-        }
+            .preferredColorScheme(page.colours.map { scheme($0.isDarkAbove) })
         .animation(.smooth(duration: 0.25), value: asked?.id)
         .frame(minWidth: 560, minHeight: 420)
         .navigationTitle(asked?.project ?? "localhost:\(place.port)")
         .navigationSubtitle(subtitle)
+        .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
         .toolbar {
             ToolbarItemGroup { PageButtons(page: page, address: asked?.address) }
+            ToolbarSpacer(.fixed)
+            ToolbarItem {
+                Button("Set Aside") { setAside() }
+                    .disabled(asked?.state != .waiting)
+                    .help("Tell the agent you have no answer. To answer later, close the window.")
+            }
         }
         .task(id: asked?.id) { await follow() }
         .onChange(of: activity, initial: true) { _, activity in attend(activity == .key) }
         .onDisappear { attend(false) }
+    }
+
+    private func scheme(_ isDark: Bool?) -> ColorScheme {
+        isDark.map { $0 ? .dark : .light } ?? systemScheme
     }
 
     /// The part of the site, and whose it is when that is not plain.
@@ -78,7 +96,18 @@ struct CallView: View {
                 (shown, opened) = (asked.call.number, address)
                 page.open(address)
             }
+            if now == .same { await page.measure() }
             try? await Task.sleep(for: .seconds(asked.there == nil ? 2 : 0.5))
+        }
+    }
+
+    private func setAside() {
+        guard let asked else { return }
+        let answer = Answer(
+            at: UInt64(Date().timeIntervalSince1970), verdict: .setAside, words: nil, seen: nil, pointed: nil, picture: nil)
+        Task {
+            try? await calls.answer(asked, with: answer, picture: nil)
+            dismiss()
         }
     }
 
@@ -102,7 +131,8 @@ struct CallView: View {
     }
 }
 
-/// The question, and what the person has to say to it. Under the page, never over it.
+/// The question, and what the person has to say to it: glass that floats over the page, which
+/// goes on beneath it.
 private struct Reply: View {
     let calls: Calls
     let page: LivePage
@@ -112,83 +142,147 @@ private struct Reply: View {
     @State private var problem: String?
     @State private var sending = false
     @FocusState private var writing: Bool
-    @Environment(\.dismiss) private var dismiss
+    @Namespace private var glass
+
+    private static let height: CGFloat = 44
+
+    /// The person is with the page: only the question stays, small, until they come back.
+    @State private var isSmall = false
+    private var mayBeSmall: Bool { asked.state == .waiting && !hasSaidSomething && !page.pointing && problem == nil }
 
     private var said: String { words.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var hasSaidSomething: Bool { !said.isEmpty || page.pointed != nil }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .firstTextBaseline, spacing: 16) {
-                Text(asked.call.question)
-                    .font(.title2.weight(.semibold))
-                    .textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 0)
-                if asked.state == .waiting {
-                    Button("Set Aside") { send(.setAside) }
-                        .buttonStyle(.borderless)
-                        .foregroundStyle(.secondary)
-                        .help("Tell the agent you have no answer. To answer later, close the window.")
+        // Near enough to each other, the pieces of glass run together, and part again.
+        GlassEffectContainer(spacing: 10) {
+            if isSmall && mayBeSmall {
+                small
+            } else {
+                VStack(alignment: .leading, spacing: 10) {
+                    question
+                    if asked.state == .waiting { answering } else { outcome }
                 }
+                .frame(maxWidth: 720, alignment: .leading)
             }
-            // Of one height whatever is in it, or the page above would be laid out anew.
-            Group {
-                if asked.state == .waiting { answering } else { outcome }
+        }
+        .onHover { if $0 { isSmall = false } }
+        .padding(20)
+        .disabled(sending)
+        .animation(.smooth(duration: 0.35), value: isSmall)
+        .animation(.smooth(duration: 0.3), value: asked.state)
+        .animation(.smooth(duration: 0.3), value: hasSaidSomething)
+        .animation(.smooth(duration: 0.3), value: page.pointed)
+        .animation(.smooth(duration: 0.3), value: page.pointing)
+        .onChange(of: page.uses) { isSmall = mayBeSmall }
+        .onChange(of: page.pointed) { _, pointed in
+            if pointed != nil { writing = true }
+        }
+    }
+
+    private var small: some View {
+        Button {
+            isSmall = false
+            writing = true
+        } label: {
+            HStack(spacing: 10) {
+                Circle().fill(Color.call).frame(width: 8, height: 8)
+                Text(asked.call.question)
+                    .font(.body.weight(.medium))
+                    .lineLimit(1)
+                    .frame(maxWidth: 360)
+                    .fixedSize()
             }
-            .frame(minHeight: WritingLine<EmptyView>.height)
+            .padding(.horizontal, 16)
+            .frame(height: 36)
+            .contentShape(.capsule)
+        }
+        .buttonStyle(.plain)
+        .glassEffect(.regular.interactive(), in: .capsule)
+        .glassEffectID("question", in: glass)
+    }
+
+    private var question: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(asked.call.question)
+                .font(.title3.weight(.semibold))
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
             if let problem {
                 Label(problem, systemImage: "exclamationmark.triangle")
                     .font(.callout)
                     .foregroundStyle(.secondary)
             }
         }
-        .padding(.horizontal, 24)
-        .padding(.top, 20)
-        .padding(.bottom, 20)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .disabled(sending)
-        .animation(.smooth(duration: 0.25), value: asked.state)
-        .onChange(of: page.pointed) { _, pointed in
-            if pointed != nil { writing = true }
-        }
+        .padding(.horizontal, 18)
+        .padding(.vertical, 12)
+        .glassEffect(.regular, in: .rect(cornerRadius: 22))
+        .glassEffectID("question", in: glass)
     }
 
     private var answering: some View {
-        WritingLine(isFocused: writing) {
-            pointer
-            TextField("Answer", text: $words, prompt: Text(prompt), axis: .vertical)
-                .textFieldStyle(.plain)
-                .labelsHidden()
-                .font(.title3)
-                .lineLimit(1...4)
-                .padding(.vertical, 10)
-                .focused($writing)
-                .onSubmit { if hasSaidSomething { send(.said) } }
+        HStack(alignment: .bottom, spacing: 10) {
+            Button(page.pointing ? "Stop Pointing" : "Point", systemImage: "scope") {
+                if page.pointing { page.stopPointing() } else { page.startPointing() }
+            }
+            .labelStyle(.iconOnly)
+            .font(.system(size: 18))
+            .foregroundStyle(page.pointing ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
+            .frame(width: Self.height, height: Self.height)
+            .contentShape(.circle)
+            .buttonStyle(.plain)
+            .glassEffect(.regular.tint(page.pointing ? .callFill : nil).interactive(), in: .circle)
+            .glassEffectID("point", in: glass)
+            .keyboardShortcut("p", modifiers: [.command, .shift])
+            .disabled(standing != .same)
+            .help("Point at a part of the page (⇧⌘P)")
+
+            HStack(spacing: 8) {
+                pointed
+                TextField("Answer", text: $words, prompt: Text(prompt).foregroundStyle(.primary.opacity(0.6)), axis: .vertical)
+                    .textFieldStyle(.plain)
+                    .labelsHidden()
+                    .font(.title3)
+                    .lineLimit(1...4)
+                    .focused($writing)
+                    .onSubmit { if hasSaidSomething { send(.said) } }
+            }
+            .padding(.leading, page.pointed == nil ? 18 : 6)
+            .padding(.trailing, 18)
+            .padding(.vertical, 6)
+            .frame(minHeight: Self.height)
+            .contentShape(.rect)
+            .onTapGesture { writing = true }
+            .glassEffect(.regular, in: .rect(cornerRadius: Self.height / 2))
+            .glassEffectID("line", in: glass)
+
             // Return never approves: only this button does, and only while nothing is said.
             if hasSaidSomething {
-                SendButton(title: "Send", isReady: true) { send(.said) }
-                    .transition(.blurReplace)
+                Button("Send", systemImage: "arrow.up") { send(.said) }
+                    .labelStyle(.iconOnly)
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: Self.height, height: Self.height)
+                    .contentShape(.circle)
+                    .buttonStyle(.plain)
+                    .glassEffect(.regular.tint(.callFill).interactive(), in: .circle)
+                    .glassEffectID("send", in: glass)
             } else {
                 Button("Good as It Is", systemImage: "checkmark") { send(.good) }
-                    .buttonStyle(.glass)
-                    .controlSize(.large)
-                    .fixedSize()
+                    .font(.title3)
+                    .padding(.horizontal, 18)
+                    .frame(height: Self.height)
+                    .contentShape(.capsule)
+                    .buttonStyle(.plain)
+                    .glassEffect(.regular.interactive(), in: .capsule)
+                    .glassEffectID("send", in: glass)
                     .disabled(standing != .same)
-                    .transition(.blurReplace)
             }
         }
-        .animation(.smooth(duration: 0.2), value: hasSaidSomething)
-        .animation(.smooth(duration: 0.2), value: page.pointed)
-    }
-
-    private var prompt: LocalizedStringKey {
-        if page.pointing { return "Click the part you mean" }
-        return page.pointed == nil ? "Say what you think" : "What about it?"
     }
 
     /// What is pointed at becomes a word in the sentence.
-    @ViewBuilder private var pointer: some View {
+    @ViewBuilder private var pointed: some View {
         if let pointed = page.pointed {
             Button(action: page.forget) {
                 HStack(spacing: 5) {
@@ -198,32 +292,24 @@ private struct Reply: View {
                         .fixedSize()
                     Image(systemName: "xmark")
                         .font(.system(size: 9, weight: .bold))
-                        .opacity(0.6)
+                        .opacity(0.7)
                 }
                 .font(.title3.weight(.medium))
-                .foregroundStyle(Color.call)
+                .foregroundStyle(.white)
                 .padding(.horizontal, 12)
                 .frame(height: 32)
-                .background(Color.call.opacity(0.12), in: .capsule)
+                .background(Color.callFill, in: .capsule)
             }
             .buttonStyle(.plain)
+            .transition(.scale(0.6, anchor: .leading).combined(with: .opacity))
             .help("Stop pointing at this")
             .accessibilityLabel("Stop pointing at \(pointed.text ?? pointed.element)")
-        } else {
-            Button(page.pointing ? "Stop Pointing" : "Point", systemImage: "scope") {
-                if page.pointing { page.stopPointing() } else { page.startPointing() }
-            }
-            .labelStyle(.iconOnly)
-            .font(.system(size: 17))
-            .foregroundStyle(page.pointing ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
-            .frame(width: 32, height: 32)
-            .background(page.pointing ? AnyShapeStyle(Color.callFill) : AnyShapeStyle(.clear), in: .circle)
-            .contentShape(.circle)
-            .buttonStyle(.plain)
-            .keyboardShortcut("p", modifiers: [.command, .shift])
-            .disabled(standing != .same)
-            .help("Point at a part of the page (⇧⌘P)")
         }
+    }
+
+    private var prompt: LocalizedStringKey {
+        if page.pointing { return "Click the part you mean" }
+        return page.pointed == nil ? "Say what you think" : "What about it?"
     }
 
     /// What became of the call, for a person who stays to see it.
@@ -234,9 +320,13 @@ private struct Reply: View {
                 .contentTransition(.symbolEffect(.replace))
             VStack(alignment: .leading, spacing: 3) {
                 if !said.isEmpty { Text(said).font(.title3).lineLimit(2) }
-                Text(outcomeText).foregroundStyle(.secondary)
+                Text(outcomeText).foregroundStyle(.primary.opacity(0.75))
             }
         }
+        .padding(.horizontal, 18)
+        .padding(.vertical, 12)
+        .glassEffect(.regular, in: .rect(cornerRadius: 22))
+        .glassEffectID("line", in: glass)
     }
 
     private var outcomeSymbol: String {
@@ -263,14 +353,13 @@ private struct Reply: View {
         problem = nil
         Task {
             defer { sending = false }
-            let shows = verdict != .setAside && standing == .same
+            let shows = standing == .same
             let answer = Answer(
                 at: UInt64(Date().timeIntervalSince1970), verdict: verdict, words: said.isEmpty ? nil : said,
                 seen: shows ? await page.seen() : nil, pointed: verdict == .said ? page.pointed : nil, picture: nil)
             do {
                 try await calls.answer(asked, with: answer, picture: shows ? await page.picture() : nil)
                 page.forget()
-                if verdict == .setAside { dismiss() }
             } catch {
                 problem = String(localized: "Your answer was not sent: \(message(of: error))")
             }

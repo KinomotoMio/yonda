@@ -50,6 +50,12 @@ enum PageScript {
               return chosen && { ...box(chosen), selector: selector(chosen), element: chosen.localName, text: words(chosen) }
             },
             forget: () => { chosen = null },
+            tall: () => {
+                // A page that forbids scrolling has no end to keep clear, however tall it is.
+                const fixed = [document.documentElement, document.body].some(
+                    (part) => part && ["hidden", "clip"].includes(getComputedStyle(part).overflowY));
+                return { height: fixed ? 0 : document.scrollingElement?.scrollHeight ?? 0 };
+            },
             seen: () => ({ path: location.pathname + location.search + location.hash, width: innerWidth, height: innerHeight }),
           }
         })()

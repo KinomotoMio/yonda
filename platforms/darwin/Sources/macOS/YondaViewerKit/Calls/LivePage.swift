@@ -12,7 +12,17 @@ final class LivePage: NSObject {
     private(set) var pointing = false
     private(set) var pointed: Pointed?
     private(set) var problem: String?
+    /// Whether there is more of the page than its window shows. One that has it all in view,
+    /// as an application does, is laid out to the window's edges, under what floats there.
+    /// One that scrolls keeps its end clear of that.
+    private(set) var scrolls = false
+    /// The page's colours as it is drawn, whatever the system's are. What is around it and
+    /// floats over it goes by these.
+    private(set) var colours: Colours?
+    /// How often the person has turned to the page itself.
+    private(set) var uses = 0
 
+    @ObservationIgnored private var system: NSKeyValueObservation?
     @ObservationIgnored let view = PointableWebView()
     @ObservationIgnored private var site: URL?
     @ObservationIgnored private let world = WKContentWorld.world(name: PageScript.world)
@@ -26,8 +36,14 @@ final class LivePage: NSObject {
         view.web.navigationDelegate = self
         view.web.uiDelegate = self
         view.web.isInspectable = true
-        view.catcher.moved = { [weak self] point in self?.hover(at: point) }
-        view.catcher.clicked = { [weak self] point in self?.choose(at: point) }
+        // The window goes by the page, so the page has to go by the system and not the window.
+        system = NSApp?.observe(\.effectiveAppearance, options: [.initial]) { [weak view] app, _ in
+            MainActor.assumeIsolated { view?.web.appearance = app.effectiveAppearance }
+        }
+        view.web.used = { [weak self] in self?.uses += 1 }
+        let inPage = { [unowned view] (point: CGPoint) in CGPoint(x: point.x - view.open.minX, y: point.y - view.open.minY) }
+        view.catcher.moved = { [weak self] point in self?.hover(at: inPage(point)) }
+        view.catcher.clicked = { [weak self] point in self?.choose(at: inPage(point)) }
         view.catcher.cancelled = { [weak self] in self?.stopPointing() }
     }
 
@@ -58,6 +74,29 @@ final class LivePage: NSObject {
     func reload() {
         forget()
         if view.web.url == nil, let site { open(site) } else { view.web.reloadFromOrigin() }
+    }
+
+    /// Looks at the page as it is drawn. What it says its colour is can be anything: a page
+    /// whose background is a picture or a gradient says it is white.
+    private func look() async {
+        let small = WKSnapshotConfiguration()
+        small.rect = view.open
+        small.snapshotWidth = 48
+        guard view.web.url != nil, !view.open.isEmpty, let drawn = try? await view.web.takeSnapshot(configuration: small),
+            let colours = Colours(of: drawn)
+        else { return }
+        if self.colours != colours { self.colours = colours }
+    }
+
+    /// Looks again at how tall the page is. A page may grow at any time.
+    func measure() async {
+        await look()
+        guard let height = (await ask("return yonda.tall()")?["height"] as? NSNumber)?.doubleValue else { return }
+        // A page as tall as its window gets shorter with the room it is given. Once it is taken
+        // for one that scrolls it stays that until all of it fits in what is left; asked the
+        // same question both ways, it would go back and forth for ever.
+        let scrolls = height > view.open.height + (self.scrolls ? 0 : view.covered.bottom) + 1
+        if self.scrolls != scrolls { self.scrolls = scrolls }
     }
 
     // MARK: Pointing
@@ -124,7 +163,7 @@ final class LivePage: NSObject {
 
     func seen() async -> Seen? {
         guard let found = await ask("return yonda.seen()"), let path = found["path"] as? String else { return nil }
-        let size = view.bounds.size
+        let size = view.open.size
         return Seen(
             path: path, width: (found["width"] as? NSNumber)?.uint32Value ?? UInt32(size.width),
             height: (found["height"] as? NSNumber)?.uint32Value ?? UInt32(size.height))
@@ -132,7 +171,10 @@ final class LivePage: NSObject {
 
     /// The page as it looks now, as a PNG, with what was pointed at outlined.
     func picture() async -> Data? {
-        guard view.web.url != nil, let page = try? await view.web.takeSnapshot(configuration: nil) else { return nil }
+        // Without what floats over it, and what is under that.
+        let part = WKSnapshotConfiguration()
+        part.rect = view.open
+        guard view.web.url != nil, let page = try? await view.web.takeSnapshot(configuration: part) else { return nil }
         let outline = view.outline
         let marked = NSImage(size: page.size, flipped: true) { area in
             page.draw(in: area, from: .zero, operation: .copy, fraction: 1, respectFlipped: true, hints: nil)
@@ -172,6 +214,44 @@ final class LivePage: NSObject {
     }
 }
 
+/// What a small picture of a page tells of its colours.
+struct Colours: Equatable {
+    /// The colour there is most of along the upper edge.
+    let top: NSColor
+    /// Whether that is a dark one, and whether the page is dark at the bottom.
+    let isDarkAbove: Bool
+    let isDarkBelow: Bool
+
+    init?(of picture: NSImage) {
+        let side = 24
+        guard
+            let pixels = NSBitmapImageRep(
+                bitmapDataPlanes: nil, pixelsWide: side, pixelsHigh: side, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
+                isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0),
+            let context = NSGraphicsContext(bitmapImageRep: pixels)
+        else { return nil }
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = context
+        picture.draw(in: CGRect(x: 0, y: 0, width: side, height: side), from: .zero, operation: .copy, fraction: 1)
+        NSGraphicsContext.restoreGraphicsState()
+
+        func light(_ colour: NSColor) -> Double {
+            0.299 * colour.redComponent + 0.587 * colour.greenComponent + 0.114 * colour.blueComponent
+        }
+        // Colours near enough alike count as one.
+        var along: [Int: (count: Int, colour: NSColor)] = [:]
+        for colour in (0..<side).compactMap({ pixels.colorAt(x: $0, y: 0) }) {
+            let parts = [colour.redComponent, colour.greenComponent, colour.blueComponent]
+            along[parts.reduce(0) { $0 * 16 + Int($1 * 12) }, default: (0, colour)].count += 1
+        }
+        guard let top = along.values.max(by: { $0.count < $1.count })?.colour else { return nil }
+        self.top = top
+        isDarkAbove = light(top) < 0.5
+        let below = (side * 3 / 4..<side).flatMap { y in (0..<side).compactMap { pixels.colorAt(x: $0, y: y) } }
+        isDarkBelow = below.reduce(0) { $0 + light($1) } / Double(max(1, below.count)) < 0.5
+    }
+}
+
 /// The content controller keeps its handlers, so this one holds the page weakly.
 private final class MovedHandler: NSObject, WKScriptMessageHandler {
     weak var page: LivePage?
@@ -190,6 +270,10 @@ extension LivePage: WKNavigationDelegate {
         problem = nil
         // What was pointed at went with the page it was on.
         view.outline = nil
+    }
+
+    func webView(_ web: WKWebView, didFinish navigation: WKNavigation!) {
+        Task { await measure() }
     }
 
     func webView(_ web: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {

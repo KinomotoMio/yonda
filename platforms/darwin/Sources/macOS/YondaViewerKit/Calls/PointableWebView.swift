@@ -5,13 +5,34 @@ import WebKit
 /// it takes the clicks, so that pointing at a button does not press it.
 @MainActor
 final class PointableWebView: NSView {
-    let web = WKWebView(frame: .zero, configuration: WKWebViewConfiguration())
+    let web = UsedWebView(frame: .zero, configuration: WKWebViewConfiguration())
     let catcher = Catcher()
     private let outlined = Outline()
 
     /// What is outlined, in the page's own coordinates.
     var outline: CGRect? {
-        didSet { if outline != oldValue { outlined.show(outline, gliding: isCatching) } }
+        didSet { if outline != oldValue { drawOutline() } }
+    }
+
+    /// How much of each edge is under something that floats over the page. The page runs on
+    /// under it, and lays itself out in what is left.
+    var covered = NSEdgeInsets() {
+        didSet {
+            guard !NSEdgeInsetsEqual(covered, oldValue) else { return }
+            web.obscuredContentInsets = covered
+            drawOutline()
+        }
+    }
+
+    /// The part of this view that nothing floats over: where the page's own coordinates begin.
+    var open: CGRect {
+        CGRect(
+            x: covered.left, y: covered.top, width: max(0, bounds.width - covered.left - covered.right),
+            height: max(0, bounds.height - covered.top - covered.bottom))
+    }
+
+    private func drawOutline() {
+        outlined.show(outline?.offsetBy(dx: covered.left, dy: covered.top), gliding: isCatching)
     }
 
     var isCatching = false {
@@ -37,6 +58,22 @@ final class PointableWebView: NSView {
     required init?(coder: NSCoder) { fatalError("not used") }
 
     override var isFlipped: Bool { true }
+}
+
+/// Says when the person turns to the page: what floats over it can make room then.
+@MainActor
+final class UsedWebView: WKWebView {
+    var used: () -> Void = {}
+
+    override func mouseDown(with event: NSEvent) {
+        used()
+        super.mouseDown(with: event)
+    }
+
+    override func scrollWheel(with event: NSEvent) {
+        if abs(event.scrollingDeltaY) > 1 { used() }
+        super.scrollWheel(with: event)
+    }
 }
 
 /// Takes the pointer while the person points. Scrolling still reaches the page.

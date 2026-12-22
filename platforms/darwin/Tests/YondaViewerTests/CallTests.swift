@@ -191,6 +191,61 @@ struct LivePageTests {
         #expect(outlined != plain)
     }
 
+    @Test func whatFloatsOverThePageMovesNothingThatIsPointedAt() async throws {
+        let page = try await page()
+        page.view.covered = NSEdgeInsets(top: 50, left: 0, bottom: 100, right: 0)
+        try await until { await page.seen()?.height == 450 }
+        // The button is where the page says it is, and 50 further down in the window.
+        page.startPointing()
+        page.view.catcher.clicked(CGPoint(x: 60, y: 100))
+        try await until { page.pointed != nil }
+        #expect(page.pointed?.selector == "#fold")
+        #expect(page.pointed?.y == 30)
+
+        // The picture is of the page alone, without what is under the glass.
+        let picture = try #require(await page.picture().flatMap(NSBitmapImageRep.init(data:)))
+        #expect(picture.pixelsWide * 450 == picture.pixelsHigh * 800)
+        let scale = CGFloat(picture.pixelsWide) / 800
+        let edge = try #require(picture.colorAt(x: Int(100 * scale), y: Int(28 * scale))?.usingColorSpace(.deviceRGB))
+        #expect(edge.redComponent > edge.blueComponent + 0.3, "the outline is around the button in the picture too")
+    }
+
+    @Test func aPageThatScrollsIsToldFromOneThatIsAllInView() async throws {
+        let page = try await page()
+        await page.measure()
+        #expect(page.scrolls)
+        #expect(page.colours?.isDarkAbove == false && page.colours?.isDarkBelow == false)
+        _ = try await page.view.web.evaluateJavaScript("document.body.style.height = '100vh'; document.body.style.background = 'linear-gradient(#111, #111 50%, #eee 51%)'; 0")
+        try await until {
+            await page.measure()
+            return !page.scrolls && page.colours?.isDarkAbove == true && page.colours?.isDarkBelow == false
+        }
+        // Room taken by what floats there does not make it one that scrolls.
+        page.view.covered = NSEdgeInsets(top: 0, left: 0, bottom: 150, right: 0)
+        await page.measure()
+        #expect(!page.scrolls)
+    }
+
+    @Test func aPageALittleTallerThanItsWindowDoesNotGoBackAndForth() async throws {
+        let page = try await page()
+        let style = "document.body.style.cssText = 'margin: 0; padding-top: 90px; height: 100vh; box-sizing: content-box'; 0"
+        _ = try await page.view.web.evaluateJavaScript(style)
+        var said: [Bool] = []
+        for _ in 0..<6 {
+            await page.measure()
+            said.append(page.scrolls)
+            // What the window does with the answer.
+            page.view.covered = NSEdgeInsets(top: 0, left: 0, bottom: page.scrolls ? 150 : 0, right: 0)
+            try await Task.sleep(for: .milliseconds(80))
+        }
+        #expect(said == Array(repeating: true, count: 6))
+
+        // One that forbids scrolling has no end to keep clear.
+        _ = try await page.view.web.evaluateJavaScript("document.body.style.overflow = 'hidden'; 0")
+        await page.measure()
+        #expect(!page.scrolls)
+    }
+
     @Test func aPageIsOpenedByTheNameAPersonWouldUse() {
         func address(_ host: String) -> String? {
             LivePage.address(of: Page(port: 5173, connectHost: host, path: "/a?b=1"))?.absoluteString
