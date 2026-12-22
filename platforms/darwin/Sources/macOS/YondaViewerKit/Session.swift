@@ -54,6 +54,8 @@ public final class Session {
     public var opening: UInt32? { viewer.opening }
     var selection: UInt32? { viewerSelection(state: viewer) }
     public private(set) var pictureSize: CGSize?
+    /// The picture's upper edge, to go on behind what is above it.
+    private(set) var pictureEdge: PageEdge?
     /// How the stream is doing, as the host last reported it.
     public internal(set) var stats: StreamStats?
     /// For how many seconds nothing at all has come from a host that would have sent
@@ -99,6 +101,9 @@ public final class Session {
             try? self?.connection?.input(event: event)
         }
         video.willPaste = { [weak self] in self?.bringClipboard() }
+        video.edgeChanged = { [weak self] edge in
+            if let self, pictureSize != nil { pictureEdge = edge }
+        }
         servers.onConnected = { [weak self] in self?.serversConnected() }
         silenceWatch = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.listenForSilence() }
         settingsWatch = NotificationCenter.default.addObserver(
@@ -127,9 +132,16 @@ public final class Session {
         windows.first { $0.id == openWindow }
     }
 
-    /// The host's own name if it gave one, otherwise what was typed.
+    /// The one being shown, or about to be.
+    var shownWindowInfo: WindowInfo? {
+        windows.first { $0.id == openWindow ?? opening }
+    }
+
+    /// The host's own name if it gave one, otherwise what was typed. That it is on the local
+    /// network is not part of its name.
     public var hostLabel: String {
-        hostname ?? host
+        let name = hostname ?? host
+        return name.hasSuffix(".local") ? String(name.dropLast(6)) : name
     }
 
     public func connect(to host: String) {
@@ -286,6 +298,11 @@ public final class Session {
     func opened(window: UInt32, size: CGSize) {
         viewer = nextViewerState(state: viewer, event: .opened(window: window))
         pictureSize = size
+        if let window = openWindowInfo, window.width > 0 {
+            // Points, as the host's system draws them: a window's corners, and those of the
+            // screen itself.
+            video.roundness = (window.kind == .window ? 26 : 10) / CGFloat(window.width)
+        }
         // What is typed now belongs to the host's window.
         DispatchQueue.main.async { [weak self] in
             guard let video = self?.video else { return }
@@ -307,6 +324,7 @@ public final class Session {
 
     private func clearPicture() {
         pictureSize = nil
+        pictureEdge = nil
         stats = nil
         video.show(nil)
     }

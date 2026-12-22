@@ -19,7 +19,6 @@ package struct ViewerWindow<Accessory: View>: Scene {
     package var body: some Scene {
         Window("Yonda", id: id) {
             ViewerView(session: session, calls: calls) { accessory }
-                .frame(minWidth: 640, minHeight: 440)
         }
         .defaultSize(width: 1180, height: 760)
         .commands { ViewerCommands(session: session) }

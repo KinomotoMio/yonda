@@ -16,6 +16,7 @@ public struct ViewerView<Accessory: View>: View {
     @State private var pagesHere = ServerPages()
     @State private var here: ServersHere
     @State private var stills = Stills()
+    @State private var width: CGFloat = 1180
     /// The page of this Mac's own that is shown.
     @State private var shownHere: UInt16?
 
@@ -34,13 +35,19 @@ public struct ViewerView<Accessory: View>: View {
 
     public var body: some View {
         content
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .frame(minWidth: isPicture ? 460 : 640, maxWidth: .infinity, minHeight: isPicture ? 260 : 440, maxHeight: .infinity)
+            .onGeometryChange(for: CGSize.self) { $0.size } action: {
+                width = $0.width
+                // About the room a window opened next will have.
+                if !isPicture { session.pictureArea(is: $0) }
+            }
             .navigationTitle(title)
             .navigationSubtitle(subtitle)
             .toolbar(removing: .title)
             .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
+            .background { ClearTitlebar(isClear: !isHome) }
             .toolbar { toolbar }
-            .preferredColorScheme(shownPage?.isDarkAbove.map { $0 ? .dark : .light })
+            .preferredColorScheme(isDarkAbove.map { $0 ? .dark : .light })
             .overlay(alignment: .top) {
                 if session.phase == .connected, let problem = session.notice {
                     ProblemBanner(text: problem, dismiss: session.dismissProblem)
@@ -76,16 +83,24 @@ public struct ViewerView<Accessory: View>: View {
         } else if let port = session.shownServer {
             ServerPage(port: port, server: shownServer, hostLabel: session.hostLabel, page: pages.page(at: port))
                 .id(port)
-        } else if session.openWindow != nil || session.opening != nil {
-            Picture(session: session, showTextBar: showTextBar)
+        } else if isPicture {
+            RemotePicture(session: session, showTextBar: showTextBar)
         } else {
             Home(session: session, calls: calls, here: here, stills: stills) { shownHere = $0 }
                 .transition(.opacity)
         }
     }
 
+    private var isPicture: Bool {
+        shownHere == nil && session.shownServer == nil && (session.openWindow != nil || session.opening != nil)
+    }
+
     private var isHome: Bool {
-        shownHere == nil && session.shownServer == nil && session.openWindow == nil && session.opening == nil
+        shownHere == nil && session.shownServer == nil && !isPicture
+    }
+
+    private var isDarkAbove: Bool? {
+        isPicture ? session.pictureEdge?.isDark : shownPage?.isDarkAbove
     }
 
     private var shownPage: LivePage? {
@@ -116,7 +131,9 @@ public struct ViewerView<Accessory: View>: View {
             return server?.project ?? server?.process ?? "Yonda"
         }
         if session.shownServer != nil { return shownServer?.project ?? shownServer?.process ?? "Yonda" }
-        return session.openWindowInfo?.title ?? "Yonda"
+        guard let window = session.shownWindowInfo else { return "Yonda" }
+        // The whole screen is that Mac; which of its displays it is comes second.
+        return window.kind == .display ? session.hostLabel : window.title
     }
 
     private var subtitle: String {
@@ -125,7 +142,12 @@ public struct ViewerView<Accessory: View>: View {
         case .idle, .connecting: ""
         case .connected where session.shownServer != nil:
             String(localized: "\("localhost:\(shownServer?.localPort ?? session.shownServer ?? 0)") on \(session.hostLabel)")
-        case .connected: session.openWindowInfo.map { "\($0.app) on \(session.hostLabel)" } ?? session.hostLabel
+        case .connected:
+            switch session.shownWindowInfo {
+            case let display? where display.kind == .display: display.title
+            case let window?: String(localized: "\(window.app) on \(session.hostLabel)")
+            case nil: session.hostLabel
+            }
         }
     }
 
@@ -141,7 +163,7 @@ public struct ViewerView<Accessory: View>: View {
 
         ToolbarSpacer(.fixed, placement: .navigation)
 
-        ToolbarItem(placement: .navigation) { WindowTitle(title: title, subtitle: subtitle) }
+        ToolbarItem(placement: .navigation) { WindowTitle(title: title, subtitle: width < 700 ? "" : subtitle, most: width < 700 ? 150 : 420) }
             .hidden(isHome)
 
         ToolbarSpacer(.flexible)
@@ -187,95 +209,6 @@ extension ViewerView where Accessory == EmptyView {
     }
 }
 
-/// A window of the host's, or the wait for it.
-private struct Picture: View {
-    let session: Session
-    let showTextBar: Bool
-    @State private var area = CGSize.zero
-
-    var body: some View {
-        Group {
-            if session.openWindow != nil, let size = session.pictureSize {
-                RemoteWindow(session: session, size: size, showTextBar: showTextBar)
-            } else {
-                ProgressView("Opening…")
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .onGeometryChange(for: CGSize.self) { $0.size } action: { area = $0 }
-        // The room the picture has is this area, less what `RemoteWindow` puts around it.
-        .onChange(of: RemoteWindow.pictureArea(in: area, textBar: showTextBar), initial: true) { _, area in
-            session.pictureArea(is: area)
-        }
-    }
-}
-
-/// The host's window, drawn as a window, with the text bar under it.
-private struct RemoteWindow: View {
-    @Bindable var session: Session
-    let size: CGSize
-    let showTextBar: Bool
-
-    private static let margin = CGSize(width: 20, height: 16)
-    private static let textBarHeight: CGFloat = 54
-
-    /// How much of a detail area of `size` is left for the picture.
-    static func pictureArea(in size: CGSize, textBar: Bool) -> CGSize {
-        CGSize(width: size.width - margin.width * 2, height: size.height - margin.height * 2 - (textBar ? textBarHeight : 0))
-    }
-
-    var body: some View {
-        VideoArea(view: session.video)
-            .aspectRatio(size, contentMode: .fit)
-            .background {
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(.black)
-                    .shadow(color: .black.opacity(0.28), radius: 20, y: 8)
-            }
-            .padding(.horizontal, Self.margin.width)
-            .padding(.vertical, Self.margin.height)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                if showTextBar {
-                    TextBar(session: session)
-                        .padding(.bottom, Self.textBarHeight - 40)
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
-                }
-            }
-            .animation(.snappy, value: showTextBar)
-    }
-}
-
-/// Text typed here is written on this Mac and sent whole: for a longer message on a slow
-/// connection. Typing straight into the picture composes here too, a word at a time.
-private struct TextBar: View {
-    @Bindable var session: Session
-
-    var body: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "keyboard")
-                .foregroundStyle(.secondary)
-            TextField("Text", text: $session.typed, prompt: Text("Write here, then send it all at once"))
-                .textFieldStyle(.plain)
-                .labelsHidden()
-                .onSubmit(session.sendTyped)
-            Button("Send", systemImage: "arrow.up.circle.fill", action: session.sendTyped)
-                .labelStyle(.iconOnly)
-                .buttonStyle(.borderless)
-                .font(.title2)
-                .foregroundStyle(session.typed.isEmpty ? AnyShapeStyle(.tertiary) : AnyShapeStyle(.tint))
-                .disabled(session.typed.isEmpty)
-                .help("Send this text to the window")
-        }
-        .padding(.leading, 14)
-        .padding(.trailing, 8)
-        .frame(height: 40)
-        .frame(maxWidth: 520)
-        .glassEffect(.regular, in: .capsule)
-        .padding(.horizontal, 20)
-    }
-}
-
 private struct ProblemBanner: View {
     let text: String
     let dismiss: () -> Void
@@ -297,11 +230,4 @@ private struct ProblemBanner: View {
         .glassEffect(.regular, in: .capsule)
         .frame(maxWidth: 560)
     }
-}
-
-private struct VideoArea: NSViewRepresentable {
-    let view: VideoView
-
-    func makeNSView(context: Context) -> VideoView { view }
-    func updateNSView(_ nsView: VideoView, context: Context) {}
 }

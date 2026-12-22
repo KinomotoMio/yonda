@@ -1,6 +1,7 @@
 import AppKit
 
-/// The uppermost row of a page, drawn on upwards behind the toolbar.
+/// The uppermost row of a page or of the other Mac's screen, drawn on upwards behind the
+/// toolbar.
 ///
 /// A row and not a reflection: a page that begins with a narrow band would have the band
 /// again above it, and the toolbar across both.
@@ -8,13 +9,18 @@ struct PageEdge {
     let row: CGImage
     /// Whether what stands on it has to be light.
     let isDark: Bool
+    /// The colours it ends in, on the left and on the right.
+    let ends: [CGColor]
 
     /// `picture` is the uppermost row, or a few more of a page that is scrolled: text may be
     /// passing under the edge then, and one row of it would be drawn out into stripes. Every
     /// column takes its middle colour, and then the middle one of the columns within `reach`
     /// of it. That leaves out strokes both ways and keeps a border between two wide parts
     /// where it is.
-    init?(of picture: CGImage, reach: Int) {
+    ///
+    /// The `corners` at either end are not the picture's but what is around its round ones:
+    /// the row goes on there as it is beside them.
+    init?(of picture: CGImage, reach: Int, corners: Int = 0) {
         let (width, height) = (picture.width, picture.height)
         let space = picture.colorSpace.flatMap { $0.model == .rgb ? $0 : nil } ?? CGColorSpace(name: CGColorSpace.sRGB)!
         func drawing(_ height: Int) -> CGContext? {
@@ -42,10 +48,18 @@ struct PageEdge {
                 write[x * 4 + channel] = middle.value
                 light += weight * Double(middle.value)
             }
+            let corners = min(corners, (width - 1) / 2)
+            for x in 0..<corners {
+                write[x * 4 + channel] = write[corners * 4 + channel]
+                write[(width - 1 - x) * 4 + channel] = write[(width - 1 - corners) * 4 + channel]
+            }
         }
         guard let row = to.makeImage() else { return nil }
         self.row = row
         isDark = light / Double(width) / 255 < 0.5
+        ends = [0, width - 1].compactMap { x in
+            CGColor(colorSpace: space, components: (0..<3).map { CGFloat(write[x * 4 + $0]) / 255 } + [1])
+        }
     }
 
     /// The middle one of some values that come and go.

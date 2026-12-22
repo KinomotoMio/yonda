@@ -219,6 +219,11 @@ or more than 5% larger and the host had more to give: the delivered picture
 reached either previous limit within two pixels. Display scale, saved
 preferences and the delay while a user resizes the window remain native.
 
+On macOS the picture fills the viewer's window from side to side and the window
+takes its shape (`ShapedWindow`), going back to its own size afterwards. The
+picture's uppermost row goes on behind the toolbar (`PageEdge`), as it does for
+a page. Nothing is laid over the picture.
+
 When a window channel ends, [the client](../crates/core/yonda-client/src/window.rs)
 sends the observer an optional `ConnectionFailure`. A local disconnect has
 no failure. A transport diagnosis takes precedence over an incomplete last

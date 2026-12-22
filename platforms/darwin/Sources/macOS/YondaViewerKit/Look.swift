@@ -98,6 +98,7 @@ struct MarkView: View {
 struct WindowTitle: View {
     let title: String
     var subtitle = ""
+    var most: CGFloat = 420
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -105,9 +106,30 @@ struct WindowTitle: View {
             if !subtitle.isEmpty { Text(verbatim: subtitle).font(.subheadline).opacity(0.65) }
         }
         .lineLimit(1)
-        .frame(maxWidth: 420)
+        .frame(maxWidth: most)
         .fixedSize()
         .padding(.horizontal, 8)
         .accessibilityElement(children: .combine)
     }
+}
+
+/// Leaves nothing of the system's between the toolbar's glass and what is behind it. Hiding
+/// the toolbar's background still leaves the veil that a list fades out under, also once
+/// there is no list; an edge that goes on behind the toolbar would show a seam for it.
+struct ClearTitlebar: NSViewRepresentable {
+    let isClear: Bool
+
+    final class Clearer: NSView {
+        var isClear = false {
+            didSet { window?.titlebarAppearsTransparent = isClear }
+        }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            window?.titlebarAppearsTransparent = isClear
+        }
+    }
+
+    func makeNSView(context: Context) -> Clearer { Clearer() }
+    func updateNSView(_ nsView: Clearer, context: Context) { nsView.isClear = isClear }
 }

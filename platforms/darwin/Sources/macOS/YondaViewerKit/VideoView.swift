@@ -9,8 +9,17 @@ final class VideoView: NSView {
     var send: ((InputEvent) -> Void)?
     /// Called before the keys that paste are sent.
     var willPaste: (() -> Void)?
+    /// Told what the picture's top edge looks like, when it begins and while it changes.
+    var edgeChanged: ((PageEdge) -> Void)?
+    /// How round the corners of what is shown are, as a share of its width. What a picture
+    /// has outside of them is black, and is left out.
+    var roundness: CGFloat = 0 {
+        didSet { needsLayout = true }
+    }
 
     private var picture: CVPixelBuffer?
+    private var edgeAwaited = false
+    private var hadEdge = false
     private var pressed: Set<UInt8> = []
     /// Keys the host was told went down, which are the ones it is told come up.
     private var keysDown: Set<UInt16> = []
@@ -23,10 +32,7 @@ final class VideoView: NSView {
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
-        layer?.backgroundColor = NSColor.black.cgColor
         layer?.contentsGravity = .resizeAspect
-        // Drawn as a window, so with a window's corners.
-        layer?.cornerRadius = 10
         layer?.cornerCurve = .continuous
         layer?.masksToBounds = true
     }
@@ -37,6 +43,46 @@ final class VideoView: NSView {
         // Holding on to the picture keeps the decoder from reusing its memory while it is shown.
         self.picture = picture
         layer?.contents = picture
+        if picture == nil { hadEdge = false } else { lookAtEdge() }
+        if !hadEdge { needsLayout = true }
+    }
+
+    override func layout() {
+        super.layout()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer?.cornerRadius = roundness * bounds.width
+        if let picture {
+            let size = CGSize(width: CVPixelBufferGetWidth(picture), height: CVPixelBufferGetHeight(picture))
+            layer?.contentsGravity = RemotePicture.isShaped(bounds.size, as: size) ? .resize : .resizeAspect
+        }
+        CATransaction.commit()
+    }
+
+    private static let edges = (queue: DispatchQueue(label: "yonda.viewer.edge"), context: CIContext())
+
+    /// At once for the first picture, then no more than twice a second, and never without a
+    /// look at the last one.
+    private func lookAtEdge() {
+        guard edgeChanged != nil, !edgeAwaited else { return }
+        edgeAwaited = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + (hadEdge ? 0.5 : 0)) { [weak self] in
+            guard let self else { return }
+            edgeAwaited = false
+            guard let picture else { return }
+            hadEdge = true
+            let size = CGSize(width: CVPixelBufferGetWidth(picture), height: CVPixelBufferGetHeight(picture))
+            let (corners, reach) = (Int((roundness * size.width).rounded(.up)), max(1, Int(size.width / 800)))
+            // The first few rows: a window has a line of light along its edge.
+            let top = CGRect(x: 0, y: size.height - 4, width: size.width, height: 4)
+            Self.edges.queue.async { [weak self] in
+                let image = CIImage(cvPixelBuffer: picture)
+                guard let strip = Self.edges.context.createCGImage(image, from: top),
+                    let edge = PageEdge(of: strip, reach: reach, corners: corners)
+                else { return }
+                DispatchQueue.main.async { self?.edgeChanged?(edge) }
+            }
+        }
     }
 
     override var acceptsFirstResponder: Bool { true }
@@ -51,6 +97,8 @@ final class VideoView: NSView {
     private var pictureRect: CGRect? {
         guard let picture, bounds.width > 0, bounds.height > 0 else { return nil }
         let size = CGSize(width: CVPixelBufferGetWidth(picture), height: CVPixelBufferGetHeight(picture))
+        // Where the shapes are all but the same, it fills the view: see `RemotePicture`.
+        if RemotePicture.isShaped(bounds.size, as: size) { return bounds }
         let scale = min(bounds.width / size.width, bounds.height / size.height)
         let fitted = CGSize(width: size.width * scale, height: size.height * scale)
         return CGRect(
