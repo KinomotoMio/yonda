@@ -9,12 +9,15 @@
 //!   [`HostServer`];
 //! - a viewer implements [`WindowObserver`] (decoding, drawing) and drives a
 //!   [`WindowConnection`].
+//!
+//! Beside them, [`calls::CallDesk`]: what agents on this machine ask a person.
 
 use std::sync::Arc;
 
 use yonda_host::share as host;
 use yonda_protocol::attach;
 
+pub mod calls;
 pub mod picture;
 pub mod viewer;
 use viewer::ConnectionFailure;
