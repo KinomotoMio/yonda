@@ -111,9 +111,9 @@ impl SshControl {
         }
     }
 
-    /// Closes the master connection, and with it every forward.
-    pub fn stop_master(&self) {
-        let _ = self.control("exit", &[]);
+    /// Closes the master connection, and with it every forward. False if there was none to ask.
+    pub fn stop_master(&self) -> bool {
+        self.control("exit", &[]).is_ok()
     }
 
     /// Runs `ssh -O <command>` against the master. `Err` carries ssh's explanation.
@@ -162,12 +162,29 @@ impl SshControl {
 
 impl PortForwarder for SshControl {
     fn add(&self, forward: &Forward) -> Result<(), String> {
+        // ssh is content with either of the two addresses `localhost` has, and may take one
+        // from under a server that listens on every address. A browser would then show one
+        // machine's page or the other's, whichever address it tried.
+        if answers_here(forward.local_port) {
+            return Err(format!("port {} is in use on this machine", forward.local_port));
+        }
         self.control("forward", &["-L".to_string(), forward_spec(forward)])
     }
 
     fn cancel(&self, forward: &Forward) {
         let _ = self.control("cancel", &["-L".to_string(), forward_spec(forward)]);
     }
+}
+
+/// Whether something on this machine answers at `port`, on either address of `localhost`.
+fn answers_here(port: u16) -> bool {
+    use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream};
+    [
+        SocketAddr::from((Ipv4Addr::LOCALHOST, port)),
+        SocketAddr::from((Ipv6Addr::LOCALHOST, port)),
+    ]
+    .iter()
+    .any(|address| TcpStream::connect_timeout(address, std::time::Duration::from_millis(200)).is_ok())
 }
 
 /// The `-L` argument OpenSSH expects for a forward.
@@ -231,5 +248,16 @@ mod tests {
             "{arguments}"
         );
         assert!(arguments.ends_with(" -T pro true"), "{arguments}");
+    }
+
+    #[test]
+    fn a_port_is_in_use_whichever_address_answers() {
+        for address in ["127.0.0.1:0", "[::1]:0", "0.0.0.0:0"] {
+            let listener = std::net::TcpListener::bind(address).expect("can listen");
+            let port = listener.local_addr().unwrap().port();
+            assert!(answers_here(port), "{address}");
+            drop(listener);
+            assert!(!answers_here(port), "{address}");
+        }
     }
 }

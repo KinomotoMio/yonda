@@ -3,8 +3,8 @@
 
 use std::convert::Infallible;
 use std::io::{BufRead, BufReader};
-use std::process::{Command, Stdio};
-use std::sync::Arc;
+use std::process::{Child, Command, Stdio};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use yonda_protocol::{HostMessage, Kind};
@@ -22,6 +22,8 @@ pub struct Options {
     pub remote_yonda: Option<String>,
     pub include_all: bool,
     pub offset: u16,
+    /// Mirror to another local port when the one wanted is in use.
+    pub settle_for_another_port: bool,
 }
 
 /// Why the first connection could not be made. After one success, failures are retried.
@@ -31,30 +33,81 @@ pub enum Failure {
     AlreadyRunning,
     SshUnavailable(String),
     HostNotInstalled,
-    ConnectFailed { status: i32 },
+    ConnectFailed {
+        status: i32,
+    },
+    /// Not a failure: [`SystemSshMirror::stop`] was called.
+    Stopped,
+}
+
+impl Failure {
+    /// What to tell the person who asked for `host`.
+    pub fn message(&self, host: &str) -> String {
+        match self {
+            Failure::StateDirectory(reason) => {
+                format!(
+                    "cannot use {}: {reason}",
+                    SshControl::default_state_directory().display()
+                )
+            }
+            Failure::AlreadyRunning => format!("another `yonda up {host}` is already running"),
+            Failure::SshUnavailable(reason) => format!("could not start ssh: {reason}"),
+            Failure::HostNotInstalled => format!("yonda is not installed on {host}"),
+            Failure::ConnectFailed { status } => {
+                format!("could not connect to {host} (ssh exited with status {status})")
+            }
+            Failure::Stopped => "stopped".to_string(),
+        }
+    }
 }
 
 pub struct SystemSshMirror {
     options: Options,
     control: SshControl,
+    running: Mutex<Running>,
+    stopped: Condvar,
+}
+
+#[derive(Default)]
+struct Running {
+    stop: bool,
+    ssh: Option<Child>,
 }
 
 impl SystemSshMirror {
     pub fn new(options: Options) -> Self {
         let control = SshControl::new(&options.host, &options.ssh_args, &SshControl::default_state_directory());
-        SystemSshMirror { options, control }
+        SystemSshMirror {
+            options,
+            control,
+            running: Mutex::default(),
+            stopped: Condvar::new(),
+        }
     }
 
     pub fn control(&self) -> &SshControl {
         &self.control
     }
 
-    /// Closes the connection and every forward on it. Safe to call from another thread.
+    /// Closes the connection and every forward on it, for good: [`run`](Self::run) returns.
+    /// Safe to call from another thread, and at any time.
     pub fn stop(&self) {
-        self.control.stop_master();
+        let mut running = self.running();
+        running.stop = true;
+        self.stopped.notify_all();
+        // Asked, ssh takes its socket away with it. One still connecting cannot be asked.
+        if let Some(ssh) = &mut running.ssh
+            && !self.control.stop_master()
+        {
+            let _ = ssh.kill();
+        }
     }
 
-    /// Runs until the process ends; returns only if the host could not be reached at all.
+    fn running(&self) -> MutexGuard<'_, Running> {
+        self.running.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Runs until it is stopped, or returns because the host could not be reached at all.
     /// `on_diagnostic` receives ssh's own messages and runs on another thread.
     pub fn run(
         &self,
@@ -80,6 +133,10 @@ impl SystemSshMirror {
                 return Err(Failure::AlreadyRunning);
             }
 
+            let mut running = self.running();
+            if running.stop {
+                return Err(Failure::Stopped);
+            }
             let mut master = Command::new("ssh")
                 .args(self.control.master_arguments(&remote_command))
                 .stdin(Stdio::null())
@@ -89,6 +146,8 @@ impl SystemSshMirror {
                 .map_err(|error| Failure::SshUnavailable(error.to_string()))?;
             let output = master.stdout.take().expect("stdout is piped");
             let errors = master.stderr.take().expect("stderr is piped");
+            running.ssh = Some(master);
+            drop(running);
             let report = Arc::clone(&on_diagnostic);
             let diagnostics = std::thread::spawn(move || {
                 for line in lines(errors) {
@@ -99,6 +158,7 @@ impl SystemSshMirror {
             });
 
             let mut session = MirrorSession::new(&self.control, self.options.offset);
+            session.settle_for_another_port = self.options.settle_for_another_port;
             let mut connected = false;
             for line in lines(output) {
                 let Some(message) = HostMessage::decode(&line) else {
@@ -110,10 +170,21 @@ impl SystemSshMirror {
                     delay = Duration::from_secs(1);
                 }
                 session.handle(&message).into_iter().for_each(&mut on_event);
+                // Before the host has said what is running, there is nothing to tell.
+                if message.kind != Kind::Hello
+                    && let Some(servers) = session.changed()
+                {
+                    on_event(MirrorEvent::Serving { servers });
+                }
             }
 
-            let status = master.wait().map(exit_code).unwrap_or(1);
+            // Its output has ended, so it is about to end too.
+            let ssh = self.running().ssh.take();
+            let status = ssh.map_or(1, |mut ssh| ssh.wait().map(exit_code).unwrap_or(1));
             let _ = diagnostics.join();
+            if self.running().stop {
+                return Err(Failure::Stopped);
+            }
             if !ever_connected {
                 return Err(if status == 127 {
                     Failure::HostNotInstalled
@@ -125,7 +196,10 @@ impl SystemSshMirror {
                 session.connection_lost().into_iter().for_each(&mut on_event);
             }
             on_event(MirrorEvent::Reconnecting { after: delay });
-            std::thread::sleep(delay);
+            let waiting = self
+                .stopped
+                .wait_timeout_while(self.running(), delay, |running| !running.stop);
+            drop(waiting);
             delay = (delay * 2).min(Duration::from_secs(10));
         }
     }
@@ -182,6 +256,20 @@ mod tests {
         let searched = host_command(None, "host watch");
         assert!(searched.starts_with("sh -c 'for y in yonda "), "{searched}");
         assert!(searched.ends_with("exit 127'"), "{searched}");
+    }
+
+    #[test]
+    fn a_mirror_stopped_before_it_runs_does_not_connect() {
+        let state = std::env::temp_dir().join(format!("yonda-stop-{}", std::process::id()));
+        let mut mirror = SystemSshMirror::new(Options {
+            host: "unreachable.invalid".to_string(),
+            ..Options::default()
+        });
+        mirror.control.control_path = state.join("cm");
+        mirror.stop();
+        let ended = mirror.run(|event| panic!("{event:?}"), |line| panic!("{line}"));
+        assert_eq!(ended, Err(Failure::Stopped));
+        let _ = std::fs::remove_dir_all(state);
     }
 
     #[test]

@@ -60,6 +60,23 @@ pub enum MirrorEvent {
     Reconnecting {
         after: Duration,
     },
+    /// All that is running on the host now, after any of it changed. The events above say
+    /// what happened to each forward; this is for showing the whole.
+    Serving {
+        servers: Vec<DevServer>,
+    },
+}
+
+/// A dev server on the host, as somebody on this machine would look for it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DevServer {
+    /// The project it was started in, with the branch in a worktree.
+    pub project: Option<String>,
+    pub process: String,
+    /// The port on the host.
+    pub port: u16,
+    /// The port that leads to it on this machine; none while there is no port to be had.
+    pub local_port: Option<u16>,
 }
 
 /// The state of one connection's mirrored ports. Feed it what the host says; it drives the
@@ -70,6 +87,10 @@ pub struct MirrorSession<F: PortForwarder> {
     active: BTreeMap<u16, Forward>,
     blocked: BTreeMap<u16, Forward>,
     latest: Vec<ListeningPort>,
+    /// Take another local port when the one wanted is in use. Both machines of somebody
+    /// who builds on both will have something at 5173.
+    pub settle_for_another_port: bool,
+    told: Option<Vec<DevServer>>,
 }
 
 impl<F: PortForwarder> MirrorSession<F> {
@@ -80,7 +101,60 @@ impl<F: PortForwarder> MirrorSession<F> {
             active: BTreeMap::new(),
             blocked: BTreeMap::new(),
             latest: Vec::new(),
+            settle_for_another_port: false,
+            told: None,
         }
+    }
+
+    /// What is running on the host, if that is different from the last time this was asked.
+    pub fn changed(&mut self) -> Option<Vec<DevServer>> {
+        let servers = self.servers();
+        if self.told.as_ref() == Some(&servers) {
+            return None;
+        }
+        self.told = Some(servers.clone());
+        Some(servers)
+    }
+
+    /// By project, so that the servers of one are together, and those of none come last.
+    fn servers(&self) -> Vec<DevServer> {
+        let mut servers: Vec<DevServer> = self
+            .latest
+            .iter()
+            .map(|port| DevServer {
+                project: port.project.clone(),
+                process: port.process.clone(),
+                port: port.port,
+                local_port: self.active.get(&port.port).map(|forward| forward.local_port),
+            })
+            .collect();
+        servers
+            .sort_by(|a, b| (a.project.is_none(), &a.project, a.port).cmp(&(b.project.is_none(), &b.project, b.port)));
+        servers
+    }
+
+    /// Sets the forward up, at another local port if it may. `Ok` is the one now in place.
+    fn add(&self, forward: &Forward) -> Result<Forward, String> {
+        let reason = match self.forwarder.add(forward) {
+            Ok(()) => return Ok(forward.clone()),
+            Err(reason) => reason,
+        };
+        if self.settle_for_another_port {
+            for further in [10_000, 20_000, 30_000] {
+                // Below what systems hand out by themselves, so nothing takes it by chance.
+                let Some(local_port) = forward.local_port.checked_add(further).filter(|port| *port < 49_152) else {
+                    break;
+                };
+                let other = Forward {
+                    local_port,
+                    ..forward.clone()
+                };
+                if self.forwarder.add(&other).is_ok() {
+                    return Ok(other);
+                }
+            }
+        }
+        Err(reason)
     }
 
     /// Forwards in place, keyed by host port.
@@ -118,6 +192,7 @@ impl<F: PortForwarder> MirrorSession<F> {
         self.active.clear();
         self.blocked.clear();
         self.latest.clear();
+        self.told = None;
         vec![MirrorEvent::Disconnected {
             dropped_forwards: dropped,
         }]
@@ -140,7 +215,7 @@ impl<F: PortForwarder> MirrorSession<F> {
             let Some(source) = wanted.get(&forward.remote_port) else {
                 continue;
             };
-            match self.forwarder.add(&forward) {
+            match self.add(&forward) {
                 Err(reason) => {
                     if self.blocked.get(&forward.remote_port) != Some(&forward) {
                         events.push(MirrorEvent::Blocked {
@@ -150,7 +225,7 @@ impl<F: PortForwarder> MirrorSession<F> {
                     }
                     self.blocked.insert(forward.remote_port, forward);
                 }
-                Ok(()) => {
+                Ok(forward) => {
                     self.blocked.remove(&forward.remote_port);
                     self.active.insert(forward.remote_port, forward.clone());
                     events.push(MirrorEvent::Mirrored {
@@ -333,5 +408,58 @@ mod tests {
 
         // After reconnecting, the same ports are set up again from scratch.
         assert_eq!(session.handle(&snapshot(&[local(3000), local(4000)])).len(), 2);
+    }
+
+    #[test]
+    fn a_port_in_use_here_is_reached_at_another_that_is_kept() {
+        let forwarder = FakeForwarder::default();
+        forwarder.refused.borrow_mut().extend([5173, 15173]);
+        let mut session = MirrorSession::new(&forwarder, 0);
+        session.settle_for_another_port = true;
+        let snapshot = HostMessage::snapshot(vec![port(5173, "::1")]);
+        session.handle(&snapshot);
+        assert_eq!(session.changed().unwrap()[0].local_port, Some(25173));
+
+        // Free again, but whoever has the page open at the other port keeps it.
+        forwarder.refused.borrow_mut().clear();
+        assert_eq!(session.handle(&snapshot), vec![]);
+        assert_eq!(session.changed(), None);
+        assert_eq!(forwarder.log.borrow().last().unwrap(), "add 25173");
+    }
+
+    #[test]
+    fn what_is_running_is_told_whole_and_only_when_it_changes() {
+        let forwarder = FakeForwarder::default();
+        forwarder.refused.borrow_mut().insert(3000);
+        let mut session = MirrorSession::new(&forwarder, 0);
+        let named = |number, project: Option<&str>| ListeningPort {
+            project: project.map(String::from),
+            ..port(number, "::1")
+        };
+        session.handle(&HostMessage::snapshot(vec![
+            named(3000, None),
+            named(4000, Some("shop")),
+            named(5000, Some("blog")),
+        ]));
+        let servers = session.changed().unwrap();
+        let seen: Vec<_> = servers
+            .iter()
+            .map(|server| (server.project.as_deref(), server.port, server.local_port))
+            .collect();
+        assert_eq!(
+            seen,
+            [
+                (Some("blog"), 5000, Some(5000)),
+                (Some("shop"), 4000, Some(4000)),
+                (None, 3000, None),
+            ]
+        );
+        session.handle(&HostMessage::ping());
+        assert_eq!(session.changed(), None);
+
+        // The same forward, for a worktree that is now on another branch.
+        let events = session.handle(&HostMessage::snapshot(vec![named(4000, Some("shop · two"))]));
+        assert!(!events.iter().any(|event| matches!(event, MirrorEvent::Mirrored { .. })));
+        assert_eq!(session.changed().unwrap()[0].project.as_deref(), Some("shop · two"));
     }
 }

@@ -18,6 +18,10 @@ impl Forward {
             local_port,
         }
     }
+
+    fn leads_where(&self, other: &Forward) -> bool {
+        self.remote_port == other.remote_port && self.connect_host == other.connect_host
+    }
 }
 
 /// The difference between what the host is serving and what is currently mirrored.
@@ -32,6 +36,9 @@ impl ForwardPlan {
     /// - `desired`: ports the host reports right now.
     /// - `active`: forwards currently in place, keyed by host port.
     /// - `offset`: added to the host port to get the local one (0 mirrors to the same port).
+    ///
+    /// A forward in place stays while it leads to the right server, also when it had to
+    /// settle for another local port than this one.
     pub fn make(desired: &[ListeningPort], active: &BTreeMap<u16, Forward>, offset: u16) -> ForwardPlan {
         let mut wanted: BTreeMap<u16, Forward> = BTreeMap::new();
         for port in desired {
@@ -45,12 +52,12 @@ impl ForwardPlan {
         ForwardPlan {
             remove: active
                 .values()
-                .filter(|f| wanted.get(&f.remote_port) != Some(*f))
+                .filter(|f| !wanted.get(&f.remote_port).is_some_and(|wanted| wanted.leads_where(f)))
                 .cloned()
                 .collect(),
             add: wanted
                 .values()
-                .filter(|f| active.get(&f.remote_port) != Some(*f))
+                .filter(|f| !active.get(&f.remote_port).is_some_and(|active| active.leads_where(f)))
                 .cloned()
                 .collect(),
         }

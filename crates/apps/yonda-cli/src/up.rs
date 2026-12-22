@@ -3,7 +3,6 @@ use std::sync::Arc;
 
 use yonda_client::MirrorEvent;
 use yonda_unix::signals;
-use yonda_unix::ssh_control::SshControl;
 use yonda_unix::system_ssh::{Failure, Options, SystemSshMirror};
 
 use crate::support::{fail, say};
@@ -17,6 +16,8 @@ pub fn run(host: &str, ssh_args: &[String], remote_yonda: Option<&str>, include_
         remote_yonda: remote_yonda.map(str::to_string),
         include_all,
         offset,
+        // Whoever types a command can also give an offset, and is told why.
+        settle_for_another_port: false,
     }));
 
     let stopper = Arc::clone(&mirror);
@@ -34,24 +35,16 @@ pub fn run(host: &str, ssh_args: &[String], remote_yonda: Option<&str>, include_
         Err(failure) => failure,
         Ok(never) => match never {},
     };
+    let message = failure.message(host);
     match failure {
-        Failure::StateDirectory(reason) => fail(
-            &format!(
-                "cannot use {}: {reason}",
-                SshControl::default_state_directory().display()
-            ),
-            1,
-        ),
-        Failure::AlreadyRunning => fail(&format!("another `yonda up {host}` is already running"), 1),
-        Failure::SshUnavailable(reason) => fail(&format!("could not start ssh: {reason}"), 1),
+        // The signal handler ends the process, with its own status.
+        Failure::Stopped => std::process::exit(0),
         Failure::HostNotInstalled => fail(
-            &format!("yonda is not installed on {host}. Install it there, or pass --remote-yonda PATH."),
+            &format!("{message}. Install it there, or pass --remote-yonda PATH."),
             127,
         ),
-        Failure::ConnectFailed { status } => fail(
-            &format!("could not connect to {host} (ssh exited with status {status})"),
-            if status == 0 { 1 } else { status },
-        ),
+        Failure::ConnectFailed { status } if status != 0 => fail(&message, status),
+        _ => fail(&message, 1),
     }
 }
 
@@ -85,5 +78,7 @@ fn show(host: &str, event: &MirrorEvent) {
             say(&format!("yonda: connection to {host} lost"));
         }
         MirrorEvent::Reconnecting { after } => say(&format!("yonda: retrying in {}s", after.as_secs())),
+        // Each change to it was printed as it happened.
+        MirrorEvent::Serving { .. } => {}
     }
 }
