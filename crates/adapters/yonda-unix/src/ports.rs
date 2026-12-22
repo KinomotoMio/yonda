@@ -1,6 +1,10 @@
 //! This machine's dev servers, as the core's port watcher sees them: where the listening
 //! ports come from, and what the mirroring policy is told about this system and this user.
 
+use std::io::{ErrorKind, Read, Write};
+use std::net::{TcpStream, ToSocketAddrs};
+use std::time::Duration;
+
 use yonda_host::ports::Entry;
 use yonda_host::{MirrorPolicy, PortSource, PortWatcher, ProjectResolver};
 
@@ -41,6 +45,44 @@ pub fn watcher(include_all: bool) -> Option<PortWatcher> {
     let mut watcher = PortWatcher::new(source()?, (!include_all).then(policy), resolver(), system::hostname());
     watcher.calls = Some(crate::calls::here());
     Some(watcher)
+}
+
+/// The project the directory is in.
+pub fn project(directory: &str) -> Option<String> {
+    resolver().project(directory).map(|project| project.name)
+}
+
+/// Whether the server has a page to look at. One that takes its time, as when it first has to
+/// build the page, is taken to.
+pub fn has_a_page(server: &yonda_protocol::ListeningPort) -> bool {
+    const PATIENCE: Duration = Duration::from_millis(700);
+    let Ok(mut addresses) = (server.connect_host.as_str(), server.port).to_socket_addrs() else {
+        return false;
+    };
+    let Some(mut stream) = addresses.find_map(|address| TcpStream::connect_timeout(&address, PATIENCE).ok()) else {
+        return false;
+    };
+    let _ = stream.set_read_timeout(Some(PATIENCE));
+    let request = format!(
+        "GET / HTTP/1.1\r\nHost: localhost:{}\r\nAccept: text/html\r\nConnection: close\r\n\r\n",
+        server.port
+    );
+    if stream.write_all(request.as_bytes()).is_err() {
+        return false;
+    }
+    let mut head = Vec::new();
+    let mut piece = [0; 2048];
+    while head.len() < 16 * 1024 && !head.windows(4).any(|four| four == b"\r\n\r\n") {
+        match stream.read(&mut piece) {
+            Ok(0) => break,
+            Ok(read) => head.extend_from_slice(&piece[..read]),
+            Err(error) if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
+                return head.is_empty();
+            }
+            Err(_) => return false,
+        }
+    }
+    yonda_host::away::has_a_page(&String::from_utf8_lossy(&head))
 }
 
 /// Everything listening on this machine right now, whether or not it would be mirrored.

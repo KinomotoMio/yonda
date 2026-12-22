@@ -12,6 +12,7 @@
 //! | `ports::PortSource` | [`ports`] (macOS so far) |
 //! | a home directory, a host name, where system ports begin | [`system`] |
 //! | `calls::CallStore` | [`calls`] |
+//! | whether somebody is at the machine | [`presence`] (macOS so far) |
 //! | `PortForwarder` | [`ssh_control`], kept alive by [`system_ssh`] |
 //! | the two-way stream a window channel runs over | [`connect`] (client), [`attach`] (host) |
 //! | when a file was dropped, and getting it across | [`drop`] |
@@ -30,6 +31,7 @@ pub mod drop;
 pub mod ports;
 #[cfg(target_os = "macos")]
 mod ports_macos;
+pub mod presence;
 pub mod settings;
 pub mod shell;
 pub mod signals;

@@ -87,6 +87,7 @@ the two differ, or when something named in the last column is not where the tabl
 | `ProjectResolver::new` | entry | `crates/core/yonda-host/src/ports/project.rs` | What is at a path: nothing, a directory, or a file and its text. Finds the repository and, in a linked worktree, the branch. | `resolver` in `crates/adapters/yonda-unix/src/ports.rs` |
 | `PortWatcher::new` | entry | `crates/core/yonda-host/src/ports/watcher.rs` | The three above, and the machine's name. | `watcher` in `crates/adapters/yonda-unix/src/ports.rs`, with `hostname` in `crates/adapters/yonda-unix/src/system.rs` |
 | `CallStore` | platform | `crates/core/yonda-host/src/calls.rs` | Keeping calls and their answers, whichever programs are running. | `CallDirectory` in `crates/adapters/yonda-unix/src/calls.rs` (a directory for each call, only for this user) |
+| `Presence::new` | entry | `crates/core/yonda-host/src/away.rs` | Whether somebody is at the machine: the screen locked, the agent started from another machine, how long since the last input. | `here` in `crates/adapters/yonda-unix/src/presence.rs` |
 | `WindowProvider` | platform | `crates/core/yonda-host/src/share/mod.rs` | Listing windows, capturing and encoding one, injecting input. | `ScreenWindowProvider` in `platforms/darwin/Sources/macOS/YondaHostKit/ScreenWindowProvider.swift`, through `ProviderBridge` in `crates/apps/yonda-ffi/src/lib.rs` |
 | `FrameSink` | entry | `crates/core/yonda-host/src/share/mod.rs` | Each encoded frame, handed to the session. | called by `ScreenWindowProvider` in `platforms/darwin/Sources/macOS/YondaHostKit/ScreenWindowProvider.swift` |
 | `serve` | entry | `crates/core/yonda-host/src/share/mod.rs` | Each client's connection, as a reader and a writer. | `AttachServer` in `crates/adapters/yonda-unix/src/attach.rs` (a socket that `sshd` leads to) |
@@ -339,6 +340,14 @@ The core coordinates negotiation, pacing and repair. Adapters establish
 connections and handle capture, playback and input on each platform.
 
 ## A call, from an agent to the person
+
+An agent that has Yonda's hook knows of calls without being told by the person. When a
+session starts, `yonda hook` says in a few words that there are calls. When the agent is
+about to stop, the core ([`worth_a_call`](../crates/core/yonda-host/src/away.rs)) decides
+whether to remind it, once: only while the person is away, about a page that the agent's own
+project serves, and not while a call about it waits or soon after one was set aside. Both
+agents it is for, Claude Code and Codex, hand a hook the same event and understand the same
+reply. It never keeps an agent from stopping because something went wrong in it.
 
 1. An agent runs `yonda call <page> "<question>"`. The command checks that something
    listens at the page's port and hands the call to the core
