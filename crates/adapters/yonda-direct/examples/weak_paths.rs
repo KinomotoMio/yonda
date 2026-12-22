@@ -71,7 +71,7 @@ const RESTS: (Duration, Duration) = (ms(3_000), ms(1_500));
 /// The bits a pixel that a frame of scrolled text is worth, and a keyframe of it.
 const WORTH: (f64, f64) = (0.12, 0.35);
 
-const PATHS: [Path; 5] = [
+const PATHS: [Path; 6] = [
     Path {
         name: "home wireless, 5 ms, hold-ups of 120 ms",
         delay: ms(2),
@@ -121,6 +121,18 @@ const PATHS: [Path; 5] = [
         bits_per_second: 4e6,
         queue: ms(300),
         stands_still: Some((ms(12_000), ms(800))),
+    },
+    // As a phone's hotspot was, whose packets went by a relay on another continent: more
+    // time is lost waiting than sending, and once the way there changed.
+    Path {
+        name: "far relay, 380 ms and up to 500 more, 700 kbit/s, a break of 5 s",
+        delay: ms(190),
+        jitter: ms(250),
+        loss: 0.002,
+        run: 3.0,
+        bits_per_second: 700e3,
+        queue: ms(3_000),
+        stands_still: Some((ms(20_000), ms(5_000))),
     },
 ];
 
