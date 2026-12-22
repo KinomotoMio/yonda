@@ -10,7 +10,7 @@ pub mod project;
 pub mod watcher;
 
 pub use policy::MirrorPolicy;
-pub use project::ProjectResolver;
+pub use project::{Entry, Project, ProjectResolver};
 pub use watcher::PortWatcher;
 
 use yonda_protocol::ListeningPort;

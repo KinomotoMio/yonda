@@ -79,6 +79,8 @@ mod tests {
 
     use yonda_protocol::Kind;
 
+    use crate::ports::Entry;
+
     use super::*;
 
     /// Plays back a fixed sequence of scans, repeating the last one.
@@ -102,6 +104,7 @@ mod tests {
             process: "node".to_string(),
             cwd: Some(cwd.to_string()),
             project: None,
+            worktree: false,
         }
     }
 
@@ -109,7 +112,7 @@ mod tests {
         let mut watcher = PortWatcher::new(
             Box::new(Scripted(scans.into())),
             policy,
-            ProjectResolver::new(|_| false),
+            ProjectResolver::new(|_| Entry::Nothing),
             Some("a host".to_string()),
         );
         watcher.interval = Duration::from_millis(1);

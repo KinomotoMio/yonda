@@ -30,9 +30,13 @@ pub struct ListeningPort {
     pub process: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cwd: Option<String>,
-    /// Name of the project the owning process was started in, if any.
+    /// Name of the project the owning process was started in, if any. In a linked git
+    /// worktree the branch follows the repository's name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project: Option<String>,
+    /// The process was started in a linked git worktree.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub worktree: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -112,6 +116,7 @@ mod tests {
             process: "node".to_string(),
             cwd: Some("/x/app".to_string()),
             project: Some("app".to_string()),
+            worktree: false,
         }
     }
 
@@ -160,6 +165,7 @@ mod tests {
         let line = HostMessage::snapshot(vec![ListeningPort {
             cwd: None,
             project: None,
+            worktree: false,
             ..port(8000, "127.0.0.1")
         }])
         .encoded_line();

@@ -201,6 +201,7 @@ mod tests {
             process: "node".to_string(),
             cwd: Some("/x/app".to_string()),
             project: Some("app".to_string()),
+            worktree: false,
         }
     }
 

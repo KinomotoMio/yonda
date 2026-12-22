@@ -22,7 +22,7 @@ impl PortSource for LibprocPortSource {
             }
             let cwd = working_directory(pid);
             let process = process_name(pid);
-            let project = cwd.as_deref().and_then(|cwd| resolver.project_name(cwd));
+            let project = cwd.as_deref().and_then(|cwd| resolver.project(cwd));
             for (port, connect_host) in sockets {
                 let candidate = ListeningPort {
                     port,
@@ -30,7 +30,8 @@ impl PortSource for LibprocPortSource {
                     pid,
                     process: process.clone(),
                     cwd: cwd.clone(),
-                    project: project.clone(),
+                    worktree: project.as_ref().is_some_and(|project| project.worktree),
+                    project: project.as_ref().map(|project| project.name.clone()),
                 };
                 match best.get(&port) {
                     Some(existing) if !prefer(&candidate, existing) => {}
@@ -238,7 +239,8 @@ mod tests {
             std::fs::canonicalize(cwd).unwrap(),
             std::fs::canonicalize(std::env::current_dir().unwrap()).unwrap()
         );
-        assert_eq!(found.project, crate::ports::resolver().project_name(cwd));
+        let project = crate::ports::resolver().project(cwd);
+        assert_eq!(found.project, project.map(|project| project.name));
         assert!(
             !found.process.is_empty() && !found.process.contains('/'),
             "{}",

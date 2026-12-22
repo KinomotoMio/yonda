@@ -222,7 +222,9 @@ on the host. Run `yonda help` for all commands.
 
 On the host, run `yonda host ports` to preview the default selection. Yonda
 looks for listeners whose working directory is below your home directory,
-excluding `~/Library` and hidden directories. It skips SSH listeners and
+excluding `~/Library` and hidden directories. A linked git worktree counts
+wherever it is, since coding agents keep theirs in hidden directories, and is
+listed with its branch: `shop · new-sidebar`. Yonda skips SSH listeners and
 ports in the ephemeral range. The client uses the same port number by default.
 Use `--offset <n>` for conflicts. Review `yonda host ports --all` before using
 `yonda up <host> --all`, which includes services outside the project filter.

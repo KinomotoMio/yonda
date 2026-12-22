@@ -6,7 +6,8 @@ use yonda_protocol::ListeningPort;
 ///
 /// Two observations do the work:
 /// - A dev server is started from a directory the user works in. Chat apps, IDE helpers and
-///   system services run from `/`, `~/Library`, app bundles or dot-directories.
+///   system services run from `/`, `~/Library`, app bundles or dot-directories. A linked git
+///   worktree is worked in wherever it is, and coding agents keep theirs in dot-directories.
 /// - A dev server listens on a port someone chose. Ports the system handed out (the ephemeral
 ///   range) are internal plumbing between processes.
 #[derive(Debug, Clone)]
@@ -39,7 +40,7 @@ impl MirrorPolicy {
         let Some(cwd) = &port.cwd else { return false };
         port.port < self.ephemeral_start
             && !self.excluded_processes.contains(&port.process)
-            && self.is_work_directory(cwd)
+            && self.is_work_directory(cwd, port.worktree)
     }
 
     pub fn filter(&self, ports: Vec<ListeningPort>) -> Vec<ListeningPort> {
@@ -47,15 +48,15 @@ impl MirrorPolicy {
     }
 
     /// Inside the home directory, but not the home directory itself, `~/Library`, or anything
-    /// under a dot-directory.
-    fn is_work_directory(&self, cwd: &str) -> bool {
+    /// under a dot-directory that is not a worktree.
+    fn is_work_directory(&self, cwd: &str, worktree: bool) -> bool {
         let Some(inside) = cwd.strip_prefix(&self.home).and_then(|rest| rest.strip_prefix('/')) else {
             return false;
         };
         let mut components = inside.split('/').filter(|component| !component.is_empty()).peekable();
         match components.peek() {
             None | Some(&"Library") => false,
-            Some(_) => !components.any(|component| component.starts_with('.')),
+            Some(_) => worktree || !components.any(|component| component.starts_with('.')),
         }
     }
 }
@@ -76,6 +77,7 @@ mod tests {
             process: "node".to_string(),
             cwd: cwd.map(str::to_string),
             project: None,
+            worktree: false,
         }
     }
 
@@ -99,6 +101,26 @@ mod tests {
         assert!(!policy.should_mirror(&port(6001, Some("/Users/someone/code/app/.cache/helper"))));
         assert!(!policy.should_mirror(&port(6002, Some("/Users/someone-else/code/app"))));
         assert!(!policy.should_mirror(&port(6003, None)));
+    }
+
+    #[test]
+    fn mirrors_servers_started_in_a_worktree_an_agent_made() {
+        for cwd in [
+            "/Users/someone/code/app/.claude/worktrees/brave-fox/web",
+            "/Users/someone/.codex/worktrees/1f/app",
+        ] {
+            let helper = port(5173, Some(cwd));
+            assert!(!policy().should_mirror(&helper));
+            assert!(policy().should_mirror(&ListeningPort {
+                worktree: true,
+                ..helper
+            }));
+        }
+        let elsewhere = ListeningPort {
+            worktree: true,
+            ..port(5173, Some("/Users/someone/Library/Caches/tool/app"))
+        };
+        assert!(!policy().should_mirror(&elsewhere));
     }
 
     #[test]

@@ -1,6 +1,7 @@
 //! This machine's dev servers, as the core's port watcher sees them: where the listening
 //! ports come from, and what the mirroring policy is told about this system and this user.
 
+use yonda_host::ports::Entry;
 use yonda_host::{MirrorPolicy, PortSource, PortWatcher, ProjectResolver};
 
 use crate::system;
@@ -25,7 +26,13 @@ pub fn policy() -> MirrorPolicy {
 
 /// Finds a working directory's project by looking for the repository it is in.
 pub fn resolver() -> ProjectResolver {
-    ProjectResolver::new(|directory| directory.join(".git").exists())
+    ProjectResolver::new(|path| {
+        if path.is_dir() {
+            Entry::Directory
+        } else {
+            std::fs::read_to_string(path).map_or(Entry::Nothing, Entry::Text)
+        }
+    })
 }
 
 /// A watcher of this machine's ports: the ones worth mirroring, or with `include_all`

@@ -322,6 +322,7 @@ mod tests {
             process: "node".to_string(),
             cwd: Some(cwd.to_string()),
             project: Some(project.to_string()),
+            worktree: false,
         }
     }
 
@@ -464,6 +465,13 @@ mod tests {
         assert_eq!(
             standing(&call, &[server(3000, "/work/shop/web", "shop")]),
             Standing::Gone
+        );
+        assert_eq!(
+            standing(&call, &[server(5173, "/work/shop/.agent/web", "shop · new-sidebar")]),
+            Standing::Another {
+                project: Some("shop · new-sidebar".to_string())
+            },
+            "another worktree of the same repository is not what the person was called about"
         );
         assert_eq!(
             standing(&call, &[server(5173, "/work/blog", "blog")]),
