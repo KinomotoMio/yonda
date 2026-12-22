@@ -4,6 +4,10 @@
 //! cargo run --release -p yonda-direct --example weak_paths [seconds] [pacing/repair[/transport] ...]
 //! ```
 //!
+//! With `rests` before the seconds, the screen is one that is worked on: still for three
+//! seconds, then scrolled for one and a half, over and over. What a pacer learnt while there
+//! was little to send then decides how the scrolling looks.
+//!
 //! The host's session, the direct connection and the client are the real ones. Between
 //! them is a path made up here: it holds packets up, loses some, lets only so many through
 //! and at times stands still. What it loses is drawn from a fixed sequence, so every
@@ -59,7 +63,25 @@ const fn ms(milliseconds: u64) -> Duration {
     Duration::from_millis(milliseconds)
 }
 
-const PATHS: [Path; 4] = [
+/// The picture's size, and the most frames a second asked for, as a viewer does by itself.
+const PIXELS: (u32, u32) = (2400, 1600);
+const FRAMES: u32 = 60;
+/// How long the screen rests and then moves, where it rests.
+const RESTS: (Duration, Duration) = (ms(3_000), ms(1_500));
+/// The bits a pixel that a frame of scrolled text is worth, and a keyframe of it.
+const WORTH: (f64, f64) = (0.12, 0.35);
+
+const PATHS: [Path; 5] = [
+    Path {
+        name: "home wireless, 5 ms, hold-ups of 120 ms",
+        delay: ms(2),
+        jitter: ms(3),
+        loss: 0.001,
+        run: 1.5,
+        bits_per_second: 150e6,
+        queue: ms(150),
+        stands_still: Some((ms(3_100), ms(120))),
+    },
     Path {
         name: "same network",
         delay: ms(6),
@@ -260,13 +282,19 @@ struct Encoder {
     frames_per_second: AtomicU32,
 }
 
-/// Something moves on the screen all the time, as while scrolling.
+/// What a frame of a moving screen is filled with, to be told apart when it is shown.
+const MOVES: u8 = 0xA5;
+
+/// Something moves on the screen all the time, as while scrolling, or with rests between.
 #[derive(Default)]
-struct Screen(Mutex<HashMap<u64, Arc<Encoder>>>);
+struct Screen {
+    encoders: Mutex<HashMap<u64, Arc<Encoder>>>,
+    rests: bool,
+}
 
 impl Screen {
     fn of(&self, capture: u64) -> Arc<Encoder> {
-        Arc::clone(self.0.lock().unwrap().entry(capture).or_default())
+        Arc::clone(self.encoders.lock().unwrap().entry(capture).or_default())
     }
 }
 
@@ -285,7 +313,10 @@ impl WindowProvider for Screen {
     fn start(&self, capture: u64, _: u32, _: CaptureOptions, sink: Arc<dyn FrameSink>) -> Result<Picture, String> {
         let encoder = self.of(capture);
         encoder.keyframe_wanted.store(true, Ordering::SeqCst);
+        let rests = self.rests;
         std::thread::spawn(move || {
+            let began = Instant::now();
+            let pixels = f64::from(PIXELS.0) * f64::from(PIXELS.1);
             let mut chance = Chance(0xD1B5_4A32);
             // Bits spent beyond the rate, which the next frames make up for.
             let mut owed = 0.0f64;
@@ -303,11 +334,17 @@ impl WindowProvider for Screen {
                 let mend = encoder.mend_wanted.swap(false, Ordering::SeqCst);
                 let mends = mend && encoder.can_build.load(Ordering::SeqCst);
                 let keyframe = encoder.keyframe_wanted.swap(false, Ordering::SeqCst) || (mend && !mends);
+                let into = began.elapsed().as_nanos() % (RESTS.0 + RESTS.1).as_nanos();
+                let moves = !rests || into >= RESTS.0.as_nanos();
                 let even = f64::from(bitrate) / f64::from(rate);
                 let bits = if keyframe {
-                    even * 6.0
+                    (even * 6.0).min(if rests { WORTH.1 * pixels } else { f64::MAX })
+                } else if !moves {
+                    // A cursor that blinks.
+                    3_000.0
                 } else {
-                    (even * (0.6 + 0.8 * chance.next()) - owed / 15.0).max(even * 0.25)
+                    let bits = (even * (0.6 + 0.8 * chance.next()) - owed / 15.0).max(even * 0.25);
+                    bits.min(if rests { WORTH.0 * pixels } else { f64::MAX })
                 };
                 owed = (owed + bits - even).max(0.0);
                 let timestamp_us = now_us();
@@ -319,15 +356,15 @@ impl WindowProvider for Screen {
                     keyframe,
                     mends: mends && !keyframe,
                     timestamp_us,
-                    data: vec![0x5A; (bits / 8.0) as usize],
+                    data: vec![if moves && !keyframe { MOVES } else { 0x5A }; (bits / 8.0) as usize],
                 });
                 next += Duration::from_secs_f64(1.0 / f64::from(rate));
                 std::thread::sleep(next.saturating_duration_since(Instant::now()));
             }
         });
         Ok(Picture {
-            width: 2400,
-            height: 1600,
+            width: PIXELS.0,
+            height: PIXELS.1,
             codec: "test".into(),
         })
     }
@@ -362,6 +399,7 @@ struct Shown {
     late: Duration,
     bytes: usize,
     keyframe: bool,
+    moves: bool,
 }
 
 #[derive(Default)]
@@ -384,6 +422,7 @@ impl WindowObserver for Viewer {
             late,
             bytes: frame.data.len(),
             keyframe: frame.keyframe,
+            moves: frame.data.first() == Some(&MOVES),
         });
     }
     fn closed(&self, _: String) {}
@@ -421,9 +460,19 @@ struct Outcome {
     useful: f64,
     sent: f64,
     keyframes: usize,
+    /// From asking for the window to the first picture, and the longest wait for another in
+    /// the two seconds after it.
+    opened: Duration,
+    waited: Duration,
+    /// While the screen moved: frames a second, and bits a pixel of each.
+    moving: f64,
+    sharp: f64,
 }
 
-fn run(path: Path, pacing: &str, repair: &str, transport: Option<&str>, turn: u64, lasts: Duration) -> Outcome {
+fn run(path: Path, strategy: &str, rests: bool, turn: u64, lasts: Duration) -> Outcome {
+    let mut parts = strategy.split('/');
+    let (pacing, repair) = (parts.next().unwrap(), parts.next().expect("pacing/repair"));
+    let transport = parts.next();
     let over = Arc::new(AtomicBool::new(false));
     let (ours, theirs) = UnixStream::pair().unwrap();
     let listener = Listener::bind(
@@ -442,7 +491,10 @@ fn run(path: Path, pacing: &str, repair: &str, transport: Option<&str>, turn: u6
     };
     std::thread::spawn(move || {
         serve(
-            Arc::new(Screen::default()),
+            Arc::new(Screen {
+                rests,
+                ..Screen::default()
+            }),
             theirs.try_clone().unwrap(),
             theirs,
             serving,
@@ -479,11 +531,12 @@ fn run(path: Path, pacing: &str, repair: &str, transport: Option<&str>, turn: u6
         Some(connector),
     );
     *viewer.client.lock().unwrap() = Some(Arc::clone(&client));
+    let asked = Instant::now();
     client
         .open(
             1,
             CaptureOptions {
-                frames_per_second: Some(30),
+                frames_per_second: Some(FRAMES),
                 ..Default::default()
             },
         )
@@ -498,6 +551,12 @@ fn run(path: Path, pacing: &str, repair: &str, transport: Option<&str>, turn: u6
     let _ = ours.shutdown(std::net::Shutdown::Both);
 
     let shown = viewer.shown.lock().unwrap();
+    let opened = shown.first().map_or(SETTLING, |first| first.at - asked);
+    let first: Vec<Instant> = (shown.iter().map(|shown| shown.at))
+        .take_while(|at| *at < asked + opened + ms(2_000))
+        .chain([asked + opened + ms(2_000)])
+        .collect();
+    let waited = (first.windows(2).map(|pair| pair[1] - pair[0]).max()).unwrap_or_default();
     let shown: Vec<&Shown> = shown.iter().filter(|shown| (from..to).contains(&shown.at)).collect();
     let mut moments = vec![from];
     moments.extend(shown.iter().map(|shown| shown.at));
@@ -515,7 +574,20 @@ fn run(path: Path, pacing: &str, repair: &str, transport: Option<&str>, turn: u6
             .unwrap_or_default()
     };
     let seconds = (to - from).as_secs_f64();
+    let moved: Vec<usize> = (shown.iter().filter(|shown| shown.moves))
+        .map(|shown| shown.bytes)
+        .collect();
+    let share_moving = if rests {
+        RESTS.1.as_secs_f64() / (RESTS.0 + RESTS.1).as_secs_f64()
+    } else {
+        1.0
+    };
     Outcome {
+        opened,
+        waited,
+        moving: moved.len() as f64 / (seconds * share_moving),
+        sharp: moved.iter().sum::<usize>() as f64 * 8.0
+            / (moved.len().max(1) as f64 * f64::from(PIXELS.0) * f64::from(PIXELS.1)),
         still: stills.iter().sum::<Duration>().as_secs_f64() / seconds,
         stills: stills.len(),
         longest: stills.iter().max().copied().unwrap_or_default(),
@@ -529,6 +601,7 @@ fn run(path: Path, pacing: &str, repair: &str, transport: Option<&str>, turn: u6
 
 fn main() {
     let mut arguments = std::env::args().skip(1).peekable();
+    let rests = arguments.next_if(|text| text == "rests").is_some();
     let seconds = arguments
         .next_if(|text| text.parse::<u64>().is_ok())
         .map_or(30, |text| text.parse().unwrap());
@@ -544,11 +617,7 @@ fn main() {
         .map(|(path, strategy)| {
             let turns = (0..TURNS).map(|turn| {
                 let strategy = strategy.clone();
-                std::thread::spawn(move || {
-                    let mut parts = strategy.split('/');
-                    let (pacing, repair) = (parts.next().unwrap(), parts.next().expect("pacing/repair"));
-                    run(path, pacing, repair, parts.next(), turn, Duration::from_secs(seconds))
-                })
+                std::thread::spawn(move || run(path, &strategy, rests, turn, Duration::from_secs(seconds)))
             });
             (path.name, strategy.clone(), turns.collect::<Vec<_>>())
         })
@@ -569,13 +638,24 @@ fn main() {
         let outcome = turns.swap_remove(turns.len() / 2);
         if path != last {
             println!(
-                "\n{path}\n  {:32} {:>6} {:>7} {:>6} {:>8} {:>7} {:>12} {:>7} {:>6} {:>5}",
-                "", "still", "of 3", "times", "longest", "frames", "late 50/95%", "useful", "sent", "keys"
+                "\n{path}\n  {:32} {:>6} {:>7} {:>6} {:>8} {:>7} {:>12} {:>7} {:>6} {:>5} {:>14} {:>18}",
+                "",
+                "still",
+                "of 3",
+                "times",
+                "longest",
+                "frames",
+                "late 50/95%",
+                "useful",
+                "sent",
+                "keys",
+                "opened, waited",
+                "moving, bits/pixel"
             );
             last = path;
         }
         println!(
-            "  {strategy:32} {:>5.1}% {spread:>7} {:>6} {:>6.2} s {:>5.1}/s {:>9} ms {:>7.2} {:>6.2} {:>5}",
+            "  {strategy:32} {:>5.1}% {spread:>7} {:>6} {:>6.2} s {:>5.1}/s {:>9} ms {:>7.2} {:>6.2} {:>5} {:>14} {:>18}",
             outcome.still * 100.0,
             outcome.stills,
             outcome.longest.as_secs_f64(),
@@ -583,7 +663,13 @@ fn main() {
             format!("{}/{}", outcome.late[0].as_millis(), outcome.late[1].as_millis()),
             outcome.useful,
             outcome.sent,
-            outcome.keyframes
+            outcome.keyframes,
+            format!(
+                "{:.2}, {:.2} s",
+                outcome.opened.as_secs_f64(),
+                outcome.waited.as_secs_f64()
+            ),
+            format!("{:.0}/s, {:.3}", outcome.moving, outcome.sharp)
         );
     }
 }
