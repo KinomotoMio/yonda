@@ -44,6 +44,21 @@ impl CallDirectory {
     fn of(&self, number: u32) -> PathBuf {
         self.0.join(number.to_string())
     }
+
+    /// Agents often run commands in a sandbox that only lets them write to their project.
+    /// Told what is in the way, they can ask for it.
+    fn refused(&self, error: io::Error) -> io::Error {
+        if error.kind() != ErrorKind::PermissionDenied {
+            return error;
+        }
+        let place = self.0.display();
+        io::Error::new(
+            error.kind(),
+            format!(
+                "calls are kept in {place}, which cannot be written to from here. In a sandbox, run this command outside it, or allow writing there"
+            ),
+        )
+    }
 }
 
 impl CallStore for CallDirectory {
@@ -76,12 +91,13 @@ impl CallStore for CallDirectory {
     }
 
     fn add(&self, call: &Call) -> io::Result<bool> {
-        DirBuilder::new().recursive(true).mode(0o700).create(&self.0)?;
+        let made = DirBuilder::new().recursive(true).mode(0o700).create(&self.0);
+        made.map_err(|error| self.refused(error))?;
         let directory = self.of(call.number);
         // Making the directory is what claims the number.
         match DirBuilder::new().mode(0o700).create(&directory) {
             Err(error) if error.kind() == ErrorKind::AlreadyExists => return Ok(false),
-            made => made?,
+            made => made.map_err(|error| self.refused(error))?,
         }
         put(&directory, CALL, encode(call).as_bytes())?;
         Ok(true)
@@ -246,5 +262,18 @@ mod tests {
         let kept = calls.kept().unwrap();
         assert_eq!(kept.len(), 1);
         assert_eq!(kept[0].call.number, number);
+    }
+
+    #[test]
+    fn an_agent_that_may_not_write_here_is_told_what_is_in_the_way() {
+        let scratch = Scratch::new("refused");
+        fs::create_dir_all(&scratch.0).unwrap();
+        fs::set_permissions(&scratch.0, fs::Permissions::from_mode(0o500)).unwrap();
+        let refused = under(&scratch.0)
+            .make(page("5173").unwrap(), "Good?", None, 1)
+            .unwrap_err();
+        fs::set_permissions(&scratch.0, fs::Permissions::from_mode(0o700)).unwrap();
+
+        assert!(refused.contains("sandbox") && refused.contains("calls"), "{refused}");
     }
 }

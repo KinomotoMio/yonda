@@ -156,7 +156,9 @@ mod here {
             .make(page, ask.question, server, now)
             .unwrap_or_else(|problem| fail(&problem, 2));
         if ask.open && !app::wake() {
-            warn("the Yonda app could not be opened here; the call waits until it is");
+            warn(
+                "the Yonda app could not be opened from here. If it is not open already, nobody hears of the call until it is",
+            );
         }
         let number = call.number;
         if !ask.wait {

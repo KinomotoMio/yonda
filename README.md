@@ -181,6 +181,9 @@ for what you pointed at, and a picture. When it asks about the page again, the q
 changes in the same window.
 
 - The agent needs `yonda` on its `PATH`. See [Terminal workflows](#terminal-workflows).
+- Codex runs commands in a sandbox that may neither write to `~/.yonda` nor open an app.
+  Add the full path of that directory to `writable_roots` under
+  `[sandbox_workspace_write]` in Codex's `config.toml`, and leave Yonda open.
 - Keep Yonda itself in `/Applications` or `~/Applications`. macOS refuses notifications to
   this build anywhere else. Calls also appear in the menu bar and the sidebar.
 - Closing Yonda's windows leaves it in the menu bar, so that you can be called.
