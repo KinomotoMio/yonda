@@ -36,7 +36,7 @@ public struct CallMenuLabel: View {
 
     public var body: some View {
         HStack {
-            Image(systemName: "rectangle.on.rectangle")
+            Image(nsImage: Mark.template)
             if !calls.waiting.isEmpty { Text(calls.waiting.count, format: .number) }
         }
         .accessibilityLabel(calls.waiting.isEmpty ? "Yonda" : "Yonda, \(calls.waiting.count) waiting for you")
@@ -60,12 +60,22 @@ struct WaitingCalls: View {
                     Button {
                         calls.wanted = asked.place
                     } label: {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(asked.call.question).lineLimit(2)
-                            Text(asked.host.map { "\(asked.project) on \($0)" } ?? asked.project)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Circle()
+                                .fill(Color.call)
+                                .frame(width: 8, height: 8)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(asked.call.question)
+                                    .fontWeight(.semibold)
+                                    .lineLimit(3)
+                                Text(asked.host.map { "\(asked.project) on \($0)" } ?? asked.project)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                            }
                         }
+                        .padding(.vertical, 3)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .contentShape(.rect)
                     }

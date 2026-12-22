@@ -5,12 +5,14 @@ import YondaCore
 ///
 /// The sidebar and toolbar are the system's own, so they take the system's material. The only
 /// glass drawn here is on what floats over the content: the text bar and the problem banner.
+/// See `Look` for what is not the system's.
 public struct ViewerView<Footer: View>: View {
     @Bindable private var session: Session
     private let calls: Calls?
     private let footer: Footer
     @AppStorage("showTextBar") private var showTextBar = false
     @AppStorage("showStreamStats") private var showStats = false
+    @State private var pages = ServerPages()
 
     /// `sidebarFooter` sits at the bottom of the sidebar, under the list.
     public init(session: Session, calls: Calls? = nil, @ViewBuilder sidebarFooter: () -> Footer) {
@@ -27,8 +29,8 @@ public struct ViewerView<Footer: View>: View {
             }
             .navigationSplitViewColumnWidth(min: 200, ideal: 240, max: 360)
         } detail: {
-            Detail(session: session, showTextBar: showTextBar)
-                .navigationTitle(session.openWindowInfo?.title ?? "Yonda")
+            Detail(session: session, calls: calls, pages: pages, showTextBar: showTextBar)
+                .navigationTitle(title)
                 .navigationSubtitle(subtitle)
                 .toolbar { toolbar }
         }
@@ -43,10 +45,20 @@ public struct ViewerView<Footer: View>: View {
         .onDisappear(perform: session.closeWindow)
     }
 
+    private var shownServer: DevServer? {
+        session.servers.running?.first { $0.port == session.shownServer }
+    }
+
+    private var title: String {
+        if session.shownServer != nil { return shownServer?.project ?? shownServer?.process ?? "Yonda" }
+        return session.openWindowInfo?.title ?? "Yonda"
+    }
+
     private var subtitle: String {
         switch session.phase {
-        case .idle: ""
-        case .connecting: "Connecting to \(session.host)…"
+        case .idle, .connecting: ""
+        case .connected where session.shownServer != nil:
+            ["localhost:\(shownServer?.localPort ?? session.shownServer ?? 0)", session.hostLabel].joined(separator: " on ")
         case .connected: session.openWindowInfo.map { "\($0.app) on \(session.hostLabel)" } ?? session.hostLabel
         }
     }
@@ -61,6 +73,11 @@ public struct ViewerView<Footer: View>: View {
         }
         .sharedBackgroundVisibility(.hidden)
         .hidden(session.openWindow == nil)
+
+        ToolbarItemGroup {
+            if let port = session.shownServer { PageButtons(page: pages.page(at: port), address: shownServer?.address) }
+        }
+        .hidden(session.shownServer == nil)
 
         ToolbarSpacer(.fixed)
 
@@ -88,6 +105,12 @@ extension ViewerView where Footer == EmptyView {
     }
 }
 
+/// What the person can choose to look at.
+enum SidebarItem: Hashable {
+    case server(UInt16)
+    case window(UInt32)
+}
+
 private struct Sidebar: View {
     let session: Session
     let calls: Calls?
@@ -111,11 +134,15 @@ private struct Sidebar: View {
         return groups
     }
 
-    private var selection: Binding<UInt32?> {
+    private var selection: Binding<SidebarItem?> {
         Binding(
-            get: { session.selection },
-            set: { window in
-                if let window { session.open(window) }
+            get: { session.shownServer.map(SidebarItem.server) ?? session.selection.map(SidebarItem.window) },
+            set: { item in
+                switch item {
+                case .server(let port): session.show(server: port)
+                case .window(let window): session.open(window)
+                case nil: break
+                }
             })
     }
 
@@ -130,8 +157,8 @@ private struct Sidebar: View {
                             .font(.callout)
                             .foregroundStyle(.secondary)
                             .selectionDisabled()
-                        Button("Try Again", systemImage: "arrow.clockwise", action: session.retryWindows)
-                            .buttonStyle(.borderless)
+                        Button("Try Again", action: session.retryWindows)
+                            .controlSize(.small)
                     }
                 }
                 let displays = session.windows.filter { $0.kind == .display }
@@ -139,20 +166,20 @@ private struct Sidebar: View {
                     // A whole display: whichever desktop it is showing, and all that is on it.
                     Section(displays.count == 1 ? "Desktop" : "Displays") {
                         ForEach(displays, id: \.id) { display in
-                            Label(display.title, systemImage: "display")
+                            Text(display.title)
                                 .lineLimit(1)
                                 .help("Everything on \(display.title)")
-                                .tag(display.id)
+                                .tag(SidebarItem.window(display.id))
                         }
                     }
                 }
                 ForEach(groups) { group in
                     Section(group.app) {
                         ForEach(group.windows, id: \.id) { window in
-                            Label(window.title, systemImage: "macwindow")
+                            Text(window.title)
                                 .lineLimit(1)
                                 .help(window.title)
-                                .tag(window.id)
+                                .tag(SidebarItem.window(window.id))
                         }
                     }
                 }
@@ -168,7 +195,8 @@ private struct Sidebar: View {
                         Button {
                             session.connect(to: host)
                         } label: {
-                            Label(host, systemImage: "desktopcomputer")
+                            Text(host)
+                                .lineLimit(1)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .contentShape(.rect)
                         }
@@ -186,6 +214,8 @@ private struct Sidebar: View {
 
 private struct Detail: View {
     @Bindable var session: Session
+    let calls: Calls?
+    let pages: ServerPages
     let showTextBar: Bool
     @State private var detailSize = CGSize.zero
 
@@ -193,20 +223,19 @@ private struct Detail: View {
         Group {
             switch session.phase {
             case .idle, .connecting:
-                ConnectForm(session: session)
+                ConnectForm(session: session, calls: calls)
             case .connected:
-                if session.openWindow != nil, let size = session.pictureSize {
+                if let port = session.shownServer {
+                    ServerPage(
+                        port: port, server: session.servers.running?.first { $0.port == port }, hostLabel: session.hostLabel,
+                        page: pages.page(at: port))
+                        .id(port)
+                } else if session.openWindow != nil, let size = session.pictureSize {
                     RemoteWindow(session: session, size: size, showTextBar: showTextBar)
                 } else if session.opening != nil {
                     ProgressView("Opening…")
-                } else if session.windows.isEmpty {
-                    ContentUnavailableView(
-                        "Connected to \(session.hostLabel)", systemImage: "globe",
-                        description: Text("What is running there is in the sidebar. A click opens it in your browser."))
                 } else {
-                    ContentUnavailableView(
-                        "Choose a Window", systemImage: "macwindow.on.rectangle",
-                        description: Text("Pick one of \(session.hostLabel)’s windows, or a whole display, in the sidebar to see and control it here."))
+                    Arrived(session: session, isCalling: calls?.waiting.isEmpty == false)
                 }
             }
         }
@@ -227,63 +256,114 @@ private struct Detail: View {
     }
 }
 
+/// Shown on connecting, before anything is chosen.
+private struct Arrived: View {
+    let session: Session
+    let isCalling: Bool
+
+    var body: some View {
+        VStack(spacing: 20) {
+            MarkView(isCalling: isCalling).frame(height: 52)
+            VStack(spacing: 6) {
+                Text(session.hostLabel)
+                    .font(.title.weight(.semibold))
+                Text(session.windows.isEmpty
+                    ? "Choose a page that is running there, in the sidebar."
+                    : "Choose a page that is running there, or one of its windows, in the sidebar.")
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .multilineTextAlignment(.center)
+        .padding(32)
+    }
+}
+
 /// Shown while there is no connection: where to connect to, and what went wrong last time.
 private struct ConnectForm: View {
     @Bindable var session: Session
+    /// Nil where this app takes no calls from agents on this Mac.
+    let calls: Calls?
+    @FocusState private var writing: Bool
 
     private var isConnecting: Bool { session.phase == .connecting }
+    private var isReady: Bool { !session.host.trimmingCharacters(in: .whitespaces).isEmpty }
 
     var body: some View {
-        VStack(spacing: 22) {
-            Image(systemName: "macbook.and.iphone")
-                .font(.system(size: 52, weight: .light))
+        VStack(spacing: 0) {
+            MarkView(isCalling: calls?.waiting.isEmpty == false).frame(height: 60)
+                .padding(.bottom, 24)
+            Text("Where is the work running?")
+                .font(.title.weight(.semibold))
+                .padding(.bottom, 6)
+            Text("Go to that Mac by the name you use with ssh.")
                 .foregroundStyle(.secondary)
-            VStack(spacing: 6) {
-                Text("Connect to a Mac")
-                    .font(.title2.weight(.semibold))
-                Text("Enter the name you use with ssh to reach it. That Mac needs Yonda, with sharing switched on.")
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-            }
-            HStack(spacing: 10) {
-                TextField("Host", text: $session.host, prompt: Text("name or user@address"))
-                    .textFieldStyle(.roundedBorder)
+                .padding(.bottom, 24)
+            WritingLine(isFocused: writing) {
+                TextField("Mac", text: $session.host, prompt: Text("name or user@address"))
+                    .textFieldStyle(.plain)
                     .labelsHidden()
-                    .frame(width: 250)
+                    .font(.title3)
+                    .focused($writing)
                     .onSubmit(session.connect)
                     .disabled(isConnecting)
+                    .padding(.leading, 12)
                 if isConnecting {
-                    Button("Cancel", action: { session.disconnect() })
-                        .buttonStyle(.glass)
+                    ProgressView().controlSize(.small)
+                    Button("Cancel") { session.disconnect() }
+                        .buttonStyle(.borderless)
+                        .padding(.trailing, 10)
                 } else {
-                    Button("Connect", action: session.connect)
-                        .buttonStyle(.glassProminent)
-                        .disabled(session.host.trimmingCharacters(in: .whitespaces).isEmpty)
+                    SendButton(title: "Connect", symbol: "arrow.right", isAnswer: false, isReady: isReady, action: session.connect)
                 }
             }
-            .controlSize(.large)
             // A stack, not a group: it keeps its place when empty, so the form does not jump.
             VStack {
-                if isConnecting {
-                    HStack(spacing: 8) {
-                        ProgressView().controlSize(.small)
-                        Text("Connecting to \(session.host)…")
-                    }
-                } else if let problem = session.problem {
-                    Label(problem, systemImage: "exclamationmark.triangle")
-                        .multilineTextAlignment(.leading)
+                if !isConnecting, let problem = session.problem {
+                    Text(problem)
                         .textSelection(.enabled)
                 }
             }
             .font(.callout)
             .foregroundStyle(.secondary)
-            .frame(minHeight: 40, alignment: .top)
+            .multilineTextAlignment(.center)
+            .frame(minHeight: 44, alignment: .top)
+            .padding(.top, 12)
+            if calls != nil { AgentLine() }
         }
         // A fixed width, so the text wraps the same however small the window is asked to be.
         // (Text told to take all the height it needs makes the whole window taller than the
         // screen when it is measured at no width.)
-        .frame(width: 440)
+        .frame(width: 400)
         .padding(32)
+    }
+}
+
+/// What makes an agent call: a line to give it. Works on this Mac with nothing to connect to.
+private struct AgentLine: View {
+    @State private var copied = false
+
+    static let line = "When something is ready for me to try, run `yonda call --help`, then call me and wait."
+
+    var body: some View {
+        VStack(spacing: 10) {
+            Text("Agents on this Mac can call you as you are. Tell yours how:")
+                .foregroundStyle(.secondary)
+            Button {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(Self.line, forType: .string)
+                copied = true
+                Task {
+                    try? await Task.sleep(for: .seconds(2))
+                    copied = false
+                }
+            } label: {
+                Label(copied ? "Copied" : "Copy the Line for Your Agent", systemImage: copied ? "checkmark" : "doc.on.doc")
+                    .contentTransition(.symbolEffect(.replace))
+            }
+            .buttonStyle(.glass)
+            .help(Self.line)
+        }
+        .font(.callout)
     }
 }
 

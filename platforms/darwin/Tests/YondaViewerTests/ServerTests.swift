@@ -144,4 +144,22 @@ private func until(_ done: () -> Bool) async throws {
         servers.disconnect(andWait: true)
         #expect(calls.all.isEmpty)
     }
+
+    @Test func aPageIsShownInThePlaceOfAWindowUntilTheConnectionEnds() {
+        let session = Session(arguments: Arguments(["--host", "studio"]), servers: TestMirrors().servers(),
+            clipboard: SharedClipboard(pasteboard: .withUniqueName()))
+        session.show(server: 5173)
+        #expect(session.shownServer == 5173)
+        #expect(session.openWindow == nil)
+        session.disconnect(andWait: true)
+        #expect(session.shownServer == nil)
+    }
+
+    @Test func aWorktreeIsNamedByItsProjectAndItsBranch() {
+        func server(_ project: String?) -> DevServer { DevServer(project: project, process: "node", port: 1, localPort: 1) }
+        #expect(server("shop · agent/new-sidebar").name == "shop")
+        #expect(server("shop · agent/new-sidebar").branch == "agent/new-sidebar")
+        #expect(server("shop").branch == nil)
+        #expect(server(nil).name == "node")
+    }
 }

@@ -118,9 +118,10 @@ you to grant permissions again. If you have a development certificate, you can
    Check that `ssh -o BatchMode=yes <host> true` succeeds without a prompt.
    The viewer has no terminal for SSH questions.
 3. **Open a running page.** Open Yonda or YondaViewer on the client, enter the same
-   SSH destination and click **Connect**. **Running** in the sidebar lists the host's
-   dev servers, each with its project and, in a worktree, its branch. A click opens one
-   in your browser. If its port is in use on this Mac, Yonda picks another one. The host
+   SSH destination and press Return. **Running** in the sidebar lists the host's
+   dev servers, each with its project and, in a worktree, its branch. A click shows its
+   page, running, and **Open in Browser** in the toolbar takes it to where you are signed
+   in. If its port is in use on this Mac, Yonda picks another one. The host
    needs the `yonda` command for this, and neither sharing nor any permission.
 4. **Share the host's windows**, if you want those too. On the host, in
    **Yonda → Settings → Sharing**, enable **Share this
@@ -134,8 +135,8 @@ you to grant permissions again. If you have a development certificate, you can
 can connect to the service while sharing is on. There is no separate approval
 prompt for each viewer. Closing the host window leaves sharing active in the menu
 bar. Yonda remembers that setting on launch, and keeps the Mac from going to sleep by
-itself while it shares, which you can switch off there. Closing the lid still does. To disconnect viewers and keep
-sharing off, disable **Share this Mac’s windows**. Remote Login and port
+itself while it shares, which you can switch off there. Closing the lid still does. To disconnect viewers and
+keep sharing off, disable **Share this Mac’s windows**. Remote Login and port
 forwarding have separate controls.
 
 ### Working with a host window

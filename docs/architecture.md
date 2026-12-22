@@ -162,6 +162,11 @@ owns the connection and the state shown in the window. Its
 serializes incoming events, decodes frames off the main thread and hands
 updates to the main thread. The app delegates decide when to quit.
 
+What is Yonda's own in the way the viewer looks is in
+[Look](../platforms/darwin/Sources/macOS/YondaViewerKit/Look.swift): one colour, which
+means that something needs the person, the mark, and the line they write in. The rest
+is the system's.
+
 Beside the windows, the session holds the host's
 [dev servers](../platforms/darwin/Sources/macOS/YondaViewerKit/Servers/HostServers.swift),
 over an `ssh` of their own that runs `yonda host watch`. Either is enough to
@@ -169,6 +174,8 @@ count as connected, so a host that does not share its windows still shows
 what is running. This connection is made again when it is lost, and takes
 the windows, and the one that was open, back with it. It holds the same
 control socket as `yonda up`, so one user has one mirror for each host.
+A server's page is shown in the place of a window, in the same
+[page area](../platforms/darwin/Sources/macOS/YondaViewerKit/PageArea.swift) as a call's.
 A port that answers on this machine already is not taken: the app settles for
 another one, the command says so and keeps trying.
 
@@ -476,8 +483,7 @@ capture still needs a manual check with permission to record the screen.
 - **Session state.** Restarting the host disconnects viewers, clears the three
   in-memory stream records and discards runtime strategy changes. Viewers
   must reconnect manually.
-- **Calls.** Only on the machine the agent works on so far, for http pages, and in the full
-  app. The web view is WebKit: it has none of the browser's sign-ins, and a page may look
+- **Calls.** For http pages, and in the full app. The web view is WebKit: it has none of the browser's sign-ins, and a page may look
   different in another engine. macOS refuses notifications to an app without a developer's
   signature unless the app itself is in an Applications folder; a link there, which is
   what the installer makes, is not enough. The app then says why, and shows calls in its

@@ -97,8 +97,9 @@ package struct SharingFooter: View {
     package var body: some View {
         SettingsLink {
             HStack(spacing: 8) {
-                Image(systemName: needsAttention ? "exclamationmark.triangle.fill" : "rectangle.on.rectangle")
-                    .foregroundStyle(needsAttention ? AnyShapeStyle(.yellow) : AnyShapeStyle(sharing.isSharing ? .green : .secondary))
+                if needsAttention {
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.yellow)
+                }
                 VStack(alignment: .leading, spacing: 1) {
                     Text("This Mac")
                     Text(needsAttention ? "Sharing needs permission" : sharing.isSharing ? "Sharing its windows" : "Not shared")

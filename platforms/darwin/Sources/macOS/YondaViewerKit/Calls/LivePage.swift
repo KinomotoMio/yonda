@@ -47,6 +47,14 @@ final class LivePage: NSObject {
         view.web.load(URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData))
     }
 
+    /// Opens it, unless it is what is here already, however far the person has gone in it.
+    func show(_ url: URL) {
+        if site != url || problem != nil { open(url) }
+    }
+
+    /// What served it is gone. When it is back, it may be with something else.
+    func left() { site = nil }
+
     func reload() {
         forget()
         if view.web.url == nil, let site { open(site) } else { view.web.reloadFromOrigin() }

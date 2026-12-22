@@ -105,8 +105,8 @@ final class Outline: NSView {
         line.isHidden = box == nil
         guard let box else { return }
         effectiveAppearance.performAsCurrentDrawingAppearance {
-            line.borderColor = NSColor.controlAccentColor.cgColor
-            line.backgroundColor = NSColor.controlAccentColor.withAlphaComponent(0.1).cgColor
+            line.borderColor = NSColor.call.cgColor
+            line.backgroundColor = NSColor.call.withAlphaComponent(0.1).cgColor
         }
         line.frame = Self.around(box)
     }
@@ -116,7 +116,7 @@ final class Outline: NSView {
     static func draw(_ box: CGRect) {
         let path = NSBezierPath(roundedRect: around(box).insetBy(dx: width / 2, dy: width / 2), xRadius: radius, yRadius: radius)
         path.lineWidth = width
-        NSColor.controlAccentColor.setStroke()
+        NSColor.call.setStroke()
         path.stroke()
     }
 

@@ -40,9 +40,9 @@ struct CallView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            PageArea(page: page, asked: asked, standing: standing)
-            Divider()
+            PageArea(page: page, absence: absence)
             if let asked {
+                Divider()
                 Reply(calls: calls, page: page, asked: asked, standing: standing)
                     .id(asked.id)
                     .transition(.opacity)
@@ -53,13 +53,7 @@ struct CallView: View {
         .navigationTitle(asked?.project ?? "localhost:\(place.port)")
         .navigationSubtitle(subtitle)
         .toolbar {
-            ToolbarItemGroup {
-                Button("Reload", systemImage: "arrow.clockwise", action: page.reload)
-                    .keyboardShortcut("r")
-                    .help("Load the page again")
-                Button("Open in Browser", systemImage: "safari", action: openInBrowser)
-                    .help("Open the page in your browser. You can still answer here.")
-            }
+            ToolbarItemGroup { PageButtons(page: page, address: asked?.address) }
         }
         .task(id: asked?.id) { await follow() }
         .onChange(of: activity, initial: true) { _, activity in attend(activity == .key) }
@@ -91,54 +85,20 @@ struct CallView: View {
         if here { calls.attended = place } else if calls.attended == place { calls.attended = nil }
     }
 
-    private func openInBrowser() {
-        let address = page.view.web.url ?? asked?.address
-        if let address { NSWorkspace.shared.open(address) }
-    }
-}
-
-private struct PageArea: View {
-    let page: LivePage
-    let asked: Asked?
-    let standing: Standing
-
-    var body: some View {
-        ZStack {
-            WebArea(view: page.view)
-                .opacity(standing == .same && page.problem == nil ? 1 : 0)
-            switch standing {
-            case .gone:
-                ContentUnavailableView(
-                    "This Page Has Stopped", systemImage: "moon.zzz",
-                    description: Text("Nothing is served on port \(port) any more. It appears here as soon as it is back."))
-            case .another(let project):
-                ContentUnavailableView(
-                    "Another Project Is Here Now", systemImage: "arrow.triangle.swap",
-                    description: Text("Port \(port) now serves \(project ?? "something else"). You were called about \(asked?.call.project ?? "another page")."))
-            case .same:
-                if let problem = page.problem {
-                    ContentUnavailableView {
-                        Label("The Page Did Not Open", systemImage: "exclamationmark.triangle")
-                    } description: {
-                        Text(problem)
-                    } actions: {
-                        Button("Try Again", action: page.reload)
-                    }
-                }
-            }
+    private var absence: PageArea.Absence? {
+        let port = String(place.port) + (place.host.map { " of \($0)" } ?? "")
+        switch standing {
+        case .same: return nil
+        case .gone:
+            return .init(
+                title: "This Page Has Stopped", symbol: "moon.zzz",
+                reason: "Nothing is served on port \(port) any more. It appears here as soon as it is back.")
+        case .another(let project):
+            return .init(
+                title: "Another Project Is Here Now", symbol: "arrow.triangle.swap",
+                reason: "Port \(port) now serves \(project ?? "something else"). You were called about \(asked?.call.project ?? "another page").")
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
-
-    /// Without the separator a number gets in running text.
-    private var port: String { asked.map { String($0.call.page.port) + ($0.host.map { " of \($0)" } ?? "") } ?? "" }
-}
-
-private struct WebArea: NSViewRepresentable {
-    let view: PointableWebView
-
-    func makeNSView(context: Context) -> PointableWebView { view }
-    func updateNSView(_ nsView: PointableWebView, context: Context) {}
 }
 
 /// The question, and what the person has to say to it. Under the page, never over it.
@@ -157,10 +117,10 @@ private struct Reply: View {
     private var hasSaidSomething: Bool { !said.isEmpty || page.pointed != nil }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .firstTextBaseline, spacing: 16) {
                 Text(asked.call.question)
-                    .font(.title3.weight(.medium))
+                    .font(.title2.weight(.semibold))
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
@@ -173,75 +133,121 @@ private struct Reply: View {
             }
             // Of one height whatever is in it, or the page above would be laid out anew.
             Group {
-                if asked.state == .waiting {
-                    answering
-                } else {
-                    Text(outcome).foregroundStyle(.secondary)
-                }
+                if asked.state == .waiting { answering } else { outcome }
             }
-            .frame(minHeight: 34)
+            .frame(minHeight: WritingLine<EmptyView>.height)
             if let problem {
                 Label(problem, systemImage: "exclamationmark.triangle")
                     .font(.callout)
                     .foregroundStyle(.secondary)
             }
         }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 16)
+        .padding(.horizontal, 24)
+        .padding(.top, 20)
+        .padding(.bottom, 20)
         .frame(maxWidth: .infinity, alignment: .leading)
         .disabled(sending)
+        .animation(.smooth(duration: 0.25), value: asked.state)
         .onChange(of: page.pointed) { _, pointed in
             if pointed != nil { writing = true }
         }
     }
 
     private var answering: some View {
-        HStack(spacing: 8) {
+        WritingLine(isFocused: writing) {
             pointer
-            TextField("Answer", text: $words, prompt: Text(page.pointed == nil ? "Say what you think" : "What about it?"), axis: .vertical)
-                .textFieldStyle(.roundedBorder)
+            TextField("Answer", text: $words, prompt: Text(prompt), axis: .vertical)
+                .textFieldStyle(.plain)
                 .labelsHidden()
+                .font(.title3)
                 .lineLimit(1...4)
+                .padding(.vertical, 10)
                 .focused($writing)
                 .onSubmit { if hasSaidSomething { send(.said) } }
             // Return never approves: only this button does, and only while nothing is said.
-            Button(hasSaidSomething ? "Send" : "Good as It Is") { send(hasSaidSomething ? .said : .good) }
-                .buttonStyle(.glassProminent)
-                .fixedSize()
-                .disabled(standing != .same && !hasSaidSomething)
+            if hasSaidSomething {
+                SendButton(title: "Send", isReady: true) { send(.said) }
+                    .transition(.blurReplace)
+            } else {
+                Button("Good as It Is", systemImage: "checkmark") { send(.good) }
+                    .buttonStyle(.glass)
+                    .controlSize(.large)
+                    .fixedSize()
+                    .disabled(standing != .same)
+                    .transition(.blurReplace)
+            }
         }
-        .controlSize(.large)
+        .animation(.smooth(duration: 0.2), value: hasSaidSomething)
+        .animation(.smooth(duration: 0.2), value: page.pointed)
     }
 
+    private var prompt: LocalizedStringKey {
+        if page.pointing { return "Click the part you mean" }
+        return page.pointed == nil ? "Say what you think" : "What about it?"
+    }
+
+    /// What is pointed at becomes a word in the sentence.
     @ViewBuilder private var pointer: some View {
         if let pointed = page.pointed {
             Button(action: page.forget) {
-                HStack(spacing: 6) {
+                HStack(spacing: 5) {
                     Text(pointed.text ?? pointed.element)
                         .lineLimit(1)
-                        .frame(maxWidth: 160)
+                        .frame(maxWidth: 200)
                         .fixedSize()
                     Image(systemName: "xmark")
-                        .imageScale(.small)
-                        .foregroundStyle(.secondary)
+                        .font(.system(size: 9, weight: .bold))
+                        .opacity(0.6)
                 }
+                .font(.title3.weight(.medium))
+                .foregroundStyle(Color.call)
+                .padding(.horizontal, 12)
+                .frame(height: 32)
+                .background(Color.call.opacity(0.12), in: .capsule)
             }
-            .buttonStyle(.glass)
+            .buttonStyle(.plain)
             .help("Stop pointing at this")
             .accessibilityLabel("Stop pointing at \(pointed.text ?? pointed.element)")
         } else {
-            Button(page.pointing ? "Cancel" : "Point", systemImage: page.pointing ? "xmark" : "scope") {
+            Button(page.pointing ? "Stop Pointing" : "Point", systemImage: "scope") {
                 if page.pointing { page.stopPointing() } else { page.startPointing() }
             }
-            .buttonStyle(.glass)
+            .labelStyle(.iconOnly)
+            .font(.system(size: 17))
+            .foregroundStyle(page.pointing ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
+            .frame(width: 32, height: 32)
+            .background(page.pointing ? AnyShapeStyle(Color.callFill) : AnyShapeStyle(.clear), in: .circle)
+            .contentShape(.circle)
+            .buttonStyle(.plain)
             .keyboardShortcut("p", modifiers: [.command, .shift])
             .disabled(standing != .same)
-            .help("Click the part of the page you mean")
+            .help("Point at a part of the page (⇧⌘P)")
         }
     }
 
     /// What became of the call, for a person who stays to see it.
-    private var outcome: String {
+    private var outcome: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Image(systemName: outcomeSymbol)
+                .font(.title3)
+                .contentTransition(.symbolEffect(.replace))
+            VStack(alignment: .leading, spacing: 3) {
+                if !said.isEmpty { Text(said).font(.title3).lineLimit(2) }
+                Text(outcomeText).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private var outcomeSymbol: String {
+        switch asked.state {
+        case .waiting, .answered: "paperplane"
+        case .taken: "checkmark.circle.fill"
+        case .withdrawn: "arrow.uturn.backward"
+        case .replaced: "arrow.clockwise"
+        }
+    }
+
+    private var outcomeText: LocalizedStringKey {
         switch asked.state {
         case .waiting: ""
         case .answered: "Sent. The agent has not read it yet."

@@ -30,6 +30,8 @@ public final class Session {
     public var windowsProblem: String? {
         viewer.phase == .idle ? connectionFailure?.message ?? "Its windows are not connected." : nil
     }
+    /// The dev server whose page is shown, in the place of a window.
+    public private(set) var shownServer: UInt16?
     /// The window that was shown when the connection was lost.
     @ObservationIgnored private var interrupted: UInt32?
     /// Keep the cause of a lost connection separate from its display text.
@@ -221,6 +223,7 @@ public final class Session {
     public func disconnect(andWait: Bool = false) {
         if remembersHosts, !andWait { UserDefaults.standard.removeObject(forKey: Self.connectedKey) }
         interrupted = nil
+        shownServer = nil
         servers.disconnect(andWait: andWait)
         disconnectWindows()
     }
@@ -265,6 +268,13 @@ public final class Session {
         guard next != viewer, ask(for: window) else { return }
         viewer = next
         problem = nil
+        shownServer = nil
+    }
+
+    /// Shows the page of a server. What is on the screen there is not needed meanwhile.
+    public func show(server port: UInt16) {
+        if openWindow != nil || opening != nil { closeWindow() }
+        shownServer = port
     }
 
     func opened(window: UInt32, size: CGSize) {
