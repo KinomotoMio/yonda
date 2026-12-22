@@ -1,0 +1,124 @@
+import AppKit
+import WebKit
+
+/// A web view with a layer over it that is there only while the person points at something:
+/// it takes the clicks, so that pointing at a button does not press it.
+@MainActor
+final class PointableWebView: NSView {
+    let web = WKWebView(frame: .zero, configuration: WKWebViewConfiguration())
+    let catcher = Catcher()
+    private let outlined = Outline()
+
+    /// What is outlined, in the page's own coordinates.
+    var outline: CGRect? {
+        didSet { if outline != oldValue { outlined.show(outline, gliding: isCatching) } }
+    }
+
+    var isCatching = false {
+        didSet {
+            guard isCatching != oldValue else { return }
+            catcher.isHidden = !isCatching
+            window?.makeFirstResponder(isCatching ? catcher : web)
+        }
+    }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        catcher.isHidden = true
+        catcher.behind = web
+        for view in [web, outlined, catcher] {
+            view.frame = bounds
+            view.autoresizingMask = [.width, .height]
+            addSubview(view)
+        }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override var isFlipped: Bool { true }
+}
+
+/// Takes the pointer while the person points. Scrolling still reaches the page.
+@MainActor
+final class Catcher: NSView {
+    var moved: (CGPoint) -> Void = { _ in }
+    var clicked: (CGPoint) -> Void = { _ in }
+    var cancelled: () -> Void = {}
+    weak var behind: NSView?
+
+    override var isFlipped: Bool { true }
+    override var acceptsFirstResponder: Bool { true }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(
+            NSTrackingArea(rect: .zero, options: [.mouseMoved, .activeInKeyWindow, .inVisibleRect, .cursorUpdate], owner: self))
+    }
+
+    override func cursorUpdate(with event: NSEvent) { NSCursor.crosshair.set() }
+    override func mouseMoved(with event: NSEvent) { moved(convert(event.locationInWindow, from: nil)) }
+    override func mouseDragged(with event: NSEvent) { mouseMoved(with: event) }
+    override func mouseDown(with event: NSEvent) { mouseMoved(with: event) }
+    override func mouseUp(with event: NSEvent) { clicked(convert(event.locationInWindow, from: nil)) }
+    override func scrollWheel(with event: NSEvent) { behind?.scrollWheel(with: event) }
+    override func cancelOperation(_ sender: Any?) { cancelled() }
+    override func keyDown(with event: NSEvent) { interpretKeyEvents([event]) }
+}
+
+/// The line around what is pointed at.
+@MainActor
+final class Outline: NSView {
+    private let line = CALayer()
+    private static let width: CGFloat = 2
+    private static let radius: CGFloat = 6
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.masksToBounds = true
+        line.isHidden = true
+        line.borderWidth = Self.width
+        line.cornerRadius = Self.radius
+        line.cornerCurve = .continuous
+        layer?.addSublayer(line)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override var isFlipped: Bool { true }
+    /// Only to be seen: the page below keeps the pointer.
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    /// `gliding` from one thing to the next while the person looks for what to point at. A
+    /// page that scrolls takes the line with it at once.
+    func show(_ box: CGRect?, gliding: Bool) {
+        CATransaction.begin()
+        defer { CATransaction.commit() }
+        let still = !gliding || line.isHidden || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        CATransaction.setDisableActions(still)
+        CATransaction.setAnimationDuration(0.12)
+        CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .easeOut))
+        line.isHidden = box == nil
+        guard let box else { return }
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            line.borderColor = NSColor.controlAccentColor.cgColor
+            line.backgroundColor = NSColor.controlAccentColor.withAlphaComponent(0.1).cgColor
+        }
+        line.frame = Self.around(box)
+    }
+
+    /// The same line in a picture of the page, without the tint: the agent is to see the
+    /// colours as they are.
+    static func draw(_ box: CGRect) {
+        let path = NSBezierPath(roundedRect: around(box).insetBy(dx: width / 2, dy: width / 2), xRadius: radius, yRadius: radius)
+        path.lineWidth = width
+        NSColor.controlAccentColor.setStroke()
+        path.stroke()
+    }
+
+    private static func around(_ box: CGRect) -> CGRect { box.insetBy(dx: -width - 1, dy: -width - 1) }
+}

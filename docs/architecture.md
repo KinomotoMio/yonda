@@ -276,7 +276,7 @@ connection carries latency-sensitive traffic once it is established.
 | Other programs and agents using Yonda | the `yonda` command | `yonda host ports`, `yonda strategies`, `yonda call` and `yonda calls` print JSON with `--json`. | CLI only |
 | An agent asking a person to try a page, and the answer | files the agent's machine keeps for a week, under `~/.yonda/calls` | Neither has to be there while the other is. | works on one machine |
 | Numeric stream records | a separate SSH connection, even during a stream | Fetch a complete record for [analysis and pacing replay](streaming.md#finding-out-why-a-stream-behaves-as-it-does). | works (command only) |
-| Sound, clipboard, notifications | — | | not built |
+| Sound, clipboard | — | | not built |
 
 When a new thing is added, its row is decided first: what it needs from a connection
 (ordered or not, whole or not, how late is too late) and which connection gives it that.
@@ -314,6 +314,33 @@ When a new thing is added, its row is decided first: what it needs from a connec
 The core coordinates negotiation, pacing and repair. Adapters establish
 connections and handle capture, playback and input on each platform.
 
+## A call, from an agent to the person
+
+1. An agent runs `yonda call <page> "<question>"`. The command checks that something
+   listens at the page's port and hands the call to the core
+   ([`Calls`](../crates/core/yonda-host/src/calls.rs)). Any earlier question still
+   waiting about the same page gives way to it.
+2. The call is written under `~/.yonda/calls`, in a directory of its own that only the
+   same user can open. No service takes part. The window service listens only while
+   windows are shared, and a machine without a desktop can make a call too.
+3. The command opens the app it came with, behind other windows, and looks once every
+   half second for an answer. If it is ended first, `yonda calls <number> --wait` goes on.
+4. The [app](../platforms/darwin/Sources/macOS/YondaViewerKit/Calls/Calls.swift) looks at
+   the same files once a second. It notifies the person, unless they are working in the
+   window for that page already.
+5. The [window](../platforms/darwin/Sources/macOS/YondaViewerKit/Calls/CallWindow.swift)
+   shows the running page in a web view, with the question and the answer under it. If
+   the port has stopped, or serves another project by now, it says so in place of the page.
+6. While the person points, a view over the page takes the pointer, so pointing at a
+   button does not press it. A script in a world of its own says what is at a point. It
+   changes nothing in the page.
+7. The answer and a picture of the page are written beside the call. The command prints
+   them and notes that they were read. Calls are removed a week after they were made.
+
+An answer is what the person said, not proof of who said it: any program of the same user
+can write these files, the agent included. A system that acts on an approval has to
+establish by its own means who gave it.
+
 ## Settings
 
 Set these variables in the environment of the relevant process before launch.
@@ -328,7 +355,7 @@ resolves state paths in `system.rs`. The Swift app reads `YONDA_DEBUG` in
 | `YONDA_REPAIR` | host | Selects `keyframe` recovery or experimental `ltr` recovery using a long-term reference frame. |
 | `YONDA_DIRECT=off` | either side | Keeps video, input and feedback inside SSH. |
 | `YONDA_TRACE=<file>` | host; on a client, set to anything | Host traces go to the named file. Client diagnostics go to standard error and can include SSH proxy configuration. |
-| `YONDA_HOME` | host and client | Where Yonda keeps its sockets, instead of `~/.yonda`. |
+| `YONDA_HOME` | host and client | Where Yonda keeps its sockets and calls, instead of `~/.yonda`. |
 | `YONDA_DEBUG` | the app | Logs input events including key codes and pointer actions, and when pictures arrive. Keep this output private. |
 
 `yonda strategies` lists the choices, parameters and defaults. By default the host
@@ -431,6 +458,12 @@ capture still needs a manual check with permission to record the screen.
 - **Session state.** Restarting the host disconnects viewers, clears the three
   in-memory stream records and discards runtime strategy changes. Viewers
   must reconnect manually.
+- **Calls.** Only on the machine the agent works on so far, for http pages, and in the full
+  app. The web view is WebKit: it has none of the browser's sign-ins, and a page may look
+  different in another engine. macOS refuses notifications to an app without a developer's
+  signature unless the app itself is in an Applications folder; a link there, which is
+  what the installer makes, is not enough. The app then says why, and shows calls in its
+  menu bar item and sidebar.
 - **Controls.** The app offers automatic or custom picture settings. Strategy
   selection, record export, port mirroring and file drop use the CLI.
   Agents can invoke the CLI directly. There is no MCP server.

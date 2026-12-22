@@ -7,20 +7,22 @@ import YondaCore
 /// glass drawn here is on what floats over the content: the text bar and the problem banner.
 public struct ViewerView<Footer: View>: View {
     @Bindable private var session: Session
+    private let calls: Calls?
     private let footer: Footer
     @AppStorage("showTextBar") private var showTextBar = true
     @AppStorage("showStreamStats") private var showStats = false
 
     /// `sidebarFooter` sits at the bottom of the sidebar, under the list.
-    public init(session: Session, @ViewBuilder sidebarFooter: () -> Footer) {
+    public init(session: Session, calls: Calls? = nil, @ViewBuilder sidebarFooter: () -> Footer) {
         self.session = session
+        self.calls = calls
         self.footer = sidebarFooter()
     }
 
     public var body: some View {
         NavigationSplitView {
             VStack(spacing: 0) {
-                Sidebar(session: session)
+                Sidebar(session: session, calls: calls)
                 footer
             }
             .navigationSplitViewColumnWidth(min: 200, ideal: 240, max: 360)
@@ -87,6 +89,7 @@ extension ViewerView where Footer == EmptyView {
 
 private struct Sidebar: View {
     let session: Session
+    let calls: Calls?
 
     private struct AppWindows: Identifiable {
         let app: String
@@ -117,6 +120,7 @@ private struct Sidebar: View {
 
     var body: some View {
         List(selection: selection) {
+            if let calls { WaitingCalls(calls: calls) }
             if session.phase == .connected {
                 let displays = session.windows.filter { $0.kind == .display }
                 if !displays.isEmpty {

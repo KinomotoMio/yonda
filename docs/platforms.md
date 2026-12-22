@@ -26,7 +26,7 @@ flowchart LR
     command["CLI · make cli"] --> cli
 ```
 
-The full app offers sharing settings and a menu bar item while sharing.
+The full app offers sharing settings, answers agents' calls and stays in the menu bar.
 The standalone host runs in the foreground until stopped. It needs a
 graphical session to share real windows. The standalone viewer needs no
 local host process. The CLI can run on either side without a viewer.
@@ -60,6 +60,7 @@ the same window provider and Rust server. The app manages them through
 | Client connection | System SSH via `yonda-unix` | Unix adapter available, unverified | No adapter | No client integration |
 | Direct transport | QUIC via `yonda-direct` | Unverified | Unverified | iOS device and simulator builds only. Android unverified. |
 | Discover host ports | libproc | Missing | Missing | Outside the proposed viewer scope |
+| Call a person and take the answer | CLI and full app, on one machine | CLI builds, unverified | Missing | Missing |
 | Capture and control | ScreenCaptureKit and Accessibility | Missing | Missing | Outside the proposed viewer scope |
 | Decode and display | VideoToolbox and AppKit | Missing | Missing | Missing |
 | End-to-end validation | Local SSH loopback with a test pattern | None | None | None |

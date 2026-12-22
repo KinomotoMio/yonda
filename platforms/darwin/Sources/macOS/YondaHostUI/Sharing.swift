@@ -111,7 +111,7 @@ package struct SharingFooter: View {
     }
 }
 
-/// The menu bar item shown while this Mac is shared.
+/// What the menu bar item says about sharing this Mac.
 package struct SharingMenu: View {
     private let sharing: HostService
     private let windowID: String
@@ -125,8 +125,8 @@ package struct SharingMenu: View {
     }
 
     package var body: some View {
-        Text("Sharing this Mac’s windows")
-        if !(sharing.canSeeScreen && sharing.canControl) {
+        Text(sharing.isSharing ? "Sharing this Mac’s windows" : "This Mac is not shared")
+        if sharing.isSharing, !(sharing.canSeeScreen && sharing.canControl) {
             SettingsLink { Text("Permission needed…") }
         }
         Divider()
@@ -136,7 +136,9 @@ package struct SharingMenu: View {
         }
         SettingsLink { Text("Settings…") }
         Divider()
-        Button("Stop Sharing") { sharing.setSharing(false) }
+        if sharing.isSharing {
+            Button("Stop Sharing") { sharing.setSharing(false) }
+        }
         Button("Quit Yonda", action: quit)
     }
 }

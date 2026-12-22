@@ -5,17 +5,20 @@ import SwiftUI
 package struct ViewerWindow<Footer: View>: Scene {
     private let id: String
     private let session: Session
+    private let calls: Calls?
     private let footer: Footer
 
-    package init(id: String, session: Session, @ViewBuilder sidebarFooter: () -> Footer = { EmptyView() }) {
+    /// `calls` are listed above the windows, by an app that is told of them.
+    package init(id: String, session: Session, calls: Calls? = nil, @ViewBuilder sidebarFooter: () -> Footer = { EmptyView() }) {
         self.id = id
         self.session = session
+        self.calls = calls
         self.footer = sidebarFooter()
     }
 
     package var body: some Scene {
         Window("Yonda", id: id) {
-            ViewerView(session: session) { footer }
+            ViewerView(session: session, calls: calls) { footer }
                 .frame(minWidth: 760, minHeight: 480)
         }
         .defaultSize(width: 1180, height: 760)
