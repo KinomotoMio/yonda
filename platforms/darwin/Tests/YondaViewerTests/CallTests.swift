@@ -273,6 +273,30 @@ struct LivePageTests {
         #expect(page.isBusyBelow)
     }
 
+    @Test func aPageThatScrollsIsNotCutShortForAButtonThatPassesThere() async throws {
+        let page = try await page()
+        page.floating = 120
+        let buttons = "document.body.style.cssText = 'margin: 0'; document.body.innerHTML = '<button style=\"display: block; width: 300px; height: 90px\">Buy</button>'.repeat(20); 0"
+        _ = try await page.view.web.evaluateJavaScript(buttons)
+        await page.measure()
+        #expect(page.scrolls && !page.isBusyBelow)
+        // What the window does with that.
+        page.view.covered = NSEdgeInsets(top: 0, left: 0, bottom: 120, right: 0)
+        await page.measure()
+        #expect(page.scrolls && !page.isBusyBelow)
+
+        // One that was all in view, and grows.
+        page.view.covered = NSEdgeInsets()
+        _ = try await page.view.web.evaluateJavaScript("document.body.innerHTML = '<button style=\"position: fixed; left: 20px; bottom: 12px\">Next</button>'; 0")
+        try await until {
+            await page.measure()
+            return page.isBusyBelow
+        }
+        _ = try await page.view.web.evaluateJavaScript("document.body.style.height = '2000px'; 0")
+        await page.measure()
+        #expect(page.scrolls && !page.isBusyBelow)
+    }
+
     /// The colours along a row, one for each place.
     private func colours(_ edge: PageEdge, at places: [Int]) throws -> [String] {
         let row = NSBitmapImageRep(cgImage: edge.row)

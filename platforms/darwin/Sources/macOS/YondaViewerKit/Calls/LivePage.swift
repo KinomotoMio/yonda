@@ -16,8 +16,9 @@ final class LivePage: NSObject {
     /// as an application does, is laid out to the window's edges, under what floats there.
     /// One that scrolls keeps its end clear of that.
     private(set) var scrolls = false
-    /// The page has controls of its own where something floats over it, such as the buttons
-    /// that turn the slides of a talk. It is moved clear of that, and stays so.
+    /// The page is all in view and has controls of its own where something floats over it,
+    /// such as the buttons that turn the slides of a talk. It is moved clear of that, and
+    /// stays so.
     private(set) var isBusyBelow = false
     /// How high what floats over the bottom reaches.
     @ObservationIgnored var floating: CGFloat = 0
@@ -161,7 +162,12 @@ final class LivePage: NSObject {
         // same question both ways, it would go back and forth for ever.
         let scrolls = height > view.open.height + (self.scrolls ? 0 : view.covered.bottom) + 1
         if self.scrolls != scrolls { self.scrolls = scrolls }
-        if !isBusyBelow, floating > 0, (await ask("return yonda.busy(height)", ["height": floating])?["busy"] as? Bool) == true {
+        // Whatever is down there now, the person scrolls it clear of what floats.
+        guard !scrolls else {
+            if isBusyBelow { isBusyBelow = false }
+            return
+        }
+        if !isBusyBelow, floating > 0, view.covered.bottom == 0, (await ask("return yonda.busy(height)", ["height": floating])?["busy"] as? Bool) == true {
             isBusyBelow = true
         }
     }
