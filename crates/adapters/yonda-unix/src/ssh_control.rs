@@ -100,6 +100,22 @@ impl SshControl {
         arguments
     }
 
+    /// Arguments for a command over a connection of its own that asks nothing, as the app
+    /// makes one: whether that works is the question. ssh keeps the first value it is given,
+    /// so these come before the person's.
+    pub fn fresh_arguments(host: &str, extra_args: &[String], remote_command: &str) -> Vec<String> {
+        let own = [
+            "BatchMode=yes",
+            "ConnectTimeout=10",
+            "ControlMaster=no",
+            "ControlPath=none",
+        ];
+        let mut arguments: Vec<_> = own.iter().flat_map(|own| ["-o", *own]).map(String::from).collect();
+        arguments.extend_from_slice(extra_args);
+        arguments.extend(["-T", host, remote_command].map(String::from));
+        arguments
+    }
+
     pub fn is_master_alive(&self) -> bool {
         self.control("check", &[]).is_ok()
     }
@@ -278,6 +294,15 @@ mod tests {
             "{arguments}"
         );
         assert!(arguments.ends_with(" -T pro true"), "{arguments}");
+    }
+
+    #[test]
+    fn a_fresh_connection_asks_nothing_whatever_the_person_adds() {
+        let extra = ["-o".to_string(), "BatchMode=no".to_string()];
+        assert_eq!(
+            SshControl::fresh_arguments("pro", &extra, "true").join(" "),
+            "-o BatchMode=yes -o ConnectTimeout=10 -o ControlMaster=no -o ControlPath=none -o BatchMode=no -T pro true"
+        );
     }
 
     #[test]

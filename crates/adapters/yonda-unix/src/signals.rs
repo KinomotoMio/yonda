@@ -20,6 +20,23 @@ extern "C" fn notify(signal: libc::c_int) {
 /// The signals get handlers, not "ignore": handlers are reset in child processes, so the
 /// `ssh` this program starts keeps its normal behaviour.
 pub fn on_termination(action: impl FnOnce(i32) + Send + 'static) {
+    on(&[libc::SIGINT, libc::SIGTERM], action);
+}
+
+/// As [`on_termination`], and also when the terminal is closed, unless this process was told
+/// to outlive that, as by `nohup`.
+pub fn on_termination_or_hangup(action: impl FnOnce(i32) + Send + 'static) {
+    // SAFETY: a null handler only asks for the present one, for which zero is a value.
+    let is_ignored = unsafe {
+        let mut present: libc::sigaction = std::mem::zeroed();
+        libc::sigaction(libc::SIGHUP, std::ptr::null(), &mut present);
+        present.sa_sigaction == libc::SIG_IGN
+    };
+    let signals = [libc::SIGINT, libc::SIGTERM, libc::SIGHUP];
+    on(&signals[..if is_ignored { 2 } else { 3 }], action);
+}
+
+fn on(signals: &[libc::c_int], action: impl FnOnce(i32) + Send + 'static) {
     let mut ends = [0 as libc::c_int; 2];
     // SAFETY: `ends` has room for the two descriptors.
     if unsafe { libc::pipe(ends.as_mut_ptr()) } != 0 {
@@ -31,7 +48,7 @@ pub fn on_termination(action: impl FnOnce(i32) + Send + 'static) {
     }
     WAKE_PIPE.store(ends[1], Ordering::Relaxed);
 
-    for signal in [libc::SIGINT, libc::SIGTERM] {
+    for &signal in signals {
         // SAFETY: the structure is fully initialised before use, and `notify` is a valid handler.
         unsafe {
             let mut handler: libc::sigaction = std::mem::zeroed();

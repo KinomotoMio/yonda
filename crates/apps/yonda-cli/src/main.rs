@@ -54,8 +54,11 @@ On either:
                                  them: what it would have decided, told the same
       --output <file>            Save what it decided, as a record
       --every <seconds>          How long a row covers (default 10)
-  yonda doctor [--json]         Say what does not work here, and what to do about it. It only
-                                 looks. `yonda doctor --help` lists the exit statuses
+  yonda doctor [<host>]         Say what does not work here, or on the way to the host and
+                                 there, and what to do about it. It only looks. `yonda doctor
+                                 --help` lists the exit statuses
+      --json                     The same for programs
+      --remote-yonda <path>, --ssh-arg <arg>
   yonda strategies [--json]     The ways there are to pace a stream: what each does, when to
                                  choose it, where it comes from and what can be set on it
 
@@ -301,15 +304,22 @@ fn run(tokens: &[String]) -> Result<(), UsageError> {
             }
         }
         "doctor" => {
-            let args = Arguments::parse(rest, &["--json", "--help", "-h"], &[])?;
+            let args = Arguments::parse(rest, &["--json", "--help", "-h"], &["--remote-yonda", "--ssh-arg"])?;
             if args.has("--help") || args.has("-h") {
                 say(doctor::HELP);
                 return Ok(());
             }
-            if let Some(extra) = args.positionals.first() {
-                return Err(UsageError(format!("unexpected argument {extra}")));
-            }
-            doctor::run(args.has("--json"));
+            let host = match args.positionals.as_slice() {
+                [] if args.value("--remote-yonda").or(args.value("--ssh-arg")).is_none() => None,
+                [host] => Some(host.as_str()),
+                _ => return Err(UsageError("usage: yonda doctor [<host>]".to_string())),
+            };
+            doctor::run(
+                host,
+                args.values("--ssh-arg"),
+                args.value("--remote-yonda"),
+                args.has("--json"),
+            );
         }
         "strategies" => {
             let args = Arguments::parse(rest, &["--json"], &[])?;

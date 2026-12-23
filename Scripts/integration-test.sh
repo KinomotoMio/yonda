@@ -1,6 +1,6 @@
 #!/bin/bash
-# End-to-end check of `yonda up`, `yonda drop`, the window channel and a stream's record
-# on a single machine.
+# End-to-end check of `yonda up`, `yonda drop`, `yonda doctor`, the window channel and a
+# stream's record on a single machine.
 # A throwaway sshd bound to 127.0.0.1, with a one-off key pair, plays the host.
 # Your own SSH setup is not used and no files outside temporary directories are written.
 # While it runs, dev servers already running here are also mirrored to (their port + 10000).
@@ -150,6 +150,28 @@ if [ "$(uname)" = Darwin ]; then
   kill "$HOOK_PID"; wait "$HOOK_PID" 2> /dev/null || true
   OUT="$(stops_with_a_call)"; [ -z "$OUT" ] || die "the agent was not let go: $OUT"
 fi
+
+step "doctor: says how things stand on the host, and what is in the way when it cannot be asked"
+# Whether an app is open, on the machine this runs on, is none of the test's business.
+ask_doctor() {  # <expected exit statuses> <words the answer holds> <arguments...>
+  local statuses="$1" words="$2" status=0; shift 2
+  OUT="$("$BIN" doctor yonda-it --json --ssh-arg -F --ssh-arg "$TMP/ssh_config" "$@" 2>&1)" || status=$?
+  case " $statuses " in *" $status "*) ;; *) die "doctor ended with $status: $OUT" ;; esac
+  case "$OUT" in '{"doctor":1,'*"$words"*) ;; *) die "unexpected report: $OUT" ;; esac
+  case "$OUT" in *yonda-it*|*127.0.0.1*) die "the report names the host: $OUT" ;; esac
+}
+if "$REMOTE_BIN" help | grep -q "yonda doctor"; then
+  ask_doctor "0 1 3" '"fact":"reached"' --remote-yonda "$REMOTE_BIN"
+  case "$OUT" in *'"there":{"doctor":'*'"check":"calls","state":"ok"'*) ;; *) die "the host's own report is missing: $OUT" ;; esac
+  [ ! -e "$TMP/home/.yonda" ] || die "doctor made a directory on the host"
+else
+  ask_doctor 3 '"fact":"older"' --remote-yonda "$REMOTE_BIN"
+fi
+printf '#!/bin/sh\necho "yonda: unknown command: doctor" >&2\nexit 2\n' > "$TMP/old-yonda"
+chmod +x "$TMP/old-yonda"
+ask_doctor 3 '"fact":"older"' --remote-yonda "$TMP/old-yonda"
+ask_doctor 1 '"fact":"no_yonda"' --remote-yonda "$TMP/no-yonda"
+ask_doctor 1 '"fact":"refused"' --ssh-arg -p --ssh-arg "$(free_port 39000 40000)"
 
 if "$REMOTE_BIN" help | grep -q "host attach"; then
   ssh_opts=(--ssh-arg -F --ssh-arg "$TMP/ssh_config" --remote-yonda "$REMOTE_BIN")

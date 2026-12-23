@@ -251,7 +251,7 @@ Replace the placeholders before running these commands.
 | `yonda call <page> "<question>" --task "<words>"` | For an agent: ask the person to try a page, saying what it was asked to do, and wait for the answer. |
 | `yonda calls` | List the calls of the last week. Add a number to read one and its answer. |
 | `yonda hook` | For an agent's own hooks: tells it of calls, and reminds it to make one when you are away. `yonda hook --help` says how to add it. |
-| `yonda doctor` | Say what does not work on this Mac and what to do about it. For programs there are `--json` and an [exit status](docs/platforms.md#installation-and-diagnostics). |
+| `yonda doctor [<host>]` | Say what does not work on this Mac, or on the way to the host and there, and what to do about it. For programs there are `--json` and an [exit status](docs/platforms.md#installation-and-diagnostics). |
 | `yonda up <host>` | Mirror project ports on the client. Keep it running to follow new servers and reconnect after interruptions. Press Control-C to stop. |
 | `yonda drop <host> <file>` | Copy a file into `~/.yonda/drops` on the host and put the remote path on the client clipboard. Add `--no-copy` to print it only. |
 | `yonda windows <host>` | List windows and displays available to the viewer. |
@@ -285,10 +285,12 @@ either process's environment to keep all traffic on SSH.
 Begin with `yonda doctor` on the Mac where something does not work, while Yonda is open
 there. It says what is wrong and what to do about it, and changes nothing. If it is an agent
 that cannot call you, have the agent run it: it may have another `PATH`, or a sandbox.
+When one Mac cannot connect to the other, run `yonda doctor <host>` on the one you sit at.
+It tries the way there as the app does, and hands on what the other Mac says of itself.
 
 | Symptom | What to check |
 |---|---|
-| The viewer cannot connect | Repeat the noninteractive SSH check in [Connect](#connect). Use the same host account that started sharing. |
+| The viewer cannot connect | Run `yonda doctor <host>`, or repeat the noninteractive SSH check in [Connect](#connect). Use the same host account that started sharing. |
 | The helper is missing or outdated | SSH checks the remote `PATH`, `~/.local/bin`, `/opt/homebrew/bin` and `/usr/local/bin` before the helpers in `/Applications/Yonda.app` and `~/Applications/Yonda.app`. An older standalone CLI can take precedence. |
 | No picture or input | Check the two host permissions and reopen the sharing app. |
 | Video stalls | Try automatic viewing settings. Review a [stream record](docs/streaming.md#the-record) before attaching it to an issue. |

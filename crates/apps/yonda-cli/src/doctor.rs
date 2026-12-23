@@ -4,7 +4,11 @@
 pub const HELP: &str = "\
 yonda doctor — say what does not work here, and what to do about it.
 
-  yonda doctor [--json]
+  yonda doctor [--json]         This machine, as seen from this shell
+  yonda doctor <host> [--json]  Whether <host> can be reached as the app does it, without a
+                                question, and what the yonda there says of that machine
+      --remote-yonda <path>     Where yonda lives on the host, if not on its PATH
+      --ssh-arg <arg>           Extra argument for ssh (repeatable)
 
 It only looks. It changes nothing, asks macOS for nothing and opens nothing. What macOS allows
 the app is known only while Yonda is open.
@@ -18,8 +22,9 @@ An agent may have another PATH than your terminal, or run in a sandbox. What hol
 agent is found out by running this from the agent.
 
 For an agent: a report is not permission to change anything. Tell the person the first step
-marked `person` in their language, then run this again. With --json, `check`, `state` and
-`fact` stay as they are from version to version; the sentences may change.
+in their language, then run this again. With --json each step says whether only the `person`
+can take it or `anyone`. There, `check`, `state` and `fact` stay as they are from version to
+version; the sentences may change.
 
 Exit status
   0  nothing is wrong, and everything was checked
@@ -33,17 +38,26 @@ mod unix {
 
     use yonda_protocol::call::encode;
     use yonda_protocol::doctor::{Finding, Outcome, Report, State};
-    use yonda_unix::{doctor, system};
+    use yonda_unix::{doctor, limited, signals, system};
 
-    use crate::support::say;
+    use crate::support::{say, warn};
 
-    pub fn run(json: bool) -> ! {
-        let report = doctor::here();
+    pub fn run(host: Option<&str>, ssh_args: &[String], remote_yonda: Option<&str>, json: bool) -> ! {
+        let (report, ssh_said) = match host {
+            Some(host) => {
+                signals::on_termination_or_hangup(|signal| limited::exit(128 + signal));
+                doctor::there(host, ssh_args, remote_yonda)
+            }
+            None => (doctor::here(), None),
+        };
+        if let Some(said) = ssh_said {
+            warn(&format!("ssh said (may hold names): {said}"));
+        }
         if json {
             say(&encode(&report));
         } else {
             let mut text = told(&report);
-            if !system::is_over_ssh() {
+            if host.is_none() && !system::is_over_ssh() {
                 text.push_str(
                     "\n\nChecked from this shell. An agent may have another PATH or a sandbox: have it run yonda doctor \
                      itself.",
@@ -64,7 +78,12 @@ mod unix {
     }
 
     fn told(report: &Report) -> String {
-        format!("{}\n\n{}", in_a_word(report), rows(&report.findings))
+        let word = in_a_word(report);
+        let found = rows(&report.findings);
+        match &report.there {
+            Some(there) => format!("{word}\n\nWay there\n{found}\n\nThere\n{}", rows(&there.findings)),
+            None => format!("{word}\n\n{found}"),
+        }
     }
 
     fn in_a_word(report: &Report) -> String {
@@ -155,6 +174,25 @@ mod unix {
         }
 
         #[test]
+        fn what_was_found_there_is_told_apart_from_the_way() {
+            let there = of(vec![
+                Finding::new("calls", State::Problem, "cannot_save", "No.").to_do(By::Person, "Look."),
+            ]);
+            let way = Finding::new("connection", State::Ok, "reached", "It gets there.");
+            let report = Report::new("0.1.0", vec![way], Some(there));
+            assert_eq!(
+                told(&report),
+                "One thing is wrong.\n\n\
+                 Way there\n\
+                 \x20 ok       connection  It gets there.\n\n\
+                 There\n\
+                 \x20 problem  calls  No.\n\
+                 \x20                 Do: Look."
+            );
+            assert_eq!(status(&report), 1);
+        }
+
+        #[test]
         fn the_first_line_and_the_status_say_the_same() {
             let with = |states: &[State]| {
                 let found = states.iter().map(|&state| Finding::new("x", state, "f", "s"));
@@ -178,6 +216,6 @@ mod unix {
 pub use unix::run;
 
 #[cfg(not(unix))]
-pub fn run(_: bool) -> ! {
+pub fn run(_: Option<&str>, _: &[String], _: Option<&str>, _: bool) -> ! {
     crate::support::fail("`yonda doctor` is not available on this platform yet", 1)
 }

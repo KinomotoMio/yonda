@@ -301,6 +301,12 @@ version to version, and the exit status is 0 when nothing is wrong, 1 when
 something is, 2 for wrong usage and 3 when something could not be checked.
 Window sharing that is switched off is not a fault: pages and calls do without.
 
+`yonda doctor <host>` runs the same command on the other machine over an SSH
+connection of its own that may ask nothing, as the app's may not. It tells a
+machine that cannot be reached from one where no `yonda` was found or one that
+answers with a fault of its own. A helper that is not found over SSH does not
+prove that the app is absent there. Neither form measures UDP or a stream.
+
 A native view could present the same findings with controls of its own. There
 is none today.
 
