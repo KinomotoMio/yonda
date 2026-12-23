@@ -45,11 +45,11 @@ private final class SmallServer: Sendable {
 @MainActor
 @Suite struct HomeTests {
     private func until(_ done: () -> Bool) async throws {
-        for _ in 0..<400 {
+        for _ in 0..<800 {
             if done() { return }
             try await Task.sleep(for: .milliseconds(25))
         }
-        Issue.record("waited ten seconds")
+        Issue.record("waited twenty seconds")
     }
 
     @Test func aPageIsToldFromWhatHasNone() async throws {
@@ -103,5 +103,28 @@ private final class SmallServer: Sendable {
         #expect(session.shownServer == 5173)
         session.leave()
         #expect(session.shownServer == nil)
+    }
+}
+
+/// A page as it is found on a slow way there: it has loaded, and draws itself later.
+@Suite struct StillTests {
+    private func page(_ script: String, _ body: String = "") throws -> URL {
+        let html = "<!doctype html><meta charset=utf-8><body style='margin:0;background:white'>\(body)<script>\(script)</script>"
+        return try #require(URL(string: "data:text/html;base64," + Data(html.utf8).base64EncodedString()))
+    }
+
+    @MainActor @Test func aPageIsPhotographedOnceSomethingIsOnIt() async throws {
+        let late = try page("setTimeout(() => document.body.innerHTML = '<h1>Sign in</h1>', 2000)")
+        guard case .picture(let picture) = await Stills.photograph(late) else { return #expect(Bool(false), "no picture") }
+        #expect(Stills.content(of: picture) == .something)
+    }
+
+    @MainActor @Test func aPageThatStaysEmptyHasNoPicture() async throws {
+        #expect(await Stills.photograph(try page("")) == nil)
+    }
+
+    @MainActor @Test func oneSmallLineIsNotNothing() async throws {
+        let line = try page("", "<p style='font: 12px sans-serif; color: #999; margin: 300px'>Loading failed</p>")
+        #expect(await Stills.photograph(line) != nil)
     }
 }

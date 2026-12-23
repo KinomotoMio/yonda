@@ -26,8 +26,10 @@ final class Stills {
     @ObservationIgnored private var work: Task<Void, Never>?
 
     static let size = CGSize(width: 1280, height: 800)
+    /// Nil when nothing answered in time or the page stayed empty.
+    static func photograph(_ page: URL) async -> Still? { await Photographer().still(of: page) }
 
-    init(photograph: @escaping @MainActor (URL) async -> Still? = { await Photographer().still(of: $0) }) {
+    init(photograph: @escaping @MainActor (URL) async -> Still? = Stills.photograph) {
         self.photograph = photograph
     }
 
@@ -54,6 +56,38 @@ final class Stills {
         visited.insert(page)
         if let picture = await picture() { stills[page] = .picture(picture) }
     }
+
+    /// What a picture of a page has on it.
+    enum Content {
+        case something
+        /// One colour, which somebody chose: that may be all there is to it.
+        case aColour
+        /// White, black or a grey: how a page looks before it draws itself.
+        case nothing
+    }
+
+    /// It is made small first, in which even a line of text leaves a trace.
+    nonisolated static func content(of picture: NSImage) -> Content {
+        let (width, height) = (96, 60)
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        let isDrawn = pixels.withUnsafeMutableBytes { bytes in
+            guard let whole = picture.cgImage(forProposedRect: nil, context: nil, hints: nil),
+                let context = CGContext(
+                    data: bytes.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                    space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+            else { return false }
+            context.interpolationQuality = .high
+            context.draw(whole, in: CGRect(x: 0, y: 0, width: width, height: height))
+            return true
+        }
+        guard isDrawn else { return .nothing }
+        for channel in 0..<3 {
+            let values = stride(from: channel, to: pixels.count, by: 4).lazy.map { pixels[$0] }
+            if (values.max() ?? 0) - (values.min() ?? 0) > 3 { return .something }
+        }
+        let first = pixels[0..<3]
+        return (first.max() ?? 0) - (first.min() ?? 0) > 40 ? .aColour : .nothing
+    }
 }
 
 /// Loads one page and takes its picture.
@@ -73,7 +107,8 @@ private final class Photographer: NSObject, WKNavigationDelegate {
         web.appearance = NSApp?.effectiveAppearance
     }
 
-    /// Nil when nothing answered in time, which may be different the next time.
+    /// Nil when nothing answered in time or the page stayed empty, which may be different the
+    /// next time.
     func still(of page: URL) async -> Stills.Still? {
         let limit = Task { [weak self] in
             try? await Task.sleep(for: .seconds(8))
@@ -89,12 +124,29 @@ private final class Photographer: NSObject, WKNavigationDelegate {
         }
         guard isAPage else { return .notAPage }
         guard loaded else { return nil }
-        // Most pages draw themselves only after they have loaded.
-        try? await Task.sleep(for: .milliseconds(700))
+        return await drawn().map { .picture($0) }
+    }
+
+    /// The page's picture once there is something on it. Most pages draw themselves only
+    /// after they have loaded, and from the other Mac that takes as long as the way there
+    /// does: a page photographed too early is an empty one. Nil if nothing comes.
+    private func drawn() async -> NSImage? {
         let small = WKSnapshotConfiguration()
         small.snapshotWidth = 960
-        return (try? await web.takeSnapshot(configuration: small)).map { .picture($0) }
+        var last: NSImage?
+        for wait in Self.waits {
+            try? await Task.sleep(for: wait)
+            guard let picture = try? await web.takeSnapshot(configuration: small) else { continue }
+            switch Stills.content(of: picture) {
+            case .something: return picture
+            case .aColour: last = picture
+            case .nothing: last = nil
+            }
+        }
+        return last
     }
+
+    private static let waits: [Duration] = [.milliseconds(700), .milliseconds(800), .milliseconds(1500), .seconds(3)]
 
     private func end(_ loaded: Bool) {
         ended?.resume(returning: loaded)
