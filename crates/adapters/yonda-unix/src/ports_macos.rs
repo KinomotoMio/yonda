@@ -10,6 +10,8 @@ use yonda_protocol::ListeningPort;
 
 use yonda_host::{PortSource, ProjectResolver};
 
+use crate::processes_macos::{all_pids, process_name, until_nul};
+
 pub struct LibprocPortSource;
 
 impl PortSource for LibprocPortSource {
@@ -84,24 +86,6 @@ impl SocketInfo {
     fn int_at(&self, offset: usize) -> i32 {
         i32::from_ne_bytes(self.0[offset..offset + 4].try_into().expect("four bytes"))
     }
-}
-
-fn all_pids() -> Vec<pid_t> {
-    // SAFETY: a null buffer of size 0 asks only for the count.
-    let estimate = unsafe { libc::proc_listallpids(std::ptr::null_mut(), 0) };
-    if estimate <= 0 {
-        return Vec::new();
-    }
-    let mut pids = vec![0 as pid_t; estimate as usize + 64];
-    let bytes = (pids.len() * size_of::<pid_t>()) as c_int;
-    // SAFETY: the buffer is valid for `bytes` bytes.
-    let count = unsafe { libc::proc_listallpids(pids.as_mut_ptr().cast(), bytes) };
-    if count <= 0 {
-        return Vec::new();
-    }
-    pids.truncate(count as usize);
-    pids.retain(|&pid| pid > 0);
-    pids
 }
 
 fn listening_sockets(pid: pid_t) -> Vec<(u16, String)> {
@@ -184,26 +168,6 @@ fn working_directory(pid: pid_t) -> Option<String> {
     // SAFETY: `vip_path` is one contiguous block of bytes, whatever its declared shape.
     let bytes = unsafe { std::slice::from_raw_parts(path.as_ptr().cast::<u8>(), size_of_val(path)) };
     Some(until_nul(bytes)).filter(|path| !path.is_empty())
-}
-
-fn process_name(pid: pid_t) -> String {
-    let mut buffer = [0u8; 4096];
-    let size = buffer.len() as u32;
-    // SAFETY: the buffer is valid for `size` bytes, in both calls.
-    if unsafe { libc::proc_pidpath(pid, buffer.as_mut_ptr().cast(), size) } > 0 {
-        let path = until_nul(&buffer);
-        return path.rsplit('/').next().unwrap_or(&path).to_string();
-    }
-    // The executable was replaced or removed while running (an upgrade, for instance).
-    if unsafe { libc::proc_name(pid, buffer.as_mut_ptr().cast(), size) } > 0 {
-        return until_nul(&buffer);
-    }
-    format!("pid {pid}")
-}
-
-fn until_nul(bytes: &[u8]) -> String {
-    let end = bytes.iter().position(|&byte| byte == 0).unwrap_or(bytes.len());
-    String::from_utf8_lossy(&bytes[..end]).into_owned()
 }
 
 #[cfg(test)]

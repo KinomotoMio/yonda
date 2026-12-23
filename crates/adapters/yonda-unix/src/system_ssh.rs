@@ -242,15 +242,32 @@ fn lines(source: impl std::io::Read) -> impl Iterator<Item = String> {
     })
 }
 
+/// Where `yonda` usually is, for a session that does not find it on its PATH. The last two
+/// are the copy that ships inside the Mac app.
+pub(crate) const PLACES: [&str; 5] = [
+    "$HOME/.local/bin/yonda",
+    "/opt/homebrew/bin/yonda",
+    "/usr/local/bin/yonda",
+    "/Applications/Yonda.app/Contents/Helpers/yonda",
+    "$HOME/Applications/Yonda.app/Contents/Helpers/yonda",
+];
+
 /// A `yonda` command for the host to run. Wrapped in `sh -c` so it works whatever the login
-/// shell is; a non-interactive SSH session has a minimal PATH, hence the usual locations,
-/// the last two being the copy that ships inside the Mac app.
+/// shell is; a non-interactive SSH session has a minimal PATH, hence the usual [`PLACES`].
 pub(crate) fn host_command(remote_yonda: Option<&str>, arguments: &str) -> String {
     let script = match remote_yonda {
         Some(path) => format!("exec {} {arguments}", shell_quote(path)),
-        None => format!(
-            r#"for y in yonda "$HOME/.local/bin/yonda" /opt/homebrew/bin/yonda /usr/local/bin/yonda /Applications/Yonda.app/Contents/Helpers/yonda "$HOME/Applications/Yonda.app/Contents/Helpers/yonda"; do if command -v "$y" >/dev/null 2>&1; then exec "$y" {arguments}; fi; done; exit 127"#
-        ),
+        None => {
+            // The home directory may have a space in its name.
+            let places = PLACES.map(|place| match place.starts_with('$') {
+                true => format!("\"{place}\""),
+                false => place.to_string(),
+            });
+            format!(
+                r#"for y in yonda {}; do if command -v "$y" >/dev/null 2>&1; then exec "$y" {arguments}; fi; done; exit 127"#,
+                places.join(" ")
+            )
+        }
     };
     format!("sh -c {}", shell_quote(&script))
 }
@@ -273,9 +290,10 @@ mod tests {
             host_command(Some("/opt/my tools/yonda"), "host watch --all"),
             r#"sh -c 'exec '\''/opt/my tools/yonda'\'' host watch --all'"#
         );
-        let searched = host_command(None, "host watch");
-        assert!(searched.starts_with("sh -c 'for y in yonda "), "{searched}");
-        assert!(searched.ends_with("exit 127'"), "{searched}");
+        assert_eq!(
+            host_command(None, "host watch"),
+            r#"sh -c 'for y in yonda "$HOME/.local/bin/yonda" /opt/homebrew/bin/yonda /usr/local/bin/yonda /Applications/Yonda.app/Contents/Helpers/yonda "$HOME/Applications/Yonda.app/Contents/Helpers/yonda"; do if command -v "$y" >/dev/null 2>&1; then exec "$y" host watch; fi; done; exit 127'"#
+        );
     }
 
     #[test]

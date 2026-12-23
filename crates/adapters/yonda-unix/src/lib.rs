@@ -19,7 +19,8 @@
 //! | settings, and where the trace goes | [`settings`] |
 //!
 //! [`signals`], [`clipboard`] and [`app`] are for the programs: being asked to stop, handing a
-//! person a path to paste, and opening the app that tells them about a call.
+//! person a path to paste, and opening the app that tells them about a call. [`limited`] runs
+//! a program that may never finish.
 #![cfg(unix)]
 
 pub mod app;
@@ -28,10 +29,13 @@ pub mod calls;
 pub mod clipboard;
 pub mod connect;
 pub mod drop;
+pub mod limited;
 pub mod ports;
 #[cfg(target_os = "macos")]
 mod ports_macos;
 pub mod presence;
+#[cfg(target_os = "macos")]
+mod processes_macos;
 pub mod settings;
 pub mod shell;
 pub mod signals;
