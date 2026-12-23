@@ -212,12 +212,15 @@ private struct WindowTop: NSViewRepresentable {
 
         override func viewWillMove(toWindow new: NSWindow?) {
             super.viewWillMove(toWindow: new)
-            guard let window, window !== new else { return }
+            guard window !== new else { return }
             NotificationCenter.default.removeObserver(self)
-            settled = nil
             watches = []
-            leaveTitleBar(of: window)
             Self.all.remove(self)
+            // Not `window`, which may be on its way out, and then must not be referred to again.
+            // This is nil by then.
+            guard let window = settled else { return }
+            settled = nil
+            leaveTitleBar(of: window)
             Task { [weak window] in
                 // Unless another page has come in the place of this one.
                 guard let window, !Self.all.allObjects.contains(where: { $0.window === window }) else { return }

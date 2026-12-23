@@ -145,4 +145,28 @@ struct PageBarTests {
         #expect(own.map(\.isHidden) == [false, false, false])
         window.close()
     }
+
+    /// It ends the program to refer to a window weakly while that goes, as it does once closed.
+    @Test(arguments: [false, true]) func aWindowCanGoWithThePageInIt(inFullScreen: Bool) async throws {
+        weak var gone: NSWindow?
+        func show() async throws {
+            let window = NSWindow(
+                contentRect: CGRect(x: 0, y: 0, width: 800, height: 500), styleMask: [.titled, .closable, .resizable, .fullSizeContentView],
+                backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.contentView = NSHostingView(rootView: PageArea(page: LivePage(), title: "shop", address: nil) {} actions: {})
+            window.contentView?.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(100))
+            if inFullScreen {
+                NotificationCenter.default.post(name: NSWindow.willEnterFullScreenNotification, object: window)
+                NotificationCenter.default.post(name: NSWindow.didEnterFullScreenNotification, object: window)
+                try await Task.sleep(for: .milliseconds(100))
+            }
+            gone = window
+            window.close()
+        }
+        try await show()
+        for _ in 0..<100 where gone != nil { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(gone == nil)
+    }
 }
