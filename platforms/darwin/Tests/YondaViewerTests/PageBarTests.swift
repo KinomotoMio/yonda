@@ -119,6 +119,24 @@ struct PageBarTests {
         glass[0].performClick(nil)
         #expect(window.closings == 1)
 
+        // In full screen the title bar comes down at the same edge, and has what the glass had.
+        func say(_ name: Notification.Name) { NotificationCenter.default.post(name: name, object: window) }
+        say(NSWindow.willEnterFullScreenNotification)
+        say(NSWindow.didEnterFullScreenNotification)
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(window.titlebarAccessoryViewControllers.map(\.layoutAttribute) == [.leading, .trailing])
+        #expect(window.titlebarAccessoryViewControllers.allSatisfy { $0.view.frame.width > 20 })
+        let back = try #require(window.titlebarAccessoryViewControllers.first?.view.subviews.first)
+        #expect(back.convert(back.bounds, to: nil).minX > own[2].convert(own[2].bounds, to: nil).maxX, "not over the window's buttons")
+        #expect(window.titleVisibility == .visible && own.map(\.isHidden) == [false, false, false])
+        #expect(window.performKeyEquivalent(with: key))
+        #expect(left == 2, "once, though it is in two places")
+        say(NSWindow.willExitFullScreenNotification)
+        say(NSWindow.didExitFullScreenNotification)
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(window.titlebarAccessoryViewControllers.isEmpty && window.titleVisibility == .hidden)
+        #expect(own.map(\.isHidden) == [true, true, true])
+
         // What comes in its place finds the window as the system made it.
         host.rootView = AnyView(Color.clear)
         host.layoutSubtreeIfNeeded()

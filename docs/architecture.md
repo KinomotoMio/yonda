@@ -228,7 +228,9 @@ over the picture.
 A page has all of the window, on its own and in a call. What can be done with it is
 on glass over its top (`PageBar`) that is seen when the page appears, withdraws, and
 comes back while the pointer rests at the window's upper edge. The window has no
-toolbar then, which would take the clicks at the page's top. The reply to a call
+toolbar then, which would take the clicks at the page's top. In full screen the
+system brings its title bar down at the same edge, along with the menu bar, and the
+same buttons are in that instead of on glass. The reply to a call
 gives way in the same manner: once the person uses the page it is small, and
 `LivePage` finds it a place at the bottom where the page has nothing to use. Only a
 page that scrolls, or has something to use all along its bottom, is told to keep

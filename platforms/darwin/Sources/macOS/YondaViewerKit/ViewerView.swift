@@ -48,7 +48,6 @@ public struct ViewerView<Accessory: View>: View {
             .nothingBehindToolbar()
             .toolbar { toolbar }
             // A page has the top of the window to itself, with its own bar on it.
-            .toolbarVisibility(isPage ? .hidden : .automatic, for: .windowToolbar)
             .background { WindowAppearance(isDark: isPicture ? session.pictureEdge?.isDark : nil) }
             .overlay(alignment: .top) {
                 if session.phase == .connected, let problem = session.notice {

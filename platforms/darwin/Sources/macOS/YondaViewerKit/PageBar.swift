@@ -8,6 +8,9 @@ import SwiftUI
 /// glass is seen when the page appears, and withdraws. It comes back while the pointer rests at
 /// the upper edge, as the menu bar does in full screen. The system's toolbar can do neither:
 /// it takes every click in its strip, and in full screen has something opaque behind it.
+///
+/// In full screen the system brings a title bar down with the menu bar, for a pointer at the
+/// same edge. What can be done with the page is in that then, and there is no glass.
 struct PageBar<Back: View, Actions: View>: ViewModifier {
     let title: String
     let subtitle: String
@@ -28,7 +31,7 @@ struct PageBar<Back: View, Actions: View>: ViewModifier {
     static var margin: CGFloat { 10 }
 
     // Nobody who hears the window rests a pointer at its edge.
-    private var isShown: Bool { presence.isShown || stays || isSpoken }
+    private var isShown: Bool { !isFullScreen && (presence.isShown || stays || isSpoken) }
 
     /// Glass has to go with what is under it, whatever the system is.
     private var scheme: ColorScheme {
@@ -36,15 +39,11 @@ struct PageBar<Back: View, Actions: View>: ViewModifier {
         return isDark ? .dark : .light
     }
 
-    /// In full screen the menu bar comes to the same place, and the title bar under it.
-    private var above: CGFloat { isFullScreen ? (NSApp.mainMenu?.menuBarHeight ?? 24) + 32 : 0 }
-
     func body(content: Content) -> some View {
         content
             .overlay(alignment: .top) {
                 bar
                     .padding(Self.margin)
-                    .padding(.top, above)
                     // Not taken away: its shortcuts are to work without it.
                     .opacity(isShown ? 1 : 0)
                     .blur(radius: isShown || isStill ? 0 : 5)
@@ -55,8 +54,12 @@ struct PageBar<Back: View, Actions: View>: ViewModifier {
                     .ignoresSafeArea()
             }
             .background {
-                WindowTop(presence: presence, isShown: isShown, reach: above + Self.margin * 2 + Self.height) { isFullScreen = $0 }
-                    .ignoresSafeArea()
+                WindowTop(
+                    presence: presence, isShown: isShown, reach: Self.margin * 2 + Self.height,
+                    back: AnyView(back.environment(\.isInTitleBar, true)),
+                    actions: AnyView(HStack(spacing: 4) { actions }.padding(.trailing, 6).environment(\.isInTitleBar, true))
+                ) { isFullScreen = $0 }
+                .ignoresSafeArea()
             }
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
             .onAppear {
@@ -71,11 +74,11 @@ struct PageBar<Back: View, Actions: View>: ViewModifier {
         GlassEffectContainer(spacing: 8) {
             HStack(spacing: 8) {
                 HStack(spacing: 0) {
-                    if !isFullScreen { WindowButtons().fixedSize().padding(.trailing, 4) }
+                    WindowButtons().fixedSize().padding(.trailing, 4)
                     back
                     WindowTitle(title: title, subtitle: width < 700 ? "" : subtitle, most: min(420, max(80, width - 320)))
                 }
-                .padding(.leading, isFullScreen ? 6 : 13)
+                .padding(.leading, 13)
                 .padding(.trailing, 6)
                 .frame(height: Self.height)
                 .contentShape(.capsule)
@@ -88,26 +91,36 @@ struct PageBar<Back: View, Actions: View>: ViewModifier {
     }
 }
 
+extension EnvironmentValues {
+    /// In the title bar of full screen, and not on glass.
+    @Entry fileprivate var isInTitleBar = false
+}
+
 /// Buttons that share a piece of glass in the bar.
 struct BarGroup<Content: View>: View {
     @ViewBuilder let content: Content
+    @Environment(\.isInTitleBar) private var isInTitleBar
 
     var body: some View {
-        HStack(spacing: 0) { content }
-            .buttonStyle(BarButton())
-            .padding(.horizontal, 4)
-            .frame(height: 36)
-            .glassEffect(.regular.interactive(), in: .capsule)
+        let buttons = HStack(spacing: 0) { content }.buttonStyle(BarButton())
+        if isInTitleBar {
+            buttons
+        } else {
+            buttons
+                .padding(.horizontal, 4)
+                .glassEffect(.regular.interactive(), in: .capsule)
+        }
     }
 }
 
 struct BarButton: ButtonStyle {
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.isInTitleBar) private var isInTitleBar
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.system(size: 14))
-            .frame(minWidth: 32, minHeight: 36)
+            .frame(minWidth: 32, minHeight: isInTitleBar ? 28 : 36)
             .contentShape(.rect)
             .opacity(!isEnabled ? 0.4 : configuration.isPressed ? 0.6 : 1)
     }
@@ -171,6 +184,9 @@ private struct WindowTop: NSViewRepresentable {
     let isShown: Bool
     /// How far down the pointer is with the bar.
     let reach: CGFloat
+    /// What is in the title bar in full screen, before the title and at the end.
+    let back: AnyView
+    let actions: AnyView
     let fullScreen: @MainActor (Bool) -> Void
 
     final class Top: NSView {
@@ -183,6 +199,9 @@ private struct WindowTop: NSViewRepresentable {
         private var (isAtEdge, isNear) = (false, false)
         private weak var settled: NSWindow?
         private var isFullScreen = false
+        private let back = NSHostingView(rootView: AnyView(EmptyView()))
+        private let actions = NSHostingView(rootView: AnyView(EmptyView()))
+        private var accessories: [NSTitlebarAccessoryViewController] = []
         /// The window puts its buttons back at moments of its own.
         private var watches: [NSKeyValueObservation] = []
         private static let all = NSHashTable<Top>.weakObjects()
@@ -197,6 +216,7 @@ private struct WindowTop: NSViewRepresentable {
             NotificationCenter.default.removeObserver(self)
             settled = nil
             watches = []
+            leaveTitleBar(of: window)
             Self.all.remove(self)
             Task { [weak window] in
                 // Unless another page has come in the place of this one.
@@ -214,6 +234,8 @@ private struct WindowTop: NSViewRepresentable {
             Self.all.add(self)
             let center = NotificationCenter.default
             center.addObserver(self, selector: #selector(enters), name: NSWindow.willEnterFullScreenNotification, object: window)
+            center.addObserver(self, selector: #selector(entered), name: NSWindow.didEnterFullScreenNotification, object: window)
+            center.addObserver(self, selector: #selector(leaves), name: NSWindow.willExitFullScreenNotification, object: window)
             center.addObserver(self, selector: #selector(left), name: NSWindow.didExitFullScreenNotification, object: window)
             watches = Self.buttons(of: window).map { button in
                 button.observe(\.isHidden) { [weak self] _, _ in
@@ -221,7 +243,14 @@ private struct WindowTop: NSViewRepresentable {
                 }
             }
             // Not while the views are being put in place.
-            if window.styleMask.contains(.fullScreen) { Task { [weak self] in self?.enters() } } else { settleSoon() }
+            if window.styleMask.contains(.fullScreen) {
+                Task { [weak self] in
+                    self?.enters()
+                    self?.entered()
+                }
+            } else {
+                settleSoon()
+            }
         }
 
         private func settleSoon() { Task { [weak self] in self?.settle() } }
@@ -244,6 +273,34 @@ private struct WindowTop: NSViewRepresentable {
                 .filter { button in window.contentView.map { !button.isDescendant(of: $0) } ?? true }
             own.setObject(found as NSArray, forKey: window)
             return found
+        }
+
+        func offer(back: AnyView, actions: AnyView) {
+            self.back.rootView = back
+            self.actions.rootView = actions
+        }
+
+        @objc private func entered() {
+            guard let settled, accessories.isEmpty else { return }
+            settled.titleVisibility = .visible
+            [back, actions].forEach { $0.setFrameSize($0.fittingSize) }
+            let beside = BesideButtons(back, last: Self.buttons(of: settled).last)
+            accessories = [(beside, NSLayoutConstraint.Attribute.leading), (actions, .trailing)].map { view, side in
+                let accessory = NSTitlebarAccessoryViewController()
+                accessory.view = view
+                accessory.layoutAttribute = side
+                settled.addTitlebarAccessoryViewController(accessory)
+                return accessory
+            }
+        }
+
+        @objc private func leaves() { if let settled { leaveTitleBar(of: settled) } }
+
+        private func leaveTitleBar(of window: NSWindow) {
+            guard !accessories.isEmpty else { return }
+            accessories.forEach { $0.removeFromParent() }
+            accessories = []
+            window.titleVisibility = .hidden
         }
 
         @objc private func enters() { change(toFullScreen: true) }
@@ -283,7 +340,45 @@ private struct WindowTop: NSViewRepresentable {
         nsView.presence = presence
         nsView.fullScreen = fullScreen
         nsView.reach = reach
+        nsView.offer(back: back, actions: actions)
         nsView.isShown = isShown
+    }
+}
+
+/// Keeps what is first in the title bar clear of the window's buttons: in full screen the
+/// system puts it where they are.
+private final class BesideButtons: NSView {
+    private let content: NSView
+    private weak var last: NSView?
+    private static let gap: CGFloat = 8
+
+    init(_ content: NSView, last: NSView?) {
+        self.content = content
+        self.last = last
+        super.init(frame: CGRect(x: 0, y: 0, width: 60 + content.frame.width, height: content.frame.height))
+        addSubview(content)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override func viewDidMoveToSuperview() {
+        super.viewDidMoveToSuperview()
+        NotificationCenter.default.removeObserver(self)
+        guard let superview else { return }
+        NotificationCenter.default.addObserver(self, selector: #selector(place), name: NSView.frameDidChangeNotification, object: superview)
+        place()
+    }
+
+    override func layout() {
+        super.layout()
+        place()
+    }
+
+    @objc private func place() {
+        guard let last, last.window != nil, last.window === window else { return }
+        let start = max(0, convert(last.bounds, from: last).maxX + Self.gap)
+        content.setFrameOrigin(CGPoint(x: min(start, 60), y: (bounds.height - content.frame.height) / 2))
     }
 }
 
