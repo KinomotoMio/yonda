@@ -23,7 +23,7 @@ pub fn on_termination(action: impl FnOnce(i32) + Send + 'static) {
     on(&[libc::SIGINT, libc::SIGTERM], action);
 }
 
-/// As [`on_termination`], and also when the terminal is closed, unless this process was told
+/// As [`on_termination`], and also on SIGQUIT and when the terminal is closed, unless this process was told
 /// to outlive that, as by `nohup`.
 pub fn on_termination_or_hangup(action: impl FnOnce(i32) + Send + 'static) {
     // SAFETY: a null handler only asks for the present one, for which zero is a value.
@@ -32,8 +32,8 @@ pub fn on_termination_or_hangup(action: impl FnOnce(i32) + Send + 'static) {
         libc::sigaction(libc::SIGHUP, std::ptr::null(), &mut present);
         present.sa_sigaction == libc::SIG_IGN
     };
-    let signals = [libc::SIGINT, libc::SIGTERM, libc::SIGHUP];
-    on(&signals[..if is_ignored { 2 } else { 3 }], action);
+    let signals = [libc::SIGINT, libc::SIGTERM, libc::SIGQUIT, libc::SIGHUP];
+    on(&signals[..if is_ignored { 3 } else { 4 }], action);
 }
 
 fn on(signals: &[libc::c_int], action: impl FnOnce(i32) + Send + 'static) {

@@ -15,6 +15,8 @@ final class Condition {
     private let calls: Calls
     private let report: AppReport
     private var watches: [Task<Void, Never>] = []
+    /// Whether macOS keeps something from the app that it wants.
+    private var lacksSomething = false
 
     init(sharing: HostService, calls: Calls, report: AppReport) {
         self.sharing = sharing
@@ -38,10 +40,12 @@ final class Condition {
                     await self?.say()
                 }
             },
-            // What was said long ago is taken for the word of an app that hangs.
+            // What was said long ago is taken for the word of an app that hangs. While something
+            // is not allowed the person may be about to allow it, and then asks doctor again.
             Task { [weak self] in
                 while !Task.isCancelled {
-                    try? await Task.sleep(for: .seconds(60), tolerance: .seconds(10))
+                    let isSoon = self?.lacksSomething == true
+                    try? await Task.sleep(for: .seconds(isSoon ? 5 : 60), tolerance: .seconds(isSoon ? 1 : 10))
                     await self?.say()
                 }
             },
@@ -58,14 +62,18 @@ final class Condition {
         // The system only knows applications in a bundle.
         let settings = Bundle.main.bundlePath.hasSuffix(".app") ? await UNUserNotificationCenter.current().notificationSettings() : nil
         let notices = settings.map { Notices($0.authorizationStatus) }
+        let hasBanner = settings.map { $0.alertSetting == .enabled && $0.alertStyle != .none }
         sharing.refreshPermissions()
+        lacksSomething =
+            notices == .denied || (notices == .allowed && hasBanner == false)
+            || (sharing.isSharing && !(sharing.canSeeScreen && sharing.canControl))
         do {
             // Read after the wait, so that of two at once the last to write says the latest.
             try report.say(
                 sharing: sharing.isSharing ? .on : sharing.problem == nil ? .off : .failed,
                 seesScreen: sharing.canSeeScreen, controls: sharing.canControl,
                 notices: notices,
-                banner: settings.map { $0.alertSetting == .enabled && $0.alertStyle != .none },
+                banner: hasBanner,
                 announced: calls.announced?.wasTaken(isAllowedNow: notices == .allowed))
         } catch {
             debugLog("condition: \(message(of: error))")

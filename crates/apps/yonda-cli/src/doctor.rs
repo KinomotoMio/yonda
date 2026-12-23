@@ -98,7 +98,13 @@ mod unix {
 
     /// What needs doing first. What only follows from another finding is told with that one.
     fn rows(findings: &[Finding]) -> String {
-        let width = findings.iter().map(|finding| finding.check.len()).max().unwrap_or(0);
+        // The other machine may name checks as it likes.
+        let width = findings
+            .iter()
+            .map(|finding| finding.check.len())
+            .max()
+            .unwrap_or(0)
+            .min(24);
         let mut text = String::new();
         for (state, word) in [
             (State::Problem, "problem"),

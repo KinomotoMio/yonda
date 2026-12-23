@@ -63,7 +63,7 @@ fn command(found: &OnPath, is_mac: bool) -> Finding {
         OnPath::Dangling(link) => finding(State::Problem, "dangling", format!("{} leads nowhere.", link.display()))
             .to_do(
                 By::Person,
-                "Move Yonda.app back to ~/Applications, or install Yonda again.",
+                "Install Yonda again. If Yonda.app was only moved out of ~/Applications, moving it back is enough.",
             ),
         OnPath::Nowhere => finding(
             State::Note,
@@ -142,6 +142,12 @@ fn hook(check: &str, file: &Path, found: &Hooked, is_over_ssh: bool) -> Finding 
             format!("{file} has Yonda's entries, and switches all hooks off."),
         )
         .to_do(By::Person, "Take disableAllHooks out of it to have them run."),
+        Hooked::NotAccepted => finding(
+            State::Problem,
+            "not_accepted",
+            format!("Codex ignores all of {file}: beside hooks and description it holds something else."),
+        )
+        .to_do(By::Person, "Leave only those two at the top of the file."),
         Hooked::Missing(event) => finding(
             State::Problem,
             "one_missing",
@@ -547,6 +553,11 @@ mod tests {
             (Hooked::NotFound, is("not_found", State::Problem, PERSON), "not_found"),
             (Hooked::NotOnPath, is("not_found", State::Problem, PERSON), "over_ssh"),
             (Hooked::Off, is("switched_off", State::Problem, PERSON), "switched_off"),
+            (
+                Hooked::NotAccepted,
+                is("not_accepted", State::Problem, PERSON),
+                "not_accepted",
+            ),
             (present(), is("present", State::Ok, None), "over_ssh"),
         ] {
             let mut facts = facts(mac(says(|_| {})));

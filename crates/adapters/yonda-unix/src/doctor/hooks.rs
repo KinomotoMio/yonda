@@ -21,6 +21,8 @@ pub enum Hooked {
     Absent,
     /// They are there, and the file switches every hook off.
     Off,
+    /// Codex takes nothing from a file that holds anything besides hooks.
+    NotAccepted,
     /// Only the other event has it.
     Missing(&'static str),
     /// Nothing can be run at the place an entry names.
@@ -31,14 +33,14 @@ pub enum Hooked {
     Present(Vec<PathBuf>),
 }
 
-pub fn look(file: &Path, around: &Around) -> Hooked {
+pub fn look(file: &Path, is_codex: bool, around: &Around) -> Hooked {
     let text = match fs::read(file) {
         Ok(text) => text,
         Err(error) if error.kind() == ErrorKind::NotFound => return Hooked::Absent,
         Err(_) => return Hooked::Unreadable,
     };
     match serde_json::from_slice(&text) {
-        Ok(settings) => judge(&settings, around),
+        Ok(settings) => judge(&settings, is_codex, around),
         Err(_) => Hooked::NotJson,
     }
 }
@@ -51,7 +53,7 @@ enum Entry {
     Leads(PathBuf),
 }
 
-fn judge(settings: &Value, around: &Around) -> Hooked {
+fn judge(settings: &Value, is_codex: bool, around: &Around) -> Hooked {
     let entries = EVENTS.map(|event| {
         let groups = settings["hooks"][event].as_array().into_iter().flatten();
         let hooks = groups.flat_map(|group| {
@@ -62,10 +64,14 @@ fn judge(settings: &Value, around: &Around) -> Hooked {
             hooks.map(move |hook| (hook, is_always))
         });
         hooks
-            .filter_map(|(hook, is_always)| entry(hook, is_always, around))
+            .filter_map(|(hook, is_always)| entry(hook, is_always, is_codex, around))
             .collect::<Vec<_>>()
     });
     let all = || entries.iter().flatten();
+    let is_foreign = |key: &String| key != "hooks" && key != "description";
+    if is_codex && all().next().is_some() && settings.as_object().is_some_and(|all| all.keys().any(is_foreign)) {
+        return Hooked::NotAccepted;
+    }
     if settings["disableAllHooks"] == true && all().next().is_some() {
         return Hooked::Off;
     }
@@ -91,15 +97,41 @@ fn judge(settings: &Value, around: &Around) -> Hooked {
 }
 
 /// `None` for a hook that is not Yonda's.
-fn entry(hook: &Value, is_always: bool, around: &Around) -> Option<Entry> {
+fn entry(hook: &Value, is_always: bool, is_codex: bool, around: &Around) -> Option<Entry> {
     let command = hook["command"].as_str()?;
+    // A condition is for tools, and never met here. An entry whose time is no number is dropped.
+    let is_run = is_always
+        && hook["type"] == "command"
+        && hook["if"].is_null()
+        && match &hook["timeout"] {
+            Value::Null => true,
+            time if is_codex => time.as_u64().is_some_and(|time| time > 0),
+            time => time.as_f64().is_some_and(|time| time > 0.0),
+        };
+    let is_yonda = |program: &str| Path::new(program).file_name().is_some_and(|name| name == "yonda");
+    // Claude Code starts a program that has its arguments apart without a shell.
+    if let Some(arguments) = hook["args"].as_array()
+        && is_yonda(command)
+    {
+        if arguments.first().is_none_or(|first| first != "hook") {
+            return None;
+        }
+        let program = Word {
+            text: command.to_string(),
+            is_open: false,
+        };
+        return Some(if is_run && !is_codex && arguments.len() == 1 {
+            follow(&program, around)
+        } else {
+            Entry::Unfamiliar
+        });
+    }
     let words = words(command, &around.home.to_string_lossy());
     if let Some([program, name, rest @ ..]) = words.as_deref()
         && name.text == "hook"
-        && Path::new(&program.text).file_name().is_some_and(|name| name == "yonda")
+        && is_yonda(&program.text)
     {
-        let is_run = is_always && hook["type"] == "command" && changes_nothing(rest);
-        return Some(if is_run {
+        return Some(if is_run && changes_nothing(rest) {
             follow(program, around)
         } else {
             Entry::Unfamiliar
@@ -119,9 +151,17 @@ fn entry(hook: &Value, is_always: bool, around: &Around) -> Option<Entry> {
 /// it complains of may go elsewhere, and only its failure be made light of.
 fn changes_nothing(rest: &[Word]) -> bool {
     let rest: Vec<_> = rest.iter().map(|word| word.text.as_str()).collect();
+    // A shell ends the name of a file at any of these, also without a space.
+    let is_file = |name: &str| !name.is_empty() && !name.contains([';', '&', '|', '<', '>', '(', ')']);
     let rest = match rest[..] {
-        ["2>" | "2>>", _, ref rest @ ..] => rest,
-        [first, ref rest @ ..] if first.starts_with("2>") => rest,
+        ["2>" | "2>>", file, ref rest @ ..] if is_file(file) => rest,
+        [first, ref rest @ ..]
+            if first
+                .strip_prefix("2>")
+                .is_some_and(|file| is_file(file.strip_prefix('>').unwrap_or(file))) =>
+        {
+            rest
+        }
         ref rest => rest,
     };
     matches!(rest, [] | ["||", "true"])
@@ -235,12 +275,12 @@ mod tests {
         let file = scratch.path("settings.json");
         let look = |text: &str| {
             fs::write(&file, text).unwrap();
-            super::look(&file, &around)
+            super::look(&file, false, &around)
         };
         let both = |command: &str| look(&settings(command, command));
 
-        assert_eq!(super::look(&scratch.path("none.json"), &around), Hooked::Absent);
-        assert_eq!(super::look(&scratch.path("bin"), &around), Hooked::Unreadable);
+        assert_eq!(super::look(&scratch.path("none.json"), false, &around), Hooked::Absent);
+        assert_eq!(super::look(&scratch.path("bin"), false, &around), Hooked::Unreadable);
         assert_eq!(look("{,}"), Hooked::NotJson);
         for none in ["[]", "{}", r#"{"hooks":3}"#] {
             assert_eq!(look(none), Hooked::Absent, "{none}");
@@ -285,6 +325,10 @@ mod tests {
             "yonda hook >/dev/null",
             "yonda hook>/dev/null",
             "yonda hook; exit 1",
+            "yonda hook 2>/dev/null>/dev/null",
+            "yonda hook 2>/dev/null&",
+            "yonda hook 2>",
+            "yonda hook 2> &",
         ] {
             assert_eq!(both(strange), Hooked::Unfamiliar, "{strange}");
         }
@@ -300,7 +344,7 @@ mod tests {
         let of = |change: fn(&mut Value)| {
             let mut settings = serde_json::from_str(&settings("yonda hook", "yonda hook")).unwrap();
             change(&mut settings);
-            judge(&settings, &around)
+            judge(&settings, false, &around)
         };
         assert!(matches!(of(|_| {}), Hooked::Present(_)));
         assert_eq!(of(|all| all["disableAllHooks"] = true.into()), Hooked::Off);
@@ -312,14 +356,47 @@ mod tests {
         let mut only_some = serde_json::from_str(&settings("yonda hook", "yonda hook")).unwrap();
         resume("Stop")(&mut only_some);
         assert!(
-            matches!(judge(&only_some, &around), Hooked::Present(_)),
+            matches!(judge(&only_some, false, &around), Hooked::Present(_)),
             "a Stop has no matcher"
         );
         resume("SessionStart")(&mut only_some);
-        assert_eq!(judge(&only_some, &around), Hooked::Unfamiliar);
+        assert_eq!(judge(&only_some, false, &around), Hooked::Unfamiliar);
         assert_eq!(
             of(|all| all["hooks"]["Stop"][1]["hooks"][0]["type"] = "prompt".into()),
             Hooked::Unfamiliar
         );
+        for (key, value) in [
+            ("timeout", "10".into()),
+            ("timeout", 0.into()),
+            ("if", "Bash(ls)".into()),
+        ] {
+            let mut dropped: Value = serde_json::from_str(&settings("yonda hook", "yonda hook")).unwrap();
+            dropped["hooks"]["SessionStart"][1]["hooks"][0][key] = value;
+            assert_eq!(judge(&dropped, false, &around), Hooked::Unfamiliar, "{key}");
+        }
+    }
+
+    #[test]
+    fn the_agents_read_their_files_differently() {
+        let scratch = Scratch::new("agents");
+        let around = scratch.around();
+        scratch.program("bin/yonda");
+        let mut all: Value = serde_json::from_str(&settings("yonda hook", "yonda hook")).unwrap();
+        assert!(matches!(judge(&all, false, &around), Hooked::Present(_)));
+        assert_eq!(
+            judge(&all, true, &around),
+            Hooked::NotAccepted,
+            "it has permissions, too"
+        );
+        all.as_object_mut().unwrap().remove("permissions");
+        assert!(matches!(judge(&all, true, &around), Hooked::Present(_)));
+
+        for event in EVENTS {
+            let hook = &mut all["hooks"][event][1]["hooks"][0];
+            hook["command"] = "yonda".into();
+            hook["args"] = serde_json::json!(["hook"]);
+        }
+        assert!(matches!(judge(&all, false, &around), Hooked::Present(_)));
+        assert_eq!(judge(&all, true, &around), Hooked::Unfamiliar, "Codex has no such form");
     }
 }

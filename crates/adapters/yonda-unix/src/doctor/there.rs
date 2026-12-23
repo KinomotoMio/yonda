@@ -43,7 +43,7 @@ pub fn judge(ran: &Ran) -> (Report, Option<String>) {
         ],
         Ran::Ended { status, output, errors } => {
             // The other shell may greet whoever comes in, before or after.
-            let answer = String::from_utf8_lossy(output).lines().rev().find_map(decode::<Report>);
+            let answer = String::from_utf8_lossy(output).lines().rev().find_map(report_in);
             match (answer, status) {
                 (Some(report), _) => {
                     let findings = reached(&report);
@@ -75,6 +75,11 @@ pub fn judge(ran: &Ran) -> (Report, Option<String>) {
         }
     };
     (Report::new(VERSION, findings, there), said)
+}
+
+/// What is written to set a terminal's title ends no line, so the answer may not begin one.
+fn report_in(line: &str) -> Option<Report> {
+    decode(&line[line.find(r#"{"doctor":"#)?..])
 }
 
 fn reached(there: &Report) -> Vec<Finding> {
@@ -109,12 +114,15 @@ fn refused(errors: &str) -> Finding {
 fn told_by(line: &str, has_way: bool) -> Option<Finding> {
     let says = |phrases: &[&str]| phrases.iter().any(|phrase| line.contains(phrase));
     let is_refused = says(&["Connection refused"]);
+    // A greeting from over there is among these lines, and may say anything.
+    let is_of_connecting = says(&["connect to host", "open failed: connect failed"]);
     let is_unreachable = says(&[
-        "timed out",
+        "Connection timed out during banner exchange",
         "No route to host",
         "Network is unreachable",
         "Host is down",
-    ]);
+    ]) || is_of_connecting && says(&["timed out"])
+        || line.starts_with("Connection to ") && line.trim_end().ends_with("timed out");
     Some(
         if says(&["Host key verification failed", "HOST IDENTIFICATION HAS CHANGED"]) {
             problem(
@@ -245,6 +253,11 @@ mod tests {
                 Problem,
             ),
             (ssh("Connection closed by 10.0.0.9 port 22\n\n"), "ssh_other", Problem),
+            (
+                ssh("Idle sessions are timed out after 15 minutes.\nConnection closed by 10.0.0.9 port 22"),
+                "ssh_other",
+                Problem,
+            ),
             (ended(126, "", ""), "no_yonda", Problem),
             (ended(127, "Welcome", ""), "no_yonda", Problem),
             (ended(2, "", "yonda: unknown command: doctor"), "older", Unknown),

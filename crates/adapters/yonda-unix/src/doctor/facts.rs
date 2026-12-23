@@ -178,7 +178,7 @@ pub fn look(around: &Around) -> Facts {
         .filter(|(_, directory, _)| fs::metadata(directory).map_or_else(|error| !is_missing(&error), |it| it.is_dir()))
         .map(|(check, directory, name)| {
             let file = directory.join(name);
-            let found = hooks::look(&file, around);
+            let found = hooks::look(&file, check == "hook-codex", around);
             (check, file, found)
         })
         .collect(),
