@@ -13,6 +13,7 @@ struct PageArea: View {
     var absence: Absence?
     /// How much of the bottom is under what floats over the page there.
     var coveredBelow: CGFloat = 0
+    @Environment(\.isFullScreen) private var isFullScreen
 
     var body: some View {
         ZStack {
@@ -31,6 +32,9 @@ struct PageArea: View {
                     }
                 if page.isBusyBelow { EdgeArea(view: page.foot).frame(height: coveredBelow) }
             }
+            // Next to the toolbar the system lays a lighter strip over the page's edge in full
+            // screen, as it does for anything that scrolls (`scrollsBelowToolbar`).
+            .padding(.top, isFullScreen ? 1 : 0)
             .opacity(absence == nil && page.problem == nil ? 1 : 0)
             if let absence {
                 ContentUnavailableView {
