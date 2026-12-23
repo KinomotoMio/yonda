@@ -116,6 +116,10 @@ public final class H264Encoder: @unchecked Sendable {
         var properties: [CFString: Any] = [:]
         var forceKeyframe = forceKeyframe
         if lock.withLock({ keeping == .wanted }) {
+            // Not while a frame is still in the encoder: the next one handed in then waits for
+            // the encoder's process, which is waiting for this one, and neither ever goes on.
+            // Seen when the first frame came before the word to keep them. Once in a stream.
+            if lock.withLock({ begun }) { finish() }
             // Here, where frames are handed in, so that it does not happen between two.
             let kept =
                 VTSessionSetProperty(session, key: kVTCompressionPropertyKey_EnableLTR, value: kCFBooleanTrue) == noErr

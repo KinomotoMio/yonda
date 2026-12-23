@@ -235,6 +235,27 @@ private final class Collected: @unchecked Sendable {
         }
     }
 
+    @Test func toldWhileTheFirstFrameIsStillInTheEncoderItGoesOn() throws {
+        // How a capture begins: its first frame can come before the word that a loss will be
+        // mended, and a keyframe is asked for right after. Handing that one in once never
+        // returned, and the viewer's picture stood still for good. Of the size of the window
+        // it was seen with: at 1280 by 960 it does not happen.
+        for round in 0..<5 {
+            let picture = try #require(TestPattern.make(width: 2190, height: 1414))
+            let encoder = try #require(
+                H264Encoder(width: 2190, height: 1414, framesPerSecond: 60, bitRate: 4_000_000) { _, _, _, _ in })
+            let handedIn = DispatchSemaphore(value: 0)
+            // On a thread of its own, so that one that never returns fails the test and no more.
+            Thread.detachNewThread {
+                encoder.encode(picture, timestamp: Self.time(0), forceKeyframe: true)
+                encoder.keepForMending()
+                encoder.encode(picture, timestamp: Self.time(1), forceKeyframe: true)
+                handedIn.signal()
+            }
+            try #require(handedIn.wait(timeout: .now() + 5) == .success, "round \(round): the second frame never went in")
+        }
+    }
+
     @Test func toldOnlyOnceKeyframesNoLongerArriveNothingCanBeMended() throws {
         // What happened on that hotspot when mending was chosen with the path already like
         // that: the encoder begins keeping frames with a keyframe, which does not arrive,
