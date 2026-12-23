@@ -30,6 +30,7 @@ struct Home: View {
             .padding(.bottom, 110)
         }
         .scrollEdgeEffectStyle(.soft, for: .all)
+        .scrollsBelowToolbar()
         .overlay { if isEmpty { Nothing(takesCalls: calls != nil) } }
         .overlay(alignment: .bottom) {
             if session.phase != .connected { HostLine(session: session) }

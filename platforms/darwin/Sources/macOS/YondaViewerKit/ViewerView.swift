@@ -44,7 +44,7 @@ public struct ViewerView<Accessory: View>: View {
             .navigationTitle(title)
             .navigationSubtitle(subtitle)
             .toolbar(removing: .title)
-            .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
+            .nothingBehindToolbar()
             .toolbar { toolbar }
             .background { WindowAppearance(isDark: isDarkAbove) }
             .overlay(alignment: .top) {

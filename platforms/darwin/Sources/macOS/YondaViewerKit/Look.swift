@@ -137,3 +137,90 @@ struct WindowAppearance: NSViewRepresentable {
     func makeNSView(context: Context) -> Setter { Setter() }
     func updateNSView(_ nsView: Setter, context: Context) { nsView.isDark = isDark }
 }
+
+extension View {
+    /// Has only what the window shows behind its toolbar, in full screen as in a window.
+    func nothingBehindToolbar() -> some View { modifier(NothingBehindToolbar()) }
+
+    /// For what scrolls in such a window. In full screen the system draws an edge across
+    /// anything that scrolls on under the toolbar, whatever it is told of edges. There it
+    /// ends below the toolbar instead, and fades out towards it.
+    func scrollsBelowToolbar() -> some View { modifier(ScrollsBelowToolbar()) }
+}
+
+extension EnvironmentValues {
+    /// Whether the window is in full screen, said by `nothingBehindToolbar`.
+    @Entry fileprivate(set) var isFullScreen = false
+}
+
+/// In full screen the system moves the toolbar to a window of its own, over this one. With
+/// its background hidden it was seen to be an opaque white strip there. Left to the system
+/// it is clear, as long as something that scrolls lies under it, seen or not.
+private struct NothingBehindToolbar: ViewModifier {
+    @State private var isFullScreen = false
+
+    func body(content: Content) -> some View {
+        content
+            .environment(\.isFullScreen, isFullScreen)
+            .background {
+                if isFullScreen {
+                    ScrollView { Color.clear.frame(height: 1) }
+                        .scrollDisabled(true)
+                        .opacity(0)
+                        .accessibilityHidden(true)
+                }
+            }
+            .background { FullScreenWatch { isFullScreen = $0 } }
+            .toolbarBackgroundVisibility(isFullScreen ? .automatic : .hidden, for: .windowToolbar)
+    }
+}
+
+private struct ScrollsBelowToolbar: ViewModifier {
+    @Environment(\.isFullScreen) private var isFullScreen
+    @State private var isScrolled = false
+
+    func body(content: Content) -> some View {
+        if isFullScreen {
+            content
+                .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top > 1 } action: { isScrolled = $1 }
+                .mask {
+                    VStack(spacing: 0) {
+                        LinearGradient(colors: [.black.opacity(isScrolled ? 0 : 1), .black], startPoint: .top, endPoint: .bottom)
+                            .frame(height: 18)
+                        Color.black
+                    }
+                    .ignoresSafeArea(edges: [.horizontal, .bottom])
+                    .animation(.smooth(duration: 0.2), value: isScrolled)
+                }
+                // Apart from the toolbar by as little as makes it end there.
+                .padding(.top, 1)
+        } else {
+            content
+        }
+    }
+}
+
+private struct FullScreenWatch: NSViewRepresentable {
+    let changed: @MainActor (Bool) -> Void
+
+    final class Watch: NSView {
+        var changed: @MainActor (Bool) -> Void = { _ in }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            let center = NotificationCenter.default
+            center.removeObserver(self)
+            guard let window else { return }
+            center.addObserver(self, selector: #selector(enters), name: NSWindow.willEnterFullScreenNotification, object: window)
+            center.addObserver(self, selector: #selector(left), name: NSWindow.didExitFullScreenNotification, object: window)
+            // Not while the views are being put in place.
+            if window.styleMask.contains(.fullScreen) { Task { [weak self] in self?.changed(true) } }
+        }
+
+        @objc private func enters() { changed(true) }
+        @objc private func left() { changed(false) }
+    }
+
+    func makeNSView(context: Context) -> Watch { Watch() }
+    func updateNSView(_ nsView: Watch, context: Context) { nsView.changed = changed }
+}

@@ -64,7 +64,7 @@ struct CallView: View {
         .navigationTitle(title)
         .navigationSubtitle(subtitle)
         .toolbar(removing: .title)
-        .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
+        .nothingBehindToolbar()
         .toolbar {
             ToolbarItem(placement: .navigation) { WindowTitle(title: title, subtitle: subtitle) }
             ToolbarSpacer(.flexible)
