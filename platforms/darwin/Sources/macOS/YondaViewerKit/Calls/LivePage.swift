@@ -127,7 +127,9 @@ final class LivePage: NSObject {
             let drawn = try? await view.web.takeSnapshot(configuration: configuration),
             let picture = drawn.cgImage(forProposedRect: nil, context: nil, hints: nil)
         else { return nil }
-        return PageEdge(of: picture, reach: Int(reach * Double(picture.width) / part.width))
+        let scale = Double(picture.width) / part.width
+        // Wider than a button or a small picture, and no wider than what stands beside a page.
+        return PageEdge(of: picture, reach: Int(reach * scale), ground: Int(max(130, part.width / 10) * scale))
     }
 
     /// The page moves: its edge is followed until it has been still for a while.

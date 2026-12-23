@@ -18,9 +18,13 @@ struct PageEdge {
     /// of it. That leaves out strokes both ways and keeps a border between two wide parts
     /// where it is.
     ///
+    /// Of a page only its ground is to go on: colours that are the very same for `ground`
+    /// columns or more, or change smoothly over much of the page. A photograph or a button
+    /// would be drawn out into stripes, and what is beside it goes on in its place.
+    ///
     /// The `corners` at either end are not the picture's but what is around its round ones:
     /// the row goes on there as it is beside them.
-    init?(of picture: CGImage, reach: Int, corners: Int = 0) {
+    init?(of picture: CGImage, reach: Int, ground: Int = 0, corners: Int = 0) {
         let (width, height) = (picture.width, picture.height)
         let space = picture.colorSpace.flatMap { $0.model == .rgb ? $0 : nil } ?? CGColorSpace(name: CGColorSpace.sRGB)!
         func drawing(_ height: Int) -> CGContext? {
@@ -32,19 +36,25 @@ struct PageEdge {
         from.draw(picture, in: CGRect(x: 0, y: 0, width: width, height: height))
         guard let read = from.data?.assumingMemoryBound(to: UInt8.self), let write = to.data?.assumingMemoryBound(to: UInt8.self) else { return nil }
 
-        var light = 0.0
-        var columns = [UInt8](repeating: 0, count: width)
-        for (channel, weight) in [0.299, 0.587, 0.114].enumerated() {
+        var columns = [SIMD3<UInt8>](repeating: .zero, count: width)
+        for channel in 0..<3 {
             var middle = Middle()
             for x in 0..<width {
                 for y in 0..<height { middle.add(read[(y * width + x) * 4 + channel]) }
-                columns[x] = middle.value
+                columns[x][channel] = middle.value
                 for y in 0..<height { middle.remove(read[(y * width + x) * 4 + channel]) }
             }
-            for x in 0..<min(reach, width) { middle.add(columns[x]) }
+        }
+        // Where there is no ground there is no telling what is beside what: one colour for all.
+        let reach = ground == 0 || Self.keep(ground, in: &columns) ? reach : width
+
+        var light = 0.0
+        for (channel, weight) in [0.299, 0.587, 0.114].enumerated() {
+            var middle = Middle()
+            for x in 0..<min(reach, width) { middle.add(columns[x][channel]) }
             for x in 0..<width {
-                if x + reach < width { middle.add(columns[x + reach]) }
-                if x - reach > 0 { middle.remove(columns[x - reach - 1]) }
+                if x + reach < width { middle.add(columns[x + reach][channel]) }
+                if x - reach > 0 { middle.remove(columns[x - reach - 1][channel]) }
                 write[x * 4 + channel] = middle.value
                 light += weight * Double(middle.value)
             }
@@ -60,6 +70,35 @@ struct PageEdge {
         ends = [0, width - 1].compactMap { x in
             CGColor(colorSpace: space, components: (0..<3).map { CGFloat(write[x * 4 + $0]) / 255 } + [1])
         }
+    }
+
+    /// Puts the nearest ground in the place of whatever is not, if there is any.
+    private static func keep(_ ground: Int, in columns: inout [SIMD3<UInt8>]) -> Bool {
+        let width = columns.count
+        var wide: [SIMD3<UInt8>: Int] = [:]
+        for colour in columns { wide[colour, default: 0] += 1 }
+        var isGround = columns.map { wide[$0, default: 0] >= ground }
+        // A band along the side, however narrow.
+        for side in [Array(0..<width), (0..<width).reversed()] {
+            let band = side.prefix { columns[$0] == columns[side[0]] }
+            if band.count >= 4 { for x in band { isGround[x] = true } }
+        }
+        // A colour that turns into another.
+        var start = 0
+        for x in 1...width {
+            if x < width, (0..<3).allSatisfy({ abs(Int(columns[x][$0]) - Int(columns[x - 1][$0])) <= 3 }) { continue }
+            if (x - start) * 3 >= width { for x in start..<x { isGround[x] = true } }
+            start = x
+        }
+        let kept = isGround.indices.filter { isGround[$0] }
+        guard !kept.isEmpty else { return false }
+        var nearest = 0
+        for x in 0..<width {
+            while nearest < kept.count - 1, abs(kept[nearest + 1] - x) <= abs(kept[nearest] - x) { nearest += 1 }
+            // What is written has been passed, and what is ahead is as it was.
+            columns[x] = columns[kept[nearest]]
+        }
+        return true
     }
 
     /// The middle one of some values that come and go.

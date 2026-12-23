@@ -330,6 +330,50 @@ struct LivePageTests {
         #expect(!edge.isDark)
     }
 
+    @Test func aPhotographIsNotDrawnOutIntoStripes() throws {
+        // White, with a photograph in it: every point of that has another colour.
+        func drawn(from: Int, to: Int) throws -> CGImage {
+            let (width, height) = (1000, 60)
+            var points = [UInt8](repeating: 255, count: width * height * 4)
+            for y in 0..<height {
+                for x in from..<to {
+                    for channel in 0..<3 { points[(y * width + x) * 4 + channel] = UInt8((x * 7 + y * 31 + channel * 50) % 200) }
+                }
+            }
+            return try points.withUnsafeMutableBytes { points in
+                let context = try #require(
+                    CGContext(
+                        data: points.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                        space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+                return try #require(context.makeImage())
+            }
+        }
+        let beside = try #require(PageEdge(of: try drawn(from: 200, to: 700), reach: 3, ground: 130))
+        #expect(try colours(beside, at: [0, 199, 200, 350, 450, 699, 999]) == Array(repeating: "111", count: 7))
+        // One that is as wide as the page leaves nothing to go by but itself.
+        let all = NSBitmapImageRep(cgImage: try #require(PageEdge(of: try drawn(from: 0, to: 1000), reach: 3, ground: 130)).row)
+        #expect(Set((0..<1000).map { all.colorAt(x: $0, y: 0) }).count == 1)
+    }
+
+    @Test func onlyTheGroundOfAPageGoesOnAboveIt() throws {
+        // Dark for 60 at the side, a colour that turns into another, a button, and white.
+        let context = try #require(
+            CGContext(
+                data: nil, width: 1000, height: 1, bitsPerComponent: 8, bytesPerRow: 4000, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+        func fill(_ from: Int, _ to: Int, _ red: Double, _ green: Double, _ blue: Double) {
+            context.setFillColor(CGColor(srgbRed: red, green: green, blue: blue, alpha: 1))
+            context.fill(CGRect(x: from, y: 0, width: to - from, height: 1))
+        }
+        fill(0, 60, 0, 0, 0)
+        for x in 60..<560 { fill(x, x + 1, 1, 0, Double(x - 60) / 500) }
+        fill(560, 1000, 1, 1, 1)
+        fill(700, 800, 0, 1, 0)
+        let drawn = try #require(context.makeImage())
+        let edge = try #require(PageEdge(of: drawn, reach: 3, ground: 130))
+        #expect(try colours(edge, at: [0, 55, 70, 550, 600, 750, 990]) == ["000", "000", "100", "101", "111", "111", "111"])
+    }
+
     @Test func behindTheToolbarIsTheVeryEdgeOfThePage() async throws {
         let page = try await page()
         // A narrow band, as of a slide that does not fill its page.
