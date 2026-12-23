@@ -228,10 +228,10 @@ echo '== Old files that cannot be deleted'
 run --cli
 chflags uchg "$installs/cli/yonda"
 output=$(run --cli --uninstall 2>&1) && die 'success with files left behind'
-[[ "$output" == *"Could not delete $installs/.work. Delete it"* && "$output" != *'Removed cli'* ]] ||
+[[ "$output" == *"Could not delete $installs/.work, "*'cli itself is complete.'* && "$output" != *'Removed cli'* ]] ||
   die "about files left behind it said: $output"
 [[ ! -e "$installs/cli" && ! -L "$bin/yonda" ]] || die 'the command is still there'
-refuse "Could not delete $installs/.work. Delete it" --cli
+refuse "Could not delete $installs/.work, " --cli
 chflags nouchg "$installs/.work/old/yonda"
 run --cli
 expect 'Removed cli' run --cli --uninstall

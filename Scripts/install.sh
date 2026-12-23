@@ -125,7 +125,11 @@ settle() {
       fi
       if [[ "$placed" == yes ]]; then place "$app" "$tmp/$item" || return 1; fi
       if present "$tmp/was"; then
-        mkdir -p "$HOME/Applications" || return 1
+        if ! mkdir -p "$HOME/Applications"; then
+          echo "Yonda: An earlier change was interrupted, and ~/Applications cannot be made." >&2
+          echo "The $item from before is at $tmp/was. Put ~/Applications right, then run this again." >&2
+          return 1
+        fi
         place "$tmp/was" "$app" || return 1
       fi
       if [[ -d "$tmp/old" ]]; then place "$tmp/old" "$dest" || return 1; fi
@@ -139,7 +143,8 @@ settle() {
   fi
   # Nothing in there is needed any more.
   if ! rm -rf "$tmp"; then
-    echo "Yonda: Could not delete $tmp. Delete it, then run this again." >&2
+    echo "Yonda: Could not delete $tmp, which is not needed any more. Delete it before running this again." >&2
+    if [[ "$finished" == yes ]]; then echo "The change to $kind itself is complete." >&2; fi
     return 1
   fi
 }
@@ -147,7 +152,7 @@ settle() {
 cleanup() {
   trap '' HUP INT TERM
   if [[ -n "$build" ]]; then rm -rf "$build" 2>/dev/null || true; fi
-  settle || fail "Not finished. What is left is in $tmp"
+  settle || exit 1
   if [[ "$removed" == yes ]]; then echo "Removed $kind. User settings were kept."; fi
 }
 
@@ -187,7 +192,7 @@ main() {
     75) fail 'Another install is running.' ;;
     *) fail "Could not lock $root/.lock (lockf ended with $locked)." ;;
   esac
-  tmp="$root/.work" build='' removed=no
+  tmp="$root/.work" build='' removed=no finished=no
   chosen=$kind
   settle || exit 1
   # A build outlives an installer that was killed, and may still write here.
@@ -213,7 +218,7 @@ main() {
     place "$dest" "$tmp/old"
     rmdir "$tmp/new"
     # The links and the files go in cleanup, which then says so.
-    removed=yes
+    removed=yes finished=yes
     return
   fi
   if [[ -n "$app" ]]; then
@@ -286,6 +291,7 @@ main() {
   fi
   if [[ -d "$dest" ]]; then place "$dest" "$tmp/old"; fi
   place "$payload" "$dest"
+  finished=yes
   case "$kind" in
     app|viewer) echo "Open $app" ;;
     host) echo "Start sharing with $link" ;;
