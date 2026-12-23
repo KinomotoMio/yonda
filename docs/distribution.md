@@ -2,7 +2,7 @@
 
 ## Source release
 
-The [v0.1.0 release](https://yonda.dev/releases) includes a source archive
+The [v0.2.0 release](https://yonda.dev/releases) includes a source archive
 and four ad hoc signed packages for Apple silicon on macOS 26 or later.
 The source supports all four [build targets](../README.md#install).
 Use the attached source ZIP to verify the checksum in `SHA256SUMS`.
@@ -37,8 +37,8 @@ identity to keep personal signing credentials out of the archives.
 
 ```bash
 YONDA_SIGN_IDENTITY=- make release
-./Scripts/prepare-installer.sh
-./Scripts/test-installer.sh build/release/0.1.0-macos-arm64
+./Scripts/prepare-installer.sh <landing page directory>
+./Scripts/test-installer.sh build/release/0.2.0-macos-arm64
 ```
 
 Use the current version in the last command. The preparation script archives
@@ -54,7 +54,10 @@ Inspect the signatures and license notices before publishing.
 Upload those five ZIPs, `SHA256SUMS` and `install.sh` to the matching GitHub
 release. Verify the downloads before running `npx wrangler deploy` from the
 repository root. The static site in `build/installer-site` serves the installer
-and redirects the home page and `/releases` to GitHub. Compare the script at
+and redirects `/releases` to GitHub. The landing page is kept in a repository of
+its own. Its directory, given to the preparation script, becomes the home page.
+Without one, the home page redirects to GitHub too. The page describes the
+release that the installer installs, so publish the release first. Compare the script at
 `https://yonda.dev/install` byte for byte with the published asset.
 The hashes protect against corrupted or mismatched archives. They depend on
 trust in the installer itself. Ad hoc signatures do not establish publisher

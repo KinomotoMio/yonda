@@ -19,7 +19,7 @@ a component. The prebuilt packages need neither Rust nor Xcode.
 curl -fsSL https://yonda.dev/install | bash
 ```
 
-**The v0.1.0 packages are ad hoc signed and have no Apple notarization
+**The v0.2.0 packages are ad hoc signed and have no Apple notarization
 ticket.** macOS may block a download. You can [review the installer](https://yonda.dev/install),
 [download the ZIPs](https://yonda.dev/releases) or build from source below.
 The installer checks the archive against its embedded SHA-256 digest before
@@ -59,7 +59,7 @@ build the same release locally. To work from a checkout instead, copy the
 repository URL from **Code** on GitHub and replace `<repository-url>`.
 
 ```bash
-git clone --depth 1 --branch v0.1.0 <repository-url> yonda
+git clone --depth 1 --branch v0.2.0 <repository-url> yonda
 cd yonda
 ```
 
