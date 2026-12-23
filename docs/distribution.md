@@ -46,8 +46,10 @@ the committed source alongside the four binary ZIPs, refreshes `SHA256SUMS`
 and embeds the hashes and release URL in `install.sh`. The test uses a temporary
 home and local copies of the archives to check installation, upgrades, failure
 handling and removal. It also kills the installer before each of its steps and
-checks that the next run finds or restores a complete state. Inspect the
-signatures and license notices before publishing.
+checks that the next run finds or restores a complete state. Apps that are open,
+or that somebody else put there, have to stay as they are. A directory in the
+temporary one stands in for `/Applications`. This takes two to three minutes.
+Inspect the signatures and license notices before publishing.
 
 Upload those five ZIPs, `SHA256SUMS` and `install.sh` to the matching GitHub
 release. Verify the downloads before running `npx wrangler deploy` from the

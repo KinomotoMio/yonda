@@ -41,8 +41,13 @@ export PATH="$HOME/.local/bin:$PATH"
 yonda version
 ```
 
-Quit the component before updating. Repeat the same command to upgrade or
-append `--uninstall` to remove the selected component and keep your settings.
+Repeat the same command to upgrade or append `--uninstall` to remove the
+selected component and keep your settings. Quit the app or stop the host first.
+The installer stops while an app is open, but does not notice a running host.
+It also stops if you put a copy in `/Applications` or `~/Applications` yourself.
+Move that copy to the Trash, or keep it and update it by hand.
+To macOS every ad hoc signed version is a new app, so after an upgrade allow
+Screen & System Audio Recording and Accessibility again on a Mac that shares.
 The app, host and CLI share one command path. Uninstall the previous provider
 before switching. The installer stops if it finds a conflicting file or link.
 Check `type -a yonda` for older copies elsewhere on your PATH.
@@ -217,7 +222,8 @@ changes in the same window.
   Add the full path of that directory to `writable_roots` under
   `[sandbox_workspace_write]` in Codex's `config.toml`, and leave Yonda open.
 - Keep Yonda itself in `/Applications` or `~/Applications`. macOS refuses notifications to
-  this build anywhere else. Calls also appear in the menu bar and first in the window.
+  this build anywhere else. If the installer put it in `~/Applications`, leave it there:
+  the `yonda` command leads to it. Calls also appear in the menu bar and first in the window.
 - Closing Yonda's windows leaves it in the menu bar, so that you can be called.
 - To be called from another Mac, connect to it once. Yonda stays connected with its windows
   closed, connects again after the network was away, and does so when you next open it.

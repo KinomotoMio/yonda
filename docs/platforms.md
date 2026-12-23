@@ -267,10 +267,11 @@ still contains only a macOS library.
 ## Installation and diagnostics
 
 The [installer](../Scripts/install.sh) owns files and links. It records a
-component in `.yonda-install` and checks link destinations before replacing
-anything. The app, host and CLI compete for one `yonda` link. The viewer can
-coexist with any of them. A marker proves neither that a program is running
-nor that an SSH session can find it.
+component in `.yonda-install`, and which build of an app it put in
+`~/Applications` in `.yonda-bundle`. It checks both, and link destinations,
+before replacing anything. The app, host and CLI compete for one `yonda` link.
+The viewer can coexist with any of them. A marker proves neither that a program
+is running nor that an SSH session can find it.
 
 ### Proposed status query for people and agents
 

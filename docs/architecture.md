@@ -258,8 +258,10 @@ that exact script at `/install`. GitHub Releases hosts the archives.
 Choose `--app`, `--host`, `--viewer` or `--cli`, or use the terminal menu.
 The script verifies one ZIP before extraction. With `--from-source` it verifies
 the source ZIP and invokes the matching Make target instead. Each component
-lives in its own directory under `~/.local/share/yonda/installs`. Links in
-`~/Applications` and `~/.local/bin` expose it to Finder, shells and SSH.
+has its own directory under `~/.local/share/yonda/installs`, and links in
+`~/.local/bin` expose commands to shells and SSH. An app is in `~/Applications`
+itself, since macOS refuses notifications to one that is only linked from there.
+Its directory holds a link to it, through which the `yonda` command finds the helper.
 The app, host and CLI each provide the same command, so only one of the three
 can manage that link. The viewer can coexist with any of them.
 
@@ -268,12 +270,21 @@ and the destinations of existing links. Reinstalling replaces the selected
 component after validation. `--uninstall` removes its managed files and links
 while leaving user settings intact.
 
+`.yonda-bundle` records the code directory hash of the app that was installed.
+An app is replaced or removed only if it has that hash and its signature is
+intact, or if it is the link that the 0.1.0 installer made, which an upgrade
+turns into the app itself. Any other app in `~/Applications` is left alone, and
+so is a copy in `/Applications`: the installer says what to move and stops.
+It also stops while the app is open, and never quits it.
+
 One installer runs at a time: it holds a lock on `installs/.lock`, which the
 system releases when it ends, however it ends. A change is prepared in
 `installs/.work` and made with a few renames, the last of which takes
 `.work/new` away. If that is still there when an installer ends or the next one
 starts, whichever component it is for, the change is undone. So a killed install
 leaves either the old state or the new one once any install has run again.
+An app that was put there or opened in the meantime is not touched: the
+installer stops and says where the earlier one is.
 `--from-source` builds in a directory of its own, `installs/.build.*`, because
 a build can outlive the installer. The next run removes it.
 
@@ -533,8 +544,8 @@ capture still needs a manual check with permission to record the screen.
   must reconnect manually.
 - **Calls.** For http pages, and in the full app. The web view is WebKit: it has none of the browser's sign-ins, and a page may look
   different in another engine. macOS refuses notifications to an app without a developer's
-  signature unless the app itself is in an Applications folder; a link there, which is
-  what the installer makes, is not enough. The app then says why, and shows calls in its
+  signature unless the app itself is in an Applications folder; a link there is not
+  enough. The app then says why, and shows calls in its
   menu bar item and window.
 - **Controls.** The app offers the size, frame rate and bitrate of the picture. Strategy
   selection, record export, port mirroring and file drop use the CLI.
