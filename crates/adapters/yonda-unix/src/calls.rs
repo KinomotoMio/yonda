@@ -154,7 +154,8 @@ fn text(path: &Path) -> io::Result<Option<String>> {
     }
 }
 
-fn put(directory: &Path, name: &str, contents: &[u8]) -> io::Result<()> {
+/// Writes `name` in `directory` for this user only, whole or not at all.
+pub(crate) fn put(directory: &Path, name: &str, contents: &[u8]) -> io::Result<()> {
     static WRITTEN: AtomicU32 = AtomicU32::new(0);
     let unique = WRITTEN.fetch_add(1, Ordering::Relaxed);
     let beside = directory.join(format!(".{name}.{}.{unique}", std::process::id()));

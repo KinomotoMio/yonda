@@ -2,12 +2,14 @@
 //!
 //! Two channels exist. The port stream (this module) is one-way: the host writes one JSON
 //! object per line and the client reads them. The window channel ([`attach`]) is two-way and
-//! carries video. A [`call`] is neither: it is kept on the host until it is answered. Nothing here opens a connection, so this crate builds for every platform a
-//! host or a client may run on.
+//! carries video. A [`call`] is neither: it is kept on the host until it is answered. Nor is
+//! what [`doctor`] goes by, which an app leaves on its own machine. Nothing here opens a
+//! connection, so this crate builds for every platform a host or a client may run on.
 
 pub mod attach;
 pub mod call;
 pub mod datagram;
+pub mod doctor;
 pub mod keys;
 pub mod record;
 pub mod spare;

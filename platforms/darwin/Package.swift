@@ -33,7 +33,7 @@ let package = Package(
             path: "Sources/macOS/YondaHostUI", swiftSettings: swift5),
         .target(name: "YondaViewerKit", dependencies: ["YondaCore", "YondaSupport", "YondaVideo"],
             path: "Sources/macOS/YondaViewerKit", swiftSettings: swift5),
-        .executableTarget(name: "Yonda", dependencies: ["YondaHostKit", "YondaHostUI", "YondaViewerKit", "YondaSupport"],
+        .executableTarget(name: "Yonda", dependencies: ["YondaHostKit", "YondaHostUI", "YondaViewerKit", "YondaSupport", "YondaCore"],
             path: "Sources/macOS/Yonda", swiftSettings: swift5),
         .executableTarget(name: "YondaViewer", dependencies: ["YondaViewerKit", "YondaSupport"],
             path: "Sources/macOS/YondaViewer", swiftSettings: swift5),
@@ -42,6 +42,8 @@ let package = Package(
         .testTarget(name: "YondaVideoTests", dependencies: ["YondaVideo"], swiftSettings: swift5),
         .testTarget(name: "YondaHostTests", dependencies: ["YondaHostKit"], swiftSettings: swift5),
         .testTarget(name: "YondaViewerTests", dependencies: ["YondaViewerKit", "YondaSupport", "YondaCore"],
+            swiftSettings: swift5),
+        .testTarget(name: "YondaTests", dependencies: ["Yonda", "YondaHostKit", "YondaViewerKit", "YondaCore"],
             swiftSettings: swift5),
     ]
 )

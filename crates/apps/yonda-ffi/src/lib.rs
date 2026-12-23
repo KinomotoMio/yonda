@@ -11,7 +11,8 @@
 //!   [`WindowConnection`].
 //!
 //! Beside them, [`servers::ServerMirror`]: the host's dev servers, reachable from here; and
-//! [`calls::CallDesk`]: what agents on this machine ask a person.
+//! [`calls::CallDesk`]: what agents on this machine ask a person; and
+//! [`condition::AppReport`]: what the app says of itself.
 
 use std::sync::Arc;
 
@@ -20,6 +21,7 @@ use yonda_protocol::attach;
 pub use yonda_protocol::attach::Clipboard;
 
 pub mod calls;
+pub mod condition;
 pub mod picture;
 pub mod servers;
 pub mod viewer;

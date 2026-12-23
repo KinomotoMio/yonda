@@ -41,6 +41,23 @@ struct Asked: Equatable, Identifiable, Sendable {
     }
 }
 
+/// What macOS did with the notification of a call.
+public enum Announcement: Sendable {
+    case taken, notTaken
+    /// It was not given one, because Yonda may not notify.
+    case notAllowed
+
+    /// Whether macOS took it, or nil if that no longer tells anything: once notifications are
+    /// allowed, what they were refused for before is over.
+    public func wasTaken(isAllowedNow: Bool) -> Bool? {
+        switch self {
+        case .taken: true
+        case .notTaken: false
+        case .notAllowed: isAllowedNow ? nil : false
+        }
+    }
+}
+
 /// Telling the person about calls when they are not looking at Yonda.
 @MainActor
 protocol CallNotices: AnyObject {
@@ -60,6 +77,8 @@ public final class Calls {
     private(set) var problem: String?
     /// Why the person gets no notification of a call, if they get none.
     var unannounced: String?
+    /// What became of the notification of the latest call; nil while there was none.
+    public internal(set) var announced: Announcement?
     /// The place whose call is to be shown, set when the person follows a notification.
     var wanted: CallPlace?
     /// The place whose window the person is working in. Its calls appear there, unannounced.
@@ -70,7 +89,7 @@ public final class Calls {
     @ObservationIgnored private var here: [Asked] = []
     @ObservationIgnored private var elsewhere: [Asked] = []
     @ObservationIgnored private var notices: (any CallNotices)?
-    @ObservationIgnored private var announced: Set<Asked.ID> = []
+    @ObservationIgnored private var known: Set<Asked.ID> = []
     @ObservationIgnored private var watch: Task<Void, Never>?
 
     public convenience init() {
@@ -138,12 +157,12 @@ public final class Calls {
         let found = (here + elsewhere).sorted { $0.call.at > $1.call.at }
         if found != all { all = found }
         let waiting = waiting
-        for asked in waiting where announced.insert(asked.id).inserted && asked.place != attended {
+        for asked in waiting where known.insert(asked.id).inserted && asked.place != attended {
             notices?.announce(asked)
         }
-        let over = announced.subtracting(waiting.map(\.id))
+        let over = known.subtracting(waiting.map(\.id))
         if !over.isEmpty {
-            announced.subtract(over)
+            known.subtract(over)
             notices?.takeBack(Array(over))
         }
     }

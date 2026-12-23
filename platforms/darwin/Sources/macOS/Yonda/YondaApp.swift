@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import YondaCore
 import YondaHostKit
 import YondaHostUI
 import YondaSupport
@@ -10,11 +11,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let session = Session()
     let sharing = HostService()
     let calls = Calls()
+    private var condition: Condition?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         sharing.restore()
         calls.follow(session)
         calls.start()
+        condition = Condition(sharing: sharing, calls: calls, report: .opened(directory: nil))
+        condition?.start()
         if let host = Arguments().value("--host") { session.connect(to: host) } else { session.restore() }
     }
 
@@ -22,6 +26,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
     func applicationWillTerminate(_ notification: Notification) {
+        condition?.withdraw()
         session.disconnect(andWait: true)
         sharing.stop()
     }

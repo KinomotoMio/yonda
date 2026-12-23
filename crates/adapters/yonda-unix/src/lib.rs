@@ -20,13 +20,14 @@
 //!
 //! [`signals`], [`clipboard`] and [`app`] are for the programs: being asked to stop, handing a
 //! person a path to paste, and opening the app that tells them about a call. [`limited`] runs
-//! a program that may never finish.
+//! a program that may never finish. [`condition`] is what the open app says of itself.
 #![cfg(unix)]
 
 pub mod app;
 pub mod attach;
 pub mod calls;
 pub mod clipboard;
+pub mod condition;
 pub mod connect;
 pub mod drop;
 pub mod limited;

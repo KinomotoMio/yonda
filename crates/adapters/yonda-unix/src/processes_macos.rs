@@ -48,6 +48,20 @@ pub fn executable(pid: pid_t) -> Executable {
     }
 }
 
+/// When the process was started, in seconds since 1970. `None` if the system will not say.
+pub fn started_at(pid: pid_t) -> Option<u64> {
+    information(pid).map(|info| info.pbi_start_tvsec)
+}
+
+fn information(pid: pid_t) -> Option<libc::proc_bsdinfo> {
+    // SAFETY: plain numbers and arrays of them, for which zero is a value.
+    let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
+    let size = size_of::<libc::proc_bsdinfo>() as c_int;
+    // SAFETY: the buffer is valid for `size` bytes.
+    let length = unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDTBSDINFO, 0, (&raw mut info).cast(), size) };
+    (length == size).then_some(info)
+}
+
 pub fn process_name(pid: pid_t) -> String {
     if let Executable::At(path) = executable(pid)
         && let Some(name) = path.file_name()
@@ -81,6 +95,12 @@ mod tests {
         let program = std::env::current_exe().unwrap().canonicalize().unwrap();
         assert_eq!(process_name(own), program.file_name().unwrap().to_string_lossy());
         assert_eq!(executable(own), Executable::At(program));
+        let now = std::time::UNIX_EPOCH.elapsed().unwrap().as_secs();
+        let started = started_at(own).unwrap();
+        assert!(
+            started <= now && now - started < 24 * 60 * 60,
+            "{started}, and now {now}"
+        );
     }
 
     /// What the copy below runs: it stays until its input ends.

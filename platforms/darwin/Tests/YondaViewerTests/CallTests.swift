@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import Testing
+import UserNotifications
 import WebKit
 import YondaCore
 @testable import YondaViewerKit
@@ -109,6 +110,60 @@ struct CallTests {
         #expect((left["pointed"] as? [String: Any])?["selector"] as? String == "#fold")
         #expect(try state.read("picture.png", of: 1) == Data("picture".utf8))
         await #expect(throws: (any Error).self) { try await calls.answer(call, with: answer, picture: nil) }
+    }
+}
+
+/// A notification center that does as it is told.
+@MainActor
+private final class Center: NoticeCenter {
+    weak var delegate: (any UNUserNotificationCenterDelegate)?
+    var allows = true
+    var takes = true
+    private(set) var taken: [String] = []
+
+    func requestAuthorization(options: UNAuthorizationOptions) async throws -> Bool { allows }
+    func authorizationStatus() async -> UNAuthorizationStatus { allows ? .authorized : .denied }
+    func add(_ request: UNNotificationRequest) async throws {
+        guard takes else { throw CocoaError(.featureUnsupported) }
+        taken.append(request.identifier)
+    }
+    func removePendingNotificationRequests(withIdentifiers identifiers: [String]) {}
+    func removeDeliveredNotifications(withIdentifiers identifiers: [String]) {}
+}
+
+@MainActor
+struct SystemNoticesTests {
+    private let calls = Calls(desk: CallDesk.open(directory: "/nowhere"))
+    private let center = Center()
+
+    /// What is known of the call once it has been announced, or not.
+    private func outcome(_ number: UInt32, through center: Center?) async throws -> Announcement? {
+        calls.announced = nil
+        let page = Page(port: 5173, connectHost: "127.0.0.1", path: "/")
+        let call = Call(number: number, at: 1, question: "Good?", page: page, project: nil, servedFrom: nil, caller: nil)
+        SystemNotices(calls: calls, center: center).announce(Asked(call: call, state: .waiting))
+        for _ in 0..<200 where calls.announced == nil { try await Task.sleep(for: .milliseconds(10)) }
+        return calls.announced
+    }
+
+    @Test func whetherTheSystemTookTheLatestCallIsKnown() async throws {
+        #expect(calls.announced == nil)
+        #expect(try await outcome(1, through: center) == .taken)
+        center.takes = false
+        #expect(try await outcome(2, through: center) == .notTaken)
+        center.takes = true
+        #expect(try await outcome(3, through: center) == .taken)
+        center.allows = false
+        #expect(try await outcome(4, through: center) == .notAllowed)
+        #expect(center.taken == ["/1", "/3"])
+        #expect(try await outcome(5, through: nil) == .notAllowed)
+    }
+
+    @Test func aRefusalDoesNotOutliveTheMissingPermission() {
+        #expect(Announcement.notAllowed.wasTaken(isAllowedNow: false) == false)
+        #expect(Announcement.notAllowed.wasTaken(isAllowedNow: true) == nil)
+        #expect(Announcement.notTaken.wasTaken(isAllowedNow: true) == false)
+        #expect(Announcement.taken.wasTaken(isAllowedNow: true) == true)
     }
 }
 

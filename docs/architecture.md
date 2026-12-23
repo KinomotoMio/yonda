@@ -332,6 +332,7 @@ connection carries latency-sensitive traffic once it is established.
 | Input and client feedback about frame processing | a stream of the direct connection or SSH | Must arrive in order without queuing behind video. | works (macOS) |
 | Other programs and agents using Yonda | the `yonda` command | `yonda host ports`, `yonda strategies`, `yonda call` and `yonda calls` print JSON with `--json`. | CLI only |
 | An agent asking a person to try a page, and the answer | files the agent's machine keeps for a week, under `~/.yonda/calls`; from another machine, `yonda host watch` tells of them and `yonda host answer` takes the answer | Neither has to be there while the other is. | works, on one machine or two |
+| What an open app says of itself: whether it shares windows, what macOS allows it | a file for each process under `~/.yonda/running`, written about once a minute and removed when the app quits | Only the app can ask macOS about itself, and it listens on no socket while nothing is shared. | written by the full app; nothing reads it yet |
 | Numeric stream records | a separate SSH connection, even during a stream | Fetch a complete record for [analysis and pacing replay](streaming.md#finding-out-why-a-stream-behaves-as-it-does). | works (command only) |
 | The clipboard | the way input goes, both text and pictures up to 12 MB | It has to be there before the keys that paste it. It is sent when the person pastes, and comes back when they copy in the window; [what a program there copies by itself does not](../crates/core/yonda-host/src/share/copying.rs). | works (macOS) |
 | Sound | — | | not built |
@@ -438,7 +439,7 @@ resolves state paths in `system.rs`. The Swift app reads `YONDA_DEBUG` in
 | `YONDA_REPAIR` | host | Selects `ltr` recovery using a long-term reference frame, the default, or `keyframe` recovery. |
 | `YONDA_DIRECT=off` | either side | Keeps video, input and feedback inside SSH. |
 | `YONDA_TRACE=<file>` | host; on a client, set to anything | Host traces go to the named file. Client diagnostics go to standard error and can include SSH proxy configuration. |
-| `YONDA_HOME` | host and client | Where Yonda keeps its sockets and calls, instead of `~/.yonda`. |
+| `YONDA_HOME` | host and client | Where Yonda keeps its sockets, its calls and what the open app says of itself, instead of `~/.yonda`. |
 | `YONDA_DEBUG` | the app | Logs input events including key codes and pointer actions, and when pictures arrive. Keep this output private. |
 
 `yonda strategies` lists the choices, parameters and defaults. By default the host
