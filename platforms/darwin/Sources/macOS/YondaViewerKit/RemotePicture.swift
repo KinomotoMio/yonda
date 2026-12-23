@@ -79,7 +79,7 @@ struct RemotePicture: View {
 /// What is around the picture: its upper edge, going on behind the toolbar, and down beside
 /// it where this window cannot have its shape, as when it fills the screen.
 private struct Surroundings: View {
-    let edge: PageEdge?
+    let edge: PictureEdge?
     let picture: CGSize?
 
     var body: some View {
@@ -89,20 +89,13 @@ private struct Surroundings: View {
                 let area = CGSize(width: whole.size.width, height: whole.size.height - safe.top - safe.bottom)
                 HStack(spacing: 0) {
                     Color(cgColor: first)
-                    EdgeRow(edge: edge)
+                    PictureEdgeRow(edge: edge)
                         .frame(width: RemotePicture.fitted(picture, in: area).width)
                     Color(cgColor: last)
                 }
             }
         }
     }
-}
-
-private struct EdgeRow: NSViewRepresentable {
-    let edge: PageEdge
-
-    func makeNSView(context: Context) -> PageEdgeView { PageEdgeView() }
-    func updateNSView(_ nsView: PageEdgeView, context: Context) { nsView.edge = edge }
 }
 
 /// Text written here with this Mac's input method, sent as a whole.

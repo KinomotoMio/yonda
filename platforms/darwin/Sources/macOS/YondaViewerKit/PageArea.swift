@@ -1,41 +1,24 @@
 import SwiftUI
 
-/// A page that runs on this Mac or the other, or why there is none to see.
-struct PageArea: View {
-    /// What stands in for a page that is not there.
-    struct Absence: Equatable {
-        let title: LocalizedStringKey
-        let symbol: String
-        let reason: LocalizedStringKey
-    }
-
+/// A page that runs on this Mac or the other, in all of the window, or why there is none to
+/// see. What can be done with it is on the glass over its top (`PageBar`).
+struct PageArea<Back: View, Actions: View>: View {
     let page: LivePage
-    var absence: Absence?
-    /// How much of the bottom is under what floats over the page there.
+    let title: String
+    var subtitle = ""
+    let address: URL?
+    var absence: PageAbsence?
+    /// How much of the bottom the page has to keep clear.
     var coveredBelow: CGFloat = 0
-    @Environment(\.isFullScreen) private var isFullScreen
+    @ViewBuilder let back: Back
+    @ViewBuilder let actions: Actions
+
+    private var isAbsent: Bool { absence != nil || page.problem != nil }
 
     var body: some View {
         ZStack {
-            // The page begins below the toolbar, or what it has in its corner could not be
-            // reached. Behind the toolbar its own edge goes on.
-            EdgeArea(view: page.edge)
-                .ignoresSafeArea()
-                .opacity(absence == nil && page.problem == nil ? 1 : 0)
-            VStack(spacing: 0) {
-                WebArea(view: page.view, below: page.isBusyBelow ? 0 : coveredBelow)
-                    .overlay(alignment: .top) {
-                        EdgeArea(view: page.fade)
-                            .frame(height: 18)
-                            .opacity(page.isScrolled ? 1 : 0)
-                            .animation(.smooth(duration: 0.2), value: page.isScrolled)
-                    }
-                if page.isBusyBelow { EdgeArea(view: page.foot).frame(height: coveredBelow) }
-            }
-            // Next to the toolbar the system lays a lighter strip over the page's edge in full
-            // screen, as it does for anything that scrolls (`scrollsBelowToolbar`).
-            .padding(.top, isFullScreen ? 1 : 0)
-            .opacity(absence == nil && page.problem == nil ? 1 : 0)
+            WebArea(view: page.view, below: coveredBelow)
+                .opacity(isAbsent ? 0 : 1)
             if let absence {
                 ContentUnavailableView {
                     Label(absence.title, systemImage: absence.symbol)
@@ -53,14 +36,22 @@ struct PageArea: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .ignoresSafeArea()
+        .modifier(
+            PageBar(title: title, subtitle: subtitle, page: page, stays: isAbsent) {
+                back
+            } actions: {
+                BarGroup { PageButtons(page: page, address: address) }
+                actions
+            })
     }
 }
 
-private struct EdgeArea: NSViewRepresentable {
-    let view: PageEdgeView
-
-    func makeNSView(context: Context) -> PageEdgeView { view }
-    func updateNSView(_ nsView: PageEdgeView, context: Context) {}
+/// What stands in for a page that is not there.
+struct PageAbsence: Equatable {
+    let title: LocalizedStringKey
+    let symbol: String
+    let reason: LocalizedStringKey
 }
 
 private struct WebArea: NSViewRepresentable {
@@ -73,19 +64,21 @@ private struct WebArea: NSViewRepresentable {
     }
 }
 
-/// What can be done with a page, in the toolbar over it.
-struct PageButtons: View {
+/// What can be done with any page.
+private struct PageButtons: View {
     let page: LivePage
     let address: URL?
     @Environment(\.openURL) private var openURL
 
     var body: some View {
         Button("Reload", systemImage: "arrow.clockwise", action: page.reload)
+            .labelStyle(.iconOnly)
             .keyboardShortcut("r")
             .help("Load the page again")
         Button("Open in Browser", systemImage: "safari") {
             if let address = page.view.web.url ?? address { openURL(address) }
         }
+        .labelStyle(.iconOnly)
         .keyboardShortcut("o")
         .disabled(address == nil)
         .help("Open the page in your browser, where you are signed in")

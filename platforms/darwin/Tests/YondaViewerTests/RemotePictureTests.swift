@@ -44,11 +44,43 @@ import Testing
         context.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1))
         context.fill(CGRect(x: 20, y: 0, width: 160, height: height))
         let picture = try #require(context.makeImage())
-        let edge = try #require(PageEdge(of: picture, reach: 1, corners: 24))
+        let edge = try #require(PictureEdge(of: picture, reach: 1, corners: 24))
         for end in edge.ends { #expect(end.components == [1, 1, 1, 1]) }
         let row = NSBitmapImageRep(cgImage: edge.row)
         #expect([0, 10, 100, 199].allSatisfy { row.colorAt(x: $0, y: 0)!.redComponent == 1 })
         #expect(edge.ends.count == 2)
+    }
+
+    /// The colours along a row, one for each place.
+    private func colours(_ edge: PictureEdge, at places: [Int]) throws -> [String] {
+        let row = NSBitmapImageRep(cgImage: edge.row)
+        return try places.map { x in
+            let colour = try #require(row.colorAt(x: x, y: 0))
+            return [colour.redComponent, colour.greenComponent, colour.blueComponent].map { $0 > 0.5 ? "1" : "0" }.joined()
+        }
+    }
+
+    @Test func strokesAtTheEdgeOfAPictureAreLeftOutAndABorderStaysWhereItIs() throws {
+        // Dark for 300, then light, with strokes over both: many down, and a long one across.
+        let tall = 60
+        let context = try #require(
+            CGContext(
+                data: nil, width: 1000, height: tall, bitsPerComponent: 8, bytesPerRow: 4000, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+        let (black, white) = (CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 1), CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1))
+        context.setFillColor(white)
+        context.fill(CGRect(x: 0, y: 0, width: 1000, height: tall))
+        context.setFillColor(black)
+        context.fill(CGRect(x: 0, y: 0, width: 300, height: tall))
+        for x in stride(from: 500, to: 700, by: 9) { context.fill(CGRect(x: x, y: 0, width: 4, height: tall)) }
+        context.fill(CGRect(x: 720, y: 40, width: 200, height: 20))
+        context.setFillColor(white)
+        for x in stride(from: 100, to: 200, by: 9) { context.fill(CGRect(x: x, y: 0, width: 4, height: tall)) }
+        let drawn = try #require(context.makeImage())
+        let edge = try #require(PictureEdge(of: drawn, reach: 40))
+        #expect(try colours(edge, at: [0, 101, 150, 299]) == Array(repeating: "000", count: 4))
+        #expect(try colours(edge, at: [300, 502, 600, 800, 999]) == Array(repeating: "111", count: 5))
+        #expect(!edge.isDark)
     }
 
     /// What is in the window is dark while the picture is, and then as the system has it.

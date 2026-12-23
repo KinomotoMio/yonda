@@ -4,8 +4,9 @@ import YondaCore
 /// The viewer's window: all that is running, and in its place the page or window the person
 /// chose from it.
 ///
-/// What is looked at fills the window, and what is done with it floats over that as glass, in
-/// the toolbar and at the bottom. See `Look` for what is not the system's.
+/// What is looked at fills the window, and what is done with it is glass over that: in the
+/// toolbar, or for a page on a bar that withdraws (`PageBar`). See `Look` for what is not the
+/// system's.
 public struct ViewerView<Accessory: View>: View {
     @Bindable private var session: Session
     private let calls: Calls?
@@ -46,11 +47,13 @@ public struct ViewerView<Accessory: View>: View {
             .toolbar(removing: .title)
             .nothingBehindToolbar()
             .toolbar { toolbar }
-            .background { WindowAppearance(isDark: isDarkAbove) }
+            // A page has the top of the window to itself, with its own bar on it.
+            .toolbarVisibility(isPage ? .hidden : .automatic, for: .windowToolbar)
+            .background { WindowAppearance(isDark: isPicture ? session.pictureEdge?.isDark : nil) }
             .overlay(alignment: .top) {
                 if session.phase == .connected, let problem = session.notice {
                     ProblemBanner(text: problem, dismiss: session.dismissProblem)
-                        .padding(.top, 12)
+                        .padding(.top, isPage ? 28 : 12)
                         .transition(.move(edge: .top).combined(with: .opacity))
                 }
             }
@@ -71,7 +74,7 @@ public struct ViewerView<Accessory: View>: View {
         if let port = shownHere {
             ServerPage(
                 port: port, server: here.running?.first { $0.port == port }, hostLabel: String(localized: "this Mac"),
-                page: pagesHere.page(at: port))
+                page: pagesHere.page(at: port), title: title, subtitle: subtitle, leave: leave)
                 .id("here \(port)")
                 .task {
                     while !Task.isCancelled {
@@ -80,7 +83,9 @@ public struct ViewerView<Accessory: View>: View {
                     }
                 }
         } else if let port = session.shownServer {
-            ServerPage(port: port, server: shownServer, hostLabel: session.hostLabel, page: pages.page(at: port))
+            ServerPage(
+                port: port, server: shownServer, hostLabel: session.hostLabel, page: pages.page(at: port), title: title,
+                subtitle: subtitle, leave: leave)
                 .id(port)
         } else if isPicture {
             RemotePicture(session: session, showTextBar: showTextBar)
@@ -90,17 +95,9 @@ public struct ViewerView<Accessory: View>: View {
         }
     }
 
-    private var isPicture: Bool {
-        shownHere == nil && session.shownServer == nil && (session.openWindow != nil || session.opening != nil)
-    }
-
-    private var isHome: Bool {
-        shownHere == nil && session.shownServer == nil && !isPicture
-    }
-
-    private var isDarkAbove: Bool? {
-        isPicture ? session.pictureEdge?.isDark : shownPage?.isDarkAbove
-    }
+    private var isPage: Bool { shownHere != nil || session.shownServer != nil }
+    private var isPicture: Bool { !isPage && (session.openWindow != nil || session.opening != nil) }
+    private var isHome: Bool { !isPage && !isPicture }
 
     private var shownPage: LivePage? {
         shownHere.map(pagesHere.page) ?? session.shownServer.map(pages.page)
@@ -158,12 +155,12 @@ public struct ViewerView<Accessory: View>: View {
                 .keyboardShortcut("[")
                 .help("Back to all that is running")
         }
-        .hidden(isHome)
+        .hidden(!isPicture)
 
         ToolbarSpacer(.fixed, placement: .navigation)
 
         ToolbarItem(placement: .navigation) { WindowTitle(title: title, subtitle: width < 700 ? "" : subtitle, most: width < 700 ? 150 : 420) }
-            .hidden(isHome)
+            .hidden(!isPicture)
 
         ToolbarSpacer(.flexible)
 
@@ -174,11 +171,6 @@ public struct ViewerView<Accessory: View>: View {
         }
         .sharedBackgroundVisibility(.hidden)
         .hidden(session.openWindow == nil)
-
-        ToolbarItemGroup {
-            if let page = shownPage { PageButtons(page: page, address: shownAddress) }
-        }
-        .hidden(shownPage == nil)
 
         ToolbarItemGroup {
             if session.openWindow != nil {
@@ -198,7 +190,7 @@ public struct ViewerView<Accessory: View>: View {
             Button("Disconnect", systemImage: "eject", action: { session.disconnect() })
                 .help("Disconnect from \(session.hostLabel)")
         }
-        .hidden(session.phase != .connected || shownHere != nil)
+        .hidden(session.phase != .connected || isPage)
     }
 }
 

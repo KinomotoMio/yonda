@@ -121,7 +121,8 @@ you to grant permissions again. If you have a development certificate, you can
    SSH destination under **Connect to Another Mac** and press Return. The window shows the
    host's dev servers as they look, each with its project and, in a worktree, its branch,
    and the full app shows those of this Mac too. A click opens the
-   page, running, and **Open in Browser** in the toolbar takes it to where you are signed
+   page, running, in all of the window. Rest the pointer at the window's upper edge for
+   the way back, **Reload** and **Open in Browser**, which takes it to where you are signed
    in. If its port is in use on this Mac, Yonda picks another one. The host
    needs the `yonda` command for this, and neither sharing nor any permission.
    To show a page, Yonda loads it once out of sight, signed in to nothing, and again

@@ -55,7 +55,7 @@ public final class Session {
     var selection: UInt32? { viewerSelection(state: viewer) }
     public private(set) var pictureSize: CGSize?
     /// The picture's upper edge, to go on behind what is above it.
-    private(set) var pictureEdge: PageEdge?
+    private(set) var pictureEdge: PictureEdge?
     /// How the stream is doing, as the host last reported it.
     public internal(set) var stats: StreamStats?
     /// For how many seconds nothing at all has come from a host that would have sent

@@ -222,8 +222,17 @@ preferences and the delay while a user resizes the window remain native.
 
 On macOS the picture fills the viewer's window from side to side and the window
 takes its shape (`ShapedWindow`), going back to its own size afterwards. The
-picture's uppermost row goes on behind the toolbar (`PageEdge`), as it does for
-a page. Nothing is laid over the picture.
+picture's uppermost row goes on behind the toolbar (`PictureEdge`). Nothing is laid
+over the picture.
+
+A page has all of the window, on its own and in a call. What can be done with it is
+on glass over its top (`PageBar`) that is seen when the page appears, withdraws, and
+comes back while the pointer rests at the window's upper edge. The window has no
+toolbar then, which would take the clicks at the page's top. The reply to a call
+gives way in the same manner: once the person uses the page it is small, and
+`LivePage` finds it a place at the bottom where the page has nothing to use. Only a
+page that scrolls, or has something to use all along its bottom, is told to keep
+clear of it.
 
 When a window channel ends, [the client](../crates/core/yonda-client/src/window.rs)
 sends the observer an optional `ConnectionFailure`. A local disconnect has

@@ -10,7 +10,7 @@ final class VideoView: NSView {
     /// Called before the keys that paste are sent.
     var willPaste: (() -> Void)?
     /// Told what the picture's top edge looks like, when it begins and while it changes.
-    var edgeChanged: ((PageEdge) -> Void)?
+    var edgeChanged: ((PictureEdge) -> Void)?
     /// How round the corners of what is shown are, as a share of its width. What a picture
     /// has outside of them is black, and is left out.
     var roundness: CGFloat = 0 {
@@ -78,7 +78,7 @@ final class VideoView: NSView {
             Self.edges.queue.async { [weak self] in
                 let image = CIImage(cvPixelBuffer: picture)
                 guard let strip = Self.edges.context.createCGImage(image, from: top),
-                    let edge = PageEdge(of: strip, reach: reach, corners: corners)
+                    let edge = PictureEdge(of: strip, reach: reach, corners: corners)
                 else { return }
                 DispatchQueue.main.async { self?.edgeChanged?(edge) }
             }

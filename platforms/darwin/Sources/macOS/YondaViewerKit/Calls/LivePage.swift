@@ -16,30 +16,31 @@ final class LivePage: NSObject {
     /// as an application does, is laid out to the window's edges, under what floats there.
     /// One that scrolls keeps its end clear of that.
     private(set) var scrolls = false
-    /// The page is all in view and has controls of its own where something floats over it,
-    /// such as the buttons that turn the slides of a talk. It is moved clear of that, and
-    /// stays so.
+    /// A place at the bottom of the window.
+    enum Place: Int { case middle, left, right }
+    /// The page is all in view and has something to use where the reply opens over it, such as
+    /// the buttons that turn the slides of a talk.
     private(set) var isBusyBelow = false
-    /// How high what floats over the bottom reaches.
-    @ObservationIgnored var floating: CGFloat = 0
-    /// Whether the page is dark at its upper edge and at the bottom, as it is drawn and
-    /// whatever the system is. What floats over it goes by these.
+    /// Where the reply is out of the way when it is small.
+    private(set) var room = Place.middle
+    /// It is so nowhere, and the page has to keep clear of it. Then it stays so: in what is
+    /// left, the page has its controls somewhere else, and they would come back.
+    private(set) var isCramped = false
+    /// How large the reply is, open and small, with the space around it.
+    @ObservationIgnored var reply: CGSize?
+    static let smallReply = CGSize(width: 370, height: 76)
+    /// Whether the page is dark at the top and at the bottom, as it is drawn and whatever the
+    /// system is. The glass over it goes by these.
     private(set) var isDarkAbove: Bool?
     private(set) var isDarkBelow: Bool?
+    /// How often a page was opened here, once it could be seen.
+    private(set) var arrivals = 0
     /// How often the person has turned to the page itself.
     private(set) var uses = 0
 
     @ObservationIgnored private var system: NSKeyValueObservation?
     @ObservationIgnored let view = PointableWebView()
-    /// Whether the page goes on above what the window shows of it.
-    private(set) var isScrolled = false
-    /// What is behind the toolbar, and what the page passes into there when it is scrolled.
-    @ObservationIgnored let edge = PageEdgeView()
-    @ObservationIgnored let fade = PageEdgeView(fades: true)
-    /// What is below the page where it is moved clear of what floats there.
-    @ObservationIgnored let foot = PageEdgeView()
-    @ObservationIgnored private var moving = Date.distantPast
-    @ObservationIgnored private var following: Task<Void, Never>?
+    @ObservationIgnored private var isArriving = false
     @ObservationIgnored private var site: URL?
     @ObservationIgnored private let world = WKContentWorld.world(name: PageScript.world)
 
@@ -74,6 +75,7 @@ final class LivePage: NSObject {
     func open(_ url: URL) {
         site = url
         problem = nil
+        isArriving = true
         forget()
         // What an agent has just changed must not come from a cache.
         view.web.load(URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData))
@@ -94,56 +96,19 @@ final class LivePage: NSObject {
 
     /// Looks at the page as it is drawn. What it says its colour is can be anything: a page
     /// whose background is a picture or a gradient says it is white.
-    private func look() async {
-        await lookAtEdge()
-        if isBusyBelow {
-            guard let found = await row(CGRect(x: view.open.minX, y: view.open.maxY - 1, width: view.open.width, height: 1), reach: 3) else { return }
-            foot.edge = found
-            if isDarkBelow != found.isDark { isDarkBelow = found.isDark }
-            return
-        }
+    func look() async {
+        let above = await isDark(in: view.open.divided(atDistance: 56, from: .minYEdge).slice)
+        if let above, isDarkAbove != above { isDarkAbove = above }
+        let below = await isDark(in: view.open.divided(atDistance: view.open.height / 4, from: .maxYEdge).slice)
+        if let below, isDarkBelow != below { isDarkBelow = below }
+    }
+
+    private func isDark(in part: CGRect) async -> Bool? {
         let small = WKSnapshotConfiguration()
-        small.rect = view.open.divided(atDistance: view.open.height / 4, from: .maxYEdge).slice
+        small.rect = part
         small.snapshotWidth = 48
-        guard view.web.url != nil, !small.rect.isEmpty, let drawn = try? await view.web.takeSnapshot(configuration: small),
-            let light = drawn.light
-        else { return }
-        if isDarkBelow != (light < 0.5) { isDarkBelow = light < 0.5 }
-    }
-
-    private func lookAtEdge() async {
-        // The page's own narrow borders are to go on too, but not text that passes.
-        let part = CGRect(x: view.open.minX, y: view.open.minY, width: view.open.width, height: isScrolled ? 32 : 1)
-        guard let found = await row(part, reach: isScrolled ? 45 : 3) else { return }
-        edge.edge = found
-        fade.edge = found
-        if isDarkAbove != found.isDark { isDarkAbove = found.isDark }
-    }
-
-    private func row(_ part: CGRect, reach: Double) async -> PageEdge? {
-        let configuration = WKSnapshotConfiguration()
-        configuration.rect = part
-        guard view.web.url != nil, view.open.width > 1, view.open.height > 1,
-            let drawn = try? await view.web.takeSnapshot(configuration: configuration),
-            let picture = drawn.cgImage(forProposedRect: nil, context: nil, hints: nil)
-        else { return nil }
-        let scale = Double(picture.width) / part.width
-        // Wider than a button or a small picture, and no wider than what stands beside a page.
-        return PageEdge(of: picture, reach: Int(reach * scale), ground: Int(max(130, part.width / 10) * scale))
-    }
-
-    /// The page moves: its edge is followed until it has been still for a while.
-    fileprivate func stirred(scrolled: Bool) {
-        if isScrolled != scrolled { isScrolled = scrolled }
-        moving = .now
-        guard following == nil else { return }
-        following = Task { [weak self] in
-            while let self, -self.moving.timeIntervalSinceNow < 0.5 {
-                await self.lookAtEdge()
-                try? await Task.sleep(for: .milliseconds(16))
-            }
-            self?.following = nil
-        }
+        guard view.web.url != nil, !part.isEmpty, let drawn = try? await view.web.takeSnapshot(configuration: small) else { return nil }
+        return drawn.light.map { $0 < 0.5 }
     }
 
     /// What the person sees of it now, small.
@@ -164,14 +129,32 @@ final class LivePage: NSObject {
         // same question both ways, it would go back and forth for ever.
         let scrolls = height > view.open.height + (self.scrolls ? 0 : view.covered.bottom) + 1
         if self.scrolls != scrolls { self.scrolls = scrolls }
-        // Whatever is down there now, the person scrolls it clear of what floats.
-        guard !scrolls else {
-            if isBusyBelow { isBusyBelow = false }
-            return
+        await findRoom()
+    }
+
+    /// The page stays as it is, and what floats over it gives way.
+    private func findRoom() async {
+        guard let reply, !isCramped else { return }
+        var (isBusy, room) = (false, Place.middle)
+        // Whatever is down there now, the person scrolls it clear of the reply.
+        if !scrolls {
+            let (whole, small) = (view.open.size, Self.smallReply)
+            func part(_ size: CGSize, _ place: Place) -> [String: Double] {
+                let spare = max(0, whole.width - size.width)
+                let x = switch place { case .left: 0.0; case .middle: spare / 2; case .right: spare }
+                return ["x": x, "y": whole.height - size.height, "width": min(size.width, whole.width), "height": size.height]
+            }
+            // Where it is comes first, so that it does not move about for nothing.
+            let places = [self.room] + [Place.middle, .left, .right].filter { $0 != self.room }
+            let parts = [part(reply, .middle)] + places.map { part(small, $0) }
+            guard let busy = await ask("return yonda.busy(parts)", ["parts": parts])?["busy"] as? [Bool], busy.count == parts.count else { return }
+            isBusy = busy[0]
+            let free = zip(places, busy.dropFirst()).first { !$0.1 }?.0
+            if free == nil { isCramped = true }
+            room = free ?? .middle
         }
-        if !isBusyBelow, floating > 0, view.covered.bottom == 0, (await ask("return yonda.busy(height)", ["height": floating])?["busy"] as? Bool) == true {
-            isBusyBelow = true
-        }
+        if isBusyBelow != isBusy { isBusyBelow = isBusy }
+        if self.room != room { self.room = room }
     }
 
     // MARK: Pointing
@@ -317,24 +300,23 @@ private final class MovedHandler: NSObject, WKScriptMessageHandler {
     }
 
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-        if let scrolled = (message.body as? [String: Any])?["scrolled"] as? Bool {
-            page?.stirred(scrolled: scrolled)
-        } else {
-            page?.chosenMoved(to: LivePage.box(message.body))
-        }
+        page?.chosenMoved(to: LivePage.box(message.body))
     }
 }
 
 extension LivePage: WKNavigationDelegate {
     func webView(_ web: WKWebView, didCommit navigation: WKNavigation!) {
         problem = nil
-        isScrolled = false
-        isBusyBelow = false
+        (isBusyBelow, isCramped, room) = (false, false, .middle)
         // What was pointed at went with the page it was on.
         view.outline = nil
     }
 
     func webView(_ web: WKWebView, didFinish navigation: WKNavigation!) {
+        if isArriving {
+            isArriving = false
+            arrivals += 1
+        }
         Task { await measure() }
     }
 

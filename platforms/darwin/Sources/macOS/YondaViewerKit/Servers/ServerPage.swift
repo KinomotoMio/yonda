@@ -1,16 +1,26 @@
 import SwiftUI
 import YondaCore
 
-/// The page of one of the host's dev servers, in the place a window of the host would have.
+/// The page of a dev server, in the place a window of the host would have.
 struct ServerPage: View {
     let port: UInt16
     /// Nil once nothing is served there any more.
     let server: DevServer?
     let hostLabel: String
     let page: LivePage
+    let title: String
+    let subtitle: String
+    let leave: () -> Void
 
     var body: some View {
-        PageArea(page: page, absence: absence)
+        PageArea(page: page, title: title, subtitle: subtitle, address: server?.address, absence: absence) {
+            Button("All That Is Running", systemImage: "chevron.backward", action: leave)
+                .labelStyle(.iconOnly)
+                .buttonStyle(BarButton())
+                .keyboardShortcut("[")
+                .help("Back to all that is running")
+        } actions: {
+        }
             .task(id: server?.address) {
                 guard let address = server?.address else { return page.left() }
                 page.show(address)
@@ -21,7 +31,7 @@ struct ServerPage: View {
             }
     }
 
-    private var absence: PageArea.Absence? {
+    private var absence: PageAbsence? {
         if server == nil {
             return .init(
                 title: "This Page Has Stopped", symbol: "moon.zzz",

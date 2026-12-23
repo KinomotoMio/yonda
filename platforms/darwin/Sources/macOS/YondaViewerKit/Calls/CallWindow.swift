@@ -18,6 +18,8 @@ public struct CallWindow: Scene {
         WindowGroup("Call", id: Self.id, for: CallPlace.self) { $place in
             if let place { CallView(place: place, calls: calls) }
         }
+        // The page has the top too, with its own bar on it.
+        .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1100, height: 780)
         .defaultLaunchBehavior(.suppressed)
         .restorationBehavior(.disabled)
@@ -34,7 +36,7 @@ struct CallView: View {
     @State private var shown: UInt32?
     /// Where it was then. After a reconnection the page may be at another port here.
     @State private var opened: URL?
-    /// The page keeps clear of this much at the bottom, and shows through the glass there.
+    /// A page that scrolls keeps its end clear of this much, and shows through the glass there.
     @State private var replyHeight: CGFloat = 0
     @Environment(\.controlActiveState) private var activity
     @Environment(\.dismiss) private var dismiss
@@ -43,46 +45,40 @@ struct CallView: View {
     private var asked: Asked? { calls.current(at: place) }
 
     var body: some View {
-        PageArea(page: page, absence: absence, coveredBelow: page.scrolls || page.isBusyBelow ? replyHeight : 0)
-            .overlay(alignment: .bottom) {
-                if let asked {
-                    Reply(calls: calls, page: page, asked: asked, standing: standing)
-                        .id(asked.id)
-                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
-                            // As high as it has been: the page is not to jump whenever it shrinks.
-                            replyHeight = max(replyHeight, height)
-                            page.floating = replyHeight
-                        }
-                        // The page is as light or dark as it is, and glass has to go with that.
-                        .environment(\.colorScheme, scheme(page.isDarkBelow))
-                        .transition(.blurReplace)
-                }
-            }
-            .preferredColorScheme(page.isDarkAbove.map(scheme))
-        .animation(.smooth(duration: 0.25), value: asked?.id)
-        .frame(minWidth: 560, minHeight: 420)
-        .navigationTitle(title)
-        .navigationSubtitle(subtitle)
-        .toolbar(removing: .title)
-        .nothingBehindToolbar()
-        .toolbar {
-            ToolbarItem(placement: .navigation) { WindowTitle(title: title, subtitle: subtitle) }
-            ToolbarSpacer(.flexible)
-            ToolbarItemGroup { PageButtons(page: page, address: asked?.address) }
-            ToolbarSpacer(.fixed)
-            ToolbarItem {
+        PageArea(page: page, title: title, subtitle: subtitle, address: asked?.address, absence: absence, coveredBelow: coveredBelow) {
+        } actions: {
+            BarGroup {
                 Button("Set Aside") { setAside() }
+                    .padding(.horizontal, 8)
                     .disabled(asked?.state != .waiting)
                     .help("Tell the agent you have no answer. To answer later, close the window.")
             }
         }
+        .overlay(alignment: .bottom) {
+            if let asked {
+                Reply(calls: calls, page: page, asked: asked, standing: standing)
+                    .id(asked.id)
+                    .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
+                        // As high as it has been: the page is not to jump whenever it shrinks.
+                        replyHeight = max(replyHeight, size.height)
+                        page.reply = CGSize(width: min(size.width, Reply.width + 40), height: replyHeight)
+                    }
+                    // The page is as light or dark as it is, and glass has to go with that.
+                    .environment(\.colorScheme, page.isDarkBelow.map { $0 ? .dark : .light } ?? systemScheme)
+                    .transition(.blurReplace)
+            }
+        }
+        .animation(.smooth(duration: 0.25), value: asked?.id)
+        .frame(minWidth: 560, minHeight: 420)
+        .navigationTitle(title)
+        .navigationSubtitle(subtitle)
         .task(id: asked?.id) { await follow() }
         .onChange(of: activity, initial: true) { _, activity in attend(activity == .key) }
         .onDisappear { attend(false) }
     }
 
-    private func scheme(_ isDark: Bool?) -> ColorScheme {
-        isDark.map { $0 ? .dark : .light } ?? systemScheme
+    private var coveredBelow: CGFloat {
+        page.scrolls ? replyHeight : page.isCramped ? LivePage.smallReply.height : 0
     }
 
     private var title: String { asked?.project ?? "localhost:\(place.port)" }
@@ -124,7 +120,7 @@ struct CallView: View {
         if here { calls.attended = place } else if calls.attended == place { calls.attended = nil }
     }
 
-    private var absence: PageArea.Absence? {
+    private var absence: PageAbsence? {
         let port = place.host.map { String(localized: "\(String(place.port)) of \($0)") } ?? String(place.port)
         switch standing {
         case .same: return nil
@@ -154,10 +150,13 @@ private struct Reply: View {
     @Namespace private var glass
 
     private static let height: CGFloat = 44
+    static let width: CGFloat = 720
 
-    /// The person is with the page: only the question stays, small, until they come back.
+    /// The person is with the page: only the question stays, or what they have begun to say to
+    /// it, small and where the page has nothing to use, until they come back.
     @State private var isSmall = false
-    private var mayBeSmall: Bool { asked.state == .waiting && !hasSaidSomething && !page.pointing && problem == nil }
+    private var mayBeSmall: Bool { asked.state == .waiting && !page.pointing && problem == nil }
+    private var isAside: Bool { isSmall && mayBeSmall }
 
     private var said: String { words.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var hasSaidSomething: Bool { !said.isEmpty || page.pointed != nil }
@@ -165,27 +164,45 @@ private struct Reply: View {
     var body: some View {
         // Near enough to each other, the pieces of glass run together, and part again.
         GlassEffectContainer(spacing: 10) {
-            if isSmall && mayBeSmall {
+            if isAside {
                 small
             } else {
                 VStack(alignment: .leading, spacing: 10) {
                     question
                     if asked.state == .waiting { answering } else { outcome }
                 }
-                .frame(maxWidth: 720, alignment: .leading)
+                .frame(maxWidth: Self.width, alignment: .leading)
             }
         }
-        .onHover { if $0 { isSmall = false } }
+        .onHover { isOver in
+            // Where it covers something to use, it is there only for as long as it is wanted.
+            if isOver { isSmall = false } else if page.isBusyBelow, !writing, !hasSaidSomething { isSmall = true }
+        }
         .padding(20)
+        .frame(maxWidth: .infinity, alignment: isAside ? place : .center)
         .disabled(sending)
         .animation(.smooth(duration: 0.35), value: isSmall)
+        .animation(.smooth(duration: 0.35), value: page.room)
         .animation(.smooth(duration: 0.3), value: asked.state)
         .animation(.smooth(duration: 0.3), value: hasSaidSomething)
         .animation(.smooth(duration: 0.3), value: page.pointed)
         .animation(.smooth(duration: 0.3), value: page.pointing)
         .onChange(of: page.uses) { isSmall = mayBeSmall }
+        .task(id: page.isBusyBelow) {
+            // Seen first, like the bar at the top.
+            guard page.isBusyBelow, (try? await Task.sleep(for: BarPresence.introduction)) != nil else { return }
+            if !writing, !hasSaidSomething { isSmall = mayBeSmall }
+        }
         .onChange(of: page.pointed) { _, pointed in
             if pointed != nil { writing = true }
+        }
+    }
+
+    private var place: Alignment {
+        switch page.room {
+        case .left: .leading
+        case .middle: .center
+        case .right: .trailing
         }
     }
 
@@ -196,10 +213,10 @@ private struct Reply: View {
         } label: {
             HStack(spacing: 10) {
                 Circle().fill(Color.call).frame(width: 8, height: 8)
-                Text(asked.call.question)
+                Text(said.isEmpty ? page.pointed.map { $0.text ?? $0.element } ?? asked.call.question : said)
                     .font(.body.weight(.medium))
                     .lineLimit(1)
-                    .frame(maxWidth: 360)
+                    .frame(maxWidth: LivePage.smallReply.width - 90)
                     .fixedSize()
             }
             .padding(.horizontal, 16)

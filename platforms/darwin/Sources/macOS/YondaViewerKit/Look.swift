@@ -93,8 +93,8 @@ struct MarkView: View {
     }
 }
 
-/// What the window shows, on glass of its own in the toolbar: behind it may be anything, dark
-/// on one side and light on the other.
+/// What the window shows, on glass of its own at the top: behind it may be anything, dark on
+/// one side and light on the other.
 struct WindowTitle: View {
     let title: String
     var subtitle = ""
