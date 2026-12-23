@@ -266,7 +266,18 @@ can manage that link. The viewer can coexist with any of them.
 After selection the installer checks the component's `.yonda-install` marker
 and the destinations of existing links. Reinstalling replaces the selected
 component after validation. `--uninstall` removes its managed files and links
-while leaving user settings intact. A running host also needs a helper that
+while leaving user settings intact.
+
+One installer runs at a time: it holds a lock on `installs/.lock`, which the
+system releases when it ends, however it ends. A change is prepared in
+`installs/.work` and made with a few renames, the last of which takes
+`.work/new` away. If that is still there when an installer ends or the next one
+starts, whichever component it is for, the change is undone. So a killed install
+leaves either the old state or the new one once any install has run again.
+`--from-source` builds in a directory of its own, `installs/.build.*`, because
+a build can outlive the installer. The next run removes it.
+
+A running host also needs a helper that
 the remote SSH command can find. See [troubleshooting](../README.md#connections-and-troubleshooting).
 
 ## Building and packaging

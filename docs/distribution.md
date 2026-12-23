@@ -45,7 +45,9 @@ Use the current version in the last command. The preparation script archives
 the committed source alongside the four binary ZIPs, refreshes `SHA256SUMS`
 and embeds the hashes and release URL in `install.sh`. The test uses a temporary
 home and local copies of the archives to check installation, upgrades, failure
-handling and removal. Inspect the signatures and license notices before publishing.
+handling and removal. It also kills the installer before each of its steps and
+checks that the next run finds or restores a complete state. Inspect the
+signatures and license notices before publishing.
 
 Upload those five ZIPs, `SHA256SUMS` and `install.sh` to the matching GitHub
 release. Verify the downloads before running `npx wrangler deploy` from the

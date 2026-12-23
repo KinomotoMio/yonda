@@ -33,15 +33,59 @@ check_link() {
   fi
 }
 
+# What belongs to one component, and where it is.
+layout() {
+  kind=$1 dest="$root/$1" link='' target='' helper=''
+  case "$kind" in
+    app)    product=Yonda; item=Yonda.app; helper=Yonda.app/Contents/Helpers/yonda ;;
+    viewer) product=YondaViewer; item=YondaViewer.app ;;
+    host)   product=YondaHost; item=YondaHost; helper=YondaHost/yonda
+            link="$HOME/.local/bin/YondaHost"; target="$dest/YondaHost/YondaHost" ;;
+    cli)    product=yonda-cli; item=yonda; helper=yonda ;;
+  esac
+  if [[ "$item" == *.app ]]; then link="$HOME/Applications/$item"; target="$dest/$item"; fi
+}
+
+present() { [[ -e "$1" || -L "$1" ]]; }
+
+# mv puts a file inside a directory that is already there. Never do that here.
+place() {
+  if present "$2"; then echo "Yonda: There is something at $2 already." >&2; return 1; fi
+  mv "$1" "$2"
+}
+
+# A change is a row of renames, and the last one takes $tmp/new away. While that is
+# still there, put everything back. This reads the disk only, so that the next run can do
+# it for one that was killed.
+settle() {
+  local undone=''
+  for undone in app host viewer cli ''; do
+    if [[ -e "$tmp/ready-$undone" ]]; then break; fi
+  done
+  if [[ -n "$undone" ]]; then
+    layout "$undone"
+    if [[ -d "$tmp/new" ]]; then
+      if [[ -d "$tmp/old" ]]; then place "$tmp/old" "$dest" || return 1; fi
+      echo "An interrupted change to $undone was undone."
+    fi
+    if ! present "$dest"; then
+      if [[ -n "$link" && "$(readlink "$link")" == "$target" ]]; then unlink "$link" || return 1; fi
+      if [[ -n "$helper" && "$(readlink "$bin")" == "$dest/$helper" ]]; then unlink "$bin" || return 1; fi
+    fi
+    rm "$tmp/ready-$undone" || return 1
+  fi
+  # Nothing in there is needed any more.
+  if ! rm -rf "$tmp"; then
+    echo "Yonda: Could not delete $tmp. Delete it, then run this again." >&2
+    return 1
+  fi
+}
+
 cleanup() {
-  if [[ "$committed" == no ]]; then
-    if [[ "$made_bin" == yes ]]; then unlink "$bin"; fi
-    if [[ "$made_link" == yes ]]; then unlink "$link"; fi
-  fi
-  if [[ -d "$tmp/old" && ! -e "$dest" ]]; then
-    mv "$tmp/old" "$dest" || return 1
-  fi
-  rm -rf "$tmp"
+  trap '' HUP INT TERM
+  if [[ -n "$build" ]]; then rm -rf "$build" 2>/dev/null || true; fi
+  settle || fail "Not finished. What is left is in $tmp"
+  if [[ "$removed" == yes ]]; then echo "Removed $kind. User settings were kept."; fi
 }
 
 main() {
@@ -67,25 +111,28 @@ main() {
   if [[ "$remove" == yes ]]; then echo 'Uninstall a managed component'; fi
   [[ -n "$kind" ]] || choose
   root="$HOME/.local/share/yonda/installs"
-  dest="$root/$kind"
   bin="$HOME/.local/bin/yonda"
-  case "$kind" in
-    app)    product=Yonda; item=Yonda.app; helper=Yonda.app/Contents/Helpers/yonda ;;
-    viewer) product=YondaViewer; item=YondaViewer.app; helper='' ;;
-    host)   product=YondaHost; item=YondaHost; helper=YondaHost/yonda ;;
-    cli)    product=yonda-cli; item=yonda; helper=yonda ;;
-  esac
-  link='' target=''
-  case "$kind" in
-    app|viewer) link="$HOME/Applications/$item"; target="$dest/$item" ;;
-    host) link="$HOME/.local/bin/YondaHost"; target="$dest/YondaHost/YondaHost" ;;
-  esac
   mkdir -p "$root"
-  tmp="$root/.stage"
-  mkdir -m 700 "$tmp" || fail "Another install may be running. Inspect $tmp before retrying."
-  committed=no made_link=no made_bin=no
+  [[ ! -e "$root/.stage" ]] || fail "An earlier installer stopped halfway. Inspect $root/.stage before retrying."
+  # The system lets go of this lock when the script and what it started have ended, however they do.
+  exec 9>"$root/.lock"
+  locked=0
+  lockf -s -t 0 9 || locked=$?
+  case "$locked" in
+    0) ;;
+    75) fail 'Another install is running.' ;;
+    *) fail "Could not lock $root/.lock (lockf ended with $locked)." ;;
+  esac
+  tmp="$root/.work" build='' removed=no
+  chosen=$kind
+  settle || exit 1
+  # A build outlives an installer that was killed, and may still write here.
+  rm -rf "$root"/.build.* 2>/dev/null || true
   trap cleanup EXIT
-  if [[ -e "$dest" || -L "$dest" ]]; then
+  layout "$chosen"
+  mkdir -m 700 "$tmp"
+
+  if present "$dest"; then
     [[ ! -L "$dest" && -f "$dest/.yonda-install" && "$(cat "$dest/.yonda-install")" == "$kind" ]] ||
       fail "Unmanaged directory at $dest"
   elif [[ "$remove" == yes ]]; then
@@ -94,10 +141,13 @@ main() {
   if [[ -n "$link" ]]; then check_link "$link" "$target"; fi
   if [[ -n "$helper" ]]; then check_link "$bin" "$dest/$helper"; fi
   if [[ "$remove" == yes ]]; then
-    if [[ -L "$link" ]]; then unlink "$link"; fi
-    if [[ -n "$helper" && -L "$bin" ]]; then unlink "$bin"; fi
-    rm -rf "$dest"
-    echo "Removed $kind. User settings were kept."
+    trap '' HUP INT TERM
+    mkdir "$tmp/new"
+    : > "$tmp/ready-$kind"
+    place "$dest" "$tmp/old"
+    rmdir "$tmp/new"
+    # The links and the files go in cleanup, which then says so.
+    removed=yes
     return
   fi
 
@@ -120,10 +170,11 @@ main() {
   payload="$tmp/new"
   mkdir "$payload"
   if [[ "$source_build" == yes ]]; then
-    ditto -x -k "$tmp/$archive" "$tmp/src"
-    (cd "$tmp/src" && make "$kind")
-    mv "$tmp/src/build/$item" "$payload/"
-    cp "$tmp/src/LICENSE-MIT" "$tmp/src/LICENSE-APACHE" "$payload/"
+    build=$(mktemp -d "$root/.build.XXXXXX")
+    ditto -x -k "$tmp/$archive" "$build"
+    (cd "$build" && make "$kind") 9>&-
+    mv "$build/build/$item" "$payload/"
+    cp "$build/LICENSE-MIT" "$build/LICENSE-APACHE" "$payload/"
   else
     ditto -x -k "$tmp/$archive" "$payload"
   fi
@@ -141,13 +192,15 @@ main() {
   fi
 
   printf '%s\n' "$kind" > "$payload/.yonda-install"
+  # From here on it takes no time, and is not to be interrupted.
+  trap '' HUP INT TERM
+  : > "$tmp/ready-$kind"
   if [[ -n "$link" ]]; then mkdir -p "$(dirname "$link")"; fi
   if [[ -n "$helper" ]]; then mkdir -p "$(dirname "$bin")"; fi
-  if [[ -n "$link" && ! -L "$link" ]]; then ln -s "$target" "$link"; made_link=yes; fi
-  if [[ -n "$helper" && ! -L "$bin" ]]; then ln -s "$dest/$helper" "$bin"; made_bin=yes; fi
-  if [[ -d "$dest" ]]; then mv "$dest" "$tmp/old"; fi
-  mv "$payload" "$dest"
-  committed=yes
+  if [[ -n "$link" && ! -L "$link" ]]; then ln -s "$target" "$link"; fi
+  if [[ -n "$helper" && ! -L "$bin" ]]; then ln -s "$dest/$helper" "$bin"; fi
+  if [[ -d "$dest" ]]; then place "$dest" "$tmp/old"; fi
+  place "$payload" "$dest"
   case "$kind" in
     app|viewer) echo "Open $link" ;;
     host) echo "Start sharing with $link" ;;
