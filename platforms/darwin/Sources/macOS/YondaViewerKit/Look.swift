@@ -142,6 +142,10 @@ extension View {
     /// Has only what the window shows behind its toolbar, in full screen as in a window.
     func nothingBehindToolbar() -> some View { modifier(NothingBehindToolbar()) }
 
+    /// Makes such a window of frosted glass, which takes on what is behind it. In full screen
+    /// that is black, and would leave dark text on a dark grey: there it is one colour.
+    func frostedWindow() -> some View { modifier(FrostedWindow()) }
+
     /// For what scrolls in such a window. In full screen the system draws an edge across
     /// anything that scrolls on under the toolbar, whatever it is told of edges. There it
     /// ends below the toolbar instead, and fades out towards it.
@@ -172,6 +176,20 @@ private struct NothingBehindToolbar: ViewModifier {
             }
             .background { FullScreenWatch { isFullScreen = $0 } }
             .toolbarBackgroundVisibility(isFullScreen ? .automatic : .hidden, for: .windowToolbar)
+    }
+}
+
+private struct FrostedWindow: ViewModifier {
+    @Environment(\.isFullScreen) private var isFullScreen
+    /// What the glass looks like with nothing behind it.
+    private static let plain = NSColor(name: "Yonda.window") { appearance in
+        let white = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? 0.15 : 0.91
+        return NSColor(srgbRed: white, green: white, blue: white, alpha: 1)
+    }
+
+    func body(content: Content) -> some View {
+        content.containerBackground(
+            isFullScreen ? AnyShapeStyle(Color(nsColor: Self.plain)) : AnyShapeStyle(.regularMaterial), for: .window)
     }
 }
 

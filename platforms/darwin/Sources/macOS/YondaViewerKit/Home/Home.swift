@@ -35,7 +35,7 @@ struct Home: View {
         .overlay(alignment: .bottom) {
             if session.phase != .connected { HostLine(session: session) }
         }
-        .containerBackground(.regularMaterial, for: .window)
+        .frostedWindow()
         .task {
             guard calls != nil else { return }
             while !Task.isCancelled {
