@@ -4,6 +4,7 @@ import SwiftUI
 public struct ViewingSettings: View {
     @AppStorage("showStreamStats") private var showStats = false
     @AppStorage(SharedClipboard.key) private var sharesClipboard = true
+    @AppStorage(FrostedWindow.key) private var isTranslucent = true
 
     public init() {}
 
@@ -25,6 +26,12 @@ public struct ViewingSettings: View {
                 Toggle(isOn: $showStats) {
                     Text("Keep stream statistics in the toolbar")
                     Text("The delay there and back, what is being sent, and the picture’s size and frames a second. Otherwise they show while the pointer is on ⓘ in the toolbar.")
+                }
+            }
+            Section {
+                Toggle(isOn: $isTranslucent) {
+                    Text("Translucent background")
+                    Text("The start page lets some of the desktop through. Without it the page is plain, which is easier to read over something dark. In full screen it always is.")
                 }
             }
         }

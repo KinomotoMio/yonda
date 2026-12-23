@@ -112,6 +112,8 @@
 "Yonda finds what the connection carries and keeps the picture prompt: when it has to, it gives up frames beyond thirty, then sharpness, then more frames, and takes them back when it can. A bitrate you choose is held to whatever the connection does, and one that cannot carry it stops and starts." = "Yonda 会找出网络能承受多少，优先保证画面跟手：必要时先把帧数降到 30，再降清晰度，最后继续降帧数，网络好转后再恢复。如果你指定了码率，不管网络怎样都按它来；网络承受不了时，画面会停停走走。";
 "Keep stream statistics in the toolbar" = "在工具栏里一直显示画面数据";
 "The delay there and back, what is being sent, and the picture’s size and frames a second. Otherwise they show while the pointer is on ⓘ in the toolbar." = "包括往返延迟、正在传输的码率、画面大小和每秒帧数。不打开时，把指针停在工具栏的 ⓘ 上也能看到。";
+"Translucent background" = "半透明背景";
+"The start page lets some of the desktop through. Without it the page is plain, which is easier to read over something dark. In full screen it always is." = "首页会透出一点桌面。关掉后是纯色，放在深色桌面上更容易看清。全屏时总是纯色。";
 "Copy and paste between Macs" = "在两台 Mac 之间拷贝和粘贴";
 "What you copied here goes to the other Mac when you paste in its window, and not before. What you copy in its window comes back here." = "你在这里拷贝的内容，只有在对方窗口里粘贴时才会送过去。你在对方窗口里拷贝的内容会回到这里。";
 "Share this Mac’s windows" = "共享这台 Mac 的窗口";

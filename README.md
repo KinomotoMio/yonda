@@ -161,6 +161,8 @@ forwarding have separate controls.
 - Copy in the host's window and paste here, or the other way round, text or a picture.
   What you copied here is sent only when you paste into the host's window. Switch this
   off in **Settings → Viewing**.
+- The start page lets some of the desktop through. If that makes it hard to read over a
+  dark one, turn off **Translucent background** in **Settings → Viewing**.
 
 ### Standalone host
 

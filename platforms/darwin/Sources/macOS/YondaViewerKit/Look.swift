@@ -142,8 +142,9 @@ extension View {
     /// Has only what the window shows behind its toolbar, in full screen as in a window.
     func nothingBehindToolbar() -> some View { modifier(NothingBehindToolbar()) }
 
-    /// Makes such a window of frosted glass, which takes on what is behind it. In full screen
-    /// that is black, and would leave dark text on a dark grey: there it is one colour.
+    /// Makes such a window of frosted glass, which takes on what is behind it, unless the
+    /// person would rather have it plain. In full screen black is behind it, and would leave
+    /// dark text on a dark grey: there it is always plain.
     func frostedWindow() -> some View { modifier(FrostedWindow()) }
 
     /// For what scrolls in such a window. In full screen the system draws an edge across
@@ -179,7 +180,9 @@ private struct NothingBehindToolbar: ViewModifier {
     }
 }
 
-private struct FrostedWindow: ViewModifier {
+struct FrostedWindow: ViewModifier {
+    static let key = "translucentBackground"
+    @AppStorage(key) private var isTranslucent = true
     @Environment(\.isFullScreen) private var isFullScreen
     /// What the glass looks like with nothing behind it.
     private static let plain = NSColor(name: "Yonda.window") { appearance in
@@ -189,7 +192,7 @@ private struct FrostedWindow: ViewModifier {
 
     func body(content: Content) -> some View {
         content.containerBackground(
-            isFullScreen ? AnyShapeStyle(Color(nsColor: Self.plain)) : AnyShapeStyle(.regularMaterial), for: .window)
+            isTranslucent && !isFullScreen ? AnyShapeStyle(.regularMaterial) : AnyShapeStyle(Color(nsColor: Self.plain)), for: .window)
     }
 }
 
