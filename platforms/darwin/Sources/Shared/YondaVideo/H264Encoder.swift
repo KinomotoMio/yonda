@@ -119,11 +119,11 @@ public final class H264Encoder: @unchecked Sendable {
             // Not while a frame is still in the encoder: the next one handed in then waits for
             // the encoder's process, which is waiting for this one, and neither ever goes on.
             // Seen when the first frame came before the word to keep them. Once in a stream.
-            if lock.withLock({ begun }) { finish() }
+            if lock.withLock({ self.begun }) { finish() }
             // Here, where frames are handed in, so that it does not happen between two.
             let kept =
                 VTSessionSetProperty(session, key: kVTCompressionPropertyKey_EnableLTR, value: kCFBooleanTrue) == noErr
-            let begun = lock.withLock {
+            let hadBegun = lock.withLock {
                 keeping = kept ? .yes : .cannot
                 return self.begun
             }
@@ -131,7 +131,7 @@ public final class H264Encoder: @unchecked Sendable {
             // asked to: until then a viewer could only be mended from the last keyframe,
             // however old. One keyframe now, once in a stream, and every frame after it
             // is one that can be built on. Before the first frame, that one is it.
-            if kept && begun { forceKeyframe = true }
+            if kept && hadBegun { forceKeyframe = true }
         }
         lock.withLock { begun = true }
         let (decoded, canBuild, canMend) = lock.withLock {
