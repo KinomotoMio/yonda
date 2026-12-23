@@ -1,5 +1,7 @@
 //! Getting the Yonda app to run on this machine, so that a person hears about a call.
 
+use std::path::{Path, PathBuf};
+
 /// Opens the app behind whatever the person is doing, or leaves it alone if it is open.
 /// The copy this command came in is the one opened, because another may be of a version that
 /// does not know about calls. `false` where there is no app to open.
@@ -28,9 +30,12 @@ pub fn wake() -> bool {
 }
 
 /// `Yonda.app`, when this program is `Yonda.app/Contents/Helpers/yonda`.
-#[cfg(target_os = "macos")]
-fn enclosing_app() -> Option<std::path::PathBuf> {
-    let program = std::env::current_exe().ok()?.canonicalize().ok()?;
+pub(crate) fn enclosing_app() -> Option<PathBuf> {
+    bundle_of(&std::env::current_exe().ok()?.canonicalize().ok()?)
+}
+
+/// The app that `program` is in, two folders down: `Yonda.app/Contents/MacOS/Yonda`.
+pub(crate) fn bundle_of(program: &Path) -> Option<PathBuf> {
     let app = program.ancestors().nth(3)?;
     app.extension()
         .is_some_and(|extension| extension == "app")

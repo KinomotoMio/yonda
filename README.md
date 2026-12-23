@@ -218,6 +218,7 @@ for what you pointed at, and a picture. When it asks about the page again, the q
 changes in the same window.
 
 - The agent needs `yonda` on its `PATH`. See [Terminal workflows](#terminal-workflows).
+- If no call reaches you, tell the agent to run `yonda doctor`.
 - Codex runs commands in a sandbox that may neither write to `~/.yonda` nor open an app.
   Add the full path of that directory to `writable_roots` under
   `[sandbox_workspace_write]` in Codex's `config.toml`, and leave Yonda open.
@@ -250,6 +251,7 @@ Replace the placeholders before running these commands.
 | `yonda call <page> "<question>" --task "<words>"` | For an agent: ask the person to try a page, saying what it was asked to do, and wait for the answer. |
 | `yonda calls` | List the calls of the last week. Add a number to read one and its answer. |
 | `yonda hook` | For an agent's own hooks: tells it of calls, and reminds it to make one when you are away. `yonda hook --help` says how to add it. |
+| `yonda doctor` | Say what does not work on this Mac and what to do about it. For programs there are `--json` and an [exit status](docs/platforms.md#installation-and-diagnostics). |
 | `yonda up <host>` | Mirror project ports on the client. Keep it running to follow new servers and reconnect after interruptions. Press Control-C to stop. |
 | `yonda drop <host> <file>` | Copy a file into `~/.yonda/drops` on the host and put the remote path on the client clipboard. Add `--no-copy` to print it only. |
 | `yonda windows <host>` | List windows and displays available to the viewer. |
@@ -279,6 +281,10 @@ offers a direct QUIC connection over UDP for video, input and feedback. The
 certificate and token travel over SSH. If UDP is blocked or SSH uses a jump
 host or proxy command, the session stays on SSH. Set `YONDA_DIRECT=off` in
 either process's environment to keep all traffic on SSH.
+
+Begin with `yonda doctor` on the Mac where something does not work, while Yonda is open
+there. It says what is wrong and what to do about it, and changes nothing. If it is an agent
+that cannot call you, have the agent run it: it may have another `PATH`, or a sandbox.
 
 | Symptom | What to check |
 |---|---|

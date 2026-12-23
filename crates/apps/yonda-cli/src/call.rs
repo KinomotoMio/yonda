@@ -41,6 +41,8 @@ Options
   yonda calls <number> [--wait]     One call and its answer; --wait, --at-most, --json as above
   yonda calls <number> --withdraw   Take the question back
 
+If the person hears nothing, `yonda doctor` says what is in the way.
+
 Exit status
   0  the person answered; read what they said
   3  the person set the call aside without an answer

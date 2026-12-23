@@ -34,6 +34,36 @@ pub fn state_directory() -> PathBuf {
     }
 }
 
+/// Whether this process was started from another machine.
+pub fn is_over_ssh() -> bool {
+    std::env::var_os("SSH_CONNECTION").is_some()
+}
+
+/// The 27 of macOS 27.3. `None` on another system.
+pub(crate) fn macos_version() -> Option<u32> {
+    #[cfg(target_os = "macos")]
+    {
+        let mut buffer = [0u8; 32];
+        let mut size = buffer.len();
+        // SAFETY: `buffer` and `size` describe a writable buffer of exactly that size.
+        let status = unsafe {
+            libc::sysctlbyname(
+                c"kern.osproductversion".as_ptr(),
+                buffer.as_mut_ptr().cast(),
+                &mut size,
+                std::ptr::null_mut(),
+                0,
+            )
+        };
+        let text = std::str::from_utf8(&buffer).ok().filter(|_| status == 0)?;
+        text.split(['.', '\0']).next()?.parse().ok()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        None
+    }
+}
+
 /// `at` as the clock on the wall here shows it, or in UTC if the system will not say.
 pub fn local(at: SystemTime) -> Moment {
     let seconds = yonda_client::drop::seconds(at);
@@ -150,6 +180,12 @@ mod tests {
     #[test]
     fn the_system_says_where_its_own_ports_begin() {
         assert!(ephemeral_start() > 1024);
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn the_version_of_macos_is_a_number_yonda_runs_on() {
+        assert!(macos_version().is_some_and(|version| (11..200).contains(&version)));
     }
 
     #[test]

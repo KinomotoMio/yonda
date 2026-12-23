@@ -23,8 +23,8 @@ yonda hook — for the hooks of a coding agent: Claude Code and Codex.
   Otherwise the hook says nothing.
 
 To set it up, add this to the hooks of the agent, keeping the ones there are. For Claude Code
-that is ~/.claude/settings.json, for Codex ~/.codex/hooks.json; Codex then wants it trusted,
-with /hooks.
+that is ~/.claude/settings.json, for Codex ~/.codex/hooks.json, or the same file in the
+directory that CLAUDE_CONFIG_DIR or CODEX_HOME names. Codex then wants it trusted, with /hooks.
 
   {
     \"hooks\": {
@@ -33,7 +33,7 @@ with /hooks.
     }
   }
 
-The agent needs `yonda` on its PATH.";
+The agent needs `yonda` on its PATH. `yonda doctor`, run by the agent, says whether it finds it.";
 
 const INTRODUCTION: &str = "\
 `yonda call <page> \"<question>\"` asks the person to try a page you serve on this machine and prints what they say; it \

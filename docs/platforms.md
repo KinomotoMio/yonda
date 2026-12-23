@@ -289,11 +289,20 @@ menu text. Keep inspection read-only, without downloads, prompts or launching
 installed programs. Leave unmanaged paths alone. The installer has no such
 status command today.
 
-Runtime diagnostics would check the remote helper, sharing service and
-permissions separately. For example, failure to find the helper over SSH
-does not prove that the remote app is absent. The CLI and native UI can
-present the same finding with different controls. A port-only host should
-be able to pass the checks for a dev server with window sharing turned off.
+What works at the moment is another question, and `yonda doctor` answers it
+for the machine it runs on: which `yonda` the PATH leads to, whether a call can
+be saved, whether the agents' hooks find the command, whether the app is open,
+and what macOS allows it. The app writes the last down itself
+([what carries it](architecture.md#what-yonda-does-and-what-carries-each-thing)),
+because macOS answers a command for its terminal. The command only looks.
+What it could not see it reports as not checked, never as fine. With `--json`
+each finding has a `check`, a `state` and a `fact` that stay the same from
+version to version, and the exit status is 0 when nothing is wrong, 1 when
+something is, 2 for wrong usage and 3 when something could not be checked.
+Window sharing that is switched off is not a fault: pages and calls do without.
+
+A native view could present the same findings with controls of its own. There
+is none today.
 
 ### Proposed session diagnostics
 

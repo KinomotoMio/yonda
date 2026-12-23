@@ -4,7 +4,7 @@ use yonda_host::away::Presence;
 
 /// `None` where there is no telling: another system than macOS, so far.
 pub fn here() -> Option<Presence> {
-    let elsewhere = std::env::var_os("SSH_CONNECTION").is_some();
+    let elsewhere = crate::system::is_over_ssh();
     #[cfg(target_os = "macos")]
     {
         let idle = macos::idle();

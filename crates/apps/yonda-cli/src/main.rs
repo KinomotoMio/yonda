@@ -1,4 +1,5 @@
 mod call;
+mod doctor;
 mod hook;
 mod host;
 mod record_commands;
@@ -53,6 +54,8 @@ On either:
                                  them: what it would have decided, told the same
       --output <file>            Save what it decided, as a record
       --every <seconds>          How long a row covers (default 10)
+  yonda doctor [--json]         Say what does not work here, and what to do about it. It only
+                                 looks. `yonda doctor --help` lists the exit statuses
   yonda strategies [--json]     The ways there are to pace a stream: what each does, when to
                                  choose it, where it comes from and what can be set on it
 
@@ -296,6 +299,17 @@ fn run(tokens: &[String]) -> Result<(), UsageError> {
             } else {
                 hook::run();
             }
+        }
+        "doctor" => {
+            let args = Arguments::parse(rest, &["--json", "--help", "-h"], &[])?;
+            if args.has("--help") || args.has("-h") {
+                say(doctor::HELP);
+                return Ok(());
+            }
+            if let Some(extra) = args.positionals.first() {
+                return Err(UsageError(format!("unexpected argument {extra}")));
+            }
+            doctor::run(args.has("--json"));
         }
         "strategies" => {
             let args = Arguments::parse(rest, &["--json"], &[])?;

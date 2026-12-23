@@ -48,6 +48,12 @@ pub fn executable(pid: pid_t) -> Executable {
     }
 }
 
+/// Whether the process is this user's. Another who is logged in has their own Yonda.
+pub fn is_own(pid: pid_t) -> bool {
+    // SAFETY: takes nothing and returns a number.
+    information(pid).is_some_and(|info| info.pbi_uid == unsafe { libc::getuid() })
+}
+
 /// When the process was started, in seconds since 1970. `None` if the system will not say.
 pub fn started_at(pid: pid_t) -> Option<u64> {
     information(pid).map(|info| info.pbi_start_tvsec)
@@ -95,6 +101,7 @@ mod tests {
         let program = std::env::current_exe().unwrap().canonicalize().unwrap();
         assert_eq!(process_name(own), program.file_name().unwrap().to_string_lossy());
         assert_eq!(executable(own), Executable::At(program));
+        assert!(is_own(own) && !is_own(1));
         let now = std::time::UNIX_EPOCH.elapsed().unwrap().as_secs();
         let started = started_at(own).unwrap();
         assert!(

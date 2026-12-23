@@ -1591,6 +1591,7 @@ name = "yonda-unix"
 version = "0.1.0"
 dependencies = [
  "libc",
+ "serde_json",
  "yonda-client",
  "yonda-direct",
  "yonda-host",
