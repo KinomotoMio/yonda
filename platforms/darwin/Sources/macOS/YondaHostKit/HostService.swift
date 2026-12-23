@@ -76,6 +76,8 @@ public final class HostService {
         server = nil
         socketPath = nil
         isSharing = false
+        // Not wanted any more, so that it once failed is no news either.
+        problem = nil
         stayAwake()
     }
 

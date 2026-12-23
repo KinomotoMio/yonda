@@ -30,4 +30,18 @@ import YondaHostKit
         second.stop()
         #expect(!FileManager.default.fileExists(atPath: path))
     }
+
+    @Test func switchedOffItNoLongerSaysWhyItFailed() {
+        let path = "/tmp/yonda-test-\(UUID().uuidString).sock"
+        let first = HostService(source: .testPattern, socketPath: path)
+        let second = HostService(source: .testPattern, socketPath: path)
+        defer { first.stop() }
+
+        first.start()
+        second.start()
+        #expect(second.problem != nil)
+        second.stop()
+        #expect(second.problem == nil)
+        #expect(first.isSharing)
+    }
 }
