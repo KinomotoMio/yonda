@@ -25,6 +25,15 @@ impl Connection {
         self.heard = Some(now);
     }
 
+    /// Something else came from the client. From one that gives signs of life that is as good
+    /// as one, and may come seconds before the next. One that never gave any may be silent for
+    /// as long as it likes, and this must not change that.
+    pub fn heard_otherwise(&mut self, now: Instant) {
+        if self.heard.is_some() {
+            self.heard(now);
+        }
+    }
+
     /// Nothing more can come from it. One of version 0.2.0 begins with that.
     pub fn ended(&mut self) {
         self.has_ended = true;
@@ -69,6 +78,25 @@ mod tests {
         old.ended();
         assert!(old.is_there(start + Duration::from_secs(24 * 60 * 60)));
         assert_eq!(old.gone_in(start), None);
+    }
+
+    #[test]
+    fn whatever_a_client_that_gives_signs_says_brings_it_back() {
+        let start = Instant::now();
+        let after = |seconds| start + Duration::from_secs(seconds);
+        let mut connection = Connection::default();
+        connection.heard(start);
+        assert!(!connection.is_there(after(31)));
+        connection.heard_otherwise(after(31));
+        assert!(connection.is_there(after(32)));
+        assert!(!connection.is_there(after(61)));
+
+        let mut old = Connection::default();
+        old.heard_otherwise(start);
+        assert!(
+            old.is_there(after(24 * 60 * 60)),
+            "it is never expected to say anything"
+        );
     }
 
     #[test]

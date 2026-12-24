@@ -441,7 +441,8 @@ when it hears the client. The host says in its greeting that it listens. Version
 and is sent nothing. A client of that version says nothing, and counts while the command runs.
 
 The window channel has the same rule for whether a window is looked at. There the sign is a
-message of its own (`here`), which version 0.2.0 skips like any it does not know.
+message of its own (`here`), which version 0.2.0 skips like any it does not know. Anything else
+such a client says counts as well, so a person who is back after a silence counts at once.
 
 ## A call, from an agent to the person
 

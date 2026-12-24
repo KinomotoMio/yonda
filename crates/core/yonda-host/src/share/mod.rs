@@ -837,6 +837,8 @@ impl Session {
     }
 
     fn handle(&self, message: ClientMessage) {
+        // Before it is its turn, which opening a window can take for seconds.
+        self.connection.lock().unwrap().heard_otherwise(Instant::now());
         let _turn = self.turn.lock().unwrap();
         let (provider, outbox, current) = (&self.provider, &self.outbox, &self.current);
         match message {

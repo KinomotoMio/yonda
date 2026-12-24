@@ -1290,14 +1290,12 @@ fn opening_a_window_after_one_went_away_stops_only_the_old_one() {
     assert_eq!(client.video().timestamp_us, 1, "and the new one goes on");
 }
 
-#[test]
-fn a_window_that_takes_long_to_open_is_waited_for_by_nobody_else() {
-    let provider = Arc::new(FakeProvider::default());
-    *provider.starting_takes.lock().unwrap() = Duration::from_secs(1);
-    // Asked of the session itself: with a window opening, the pulse has nothing else to do.
-    let (sender, _outgoing) = channel();
+/// A session with nothing around it that would do anything by itself. What it has to say goes
+/// nowhere.
+fn session(provider: &Arc<FakeProvider>) -> (Session, Receiver<Outgoing>) {
+    let (sender, outgoing) = channel();
     let session = Session {
-        provider: Arc::clone(&provider) as Arc<dyn WindowProvider>,
+        provider: Arc::clone(provider) as Arc<dyn WindowProvider>,
         outbox: Arc::new(Outbox {
             queue: Mutex::new(Some(sender)),
             queued_frames: Arc::default(),
@@ -1316,6 +1314,54 @@ fn a_window_that_takes_long_to_open_is_waited_for_by_nobody_else() {
         copying: Arc::default(),
         held: Mutex::default(),
     };
+    (session, outgoing)
+}
+
+/// Longer than a client that gives signs of life may be silent.
+const LONG: Duration = Duration::from_secs(31);
+
+#[test]
+fn a_person_who_is_back_counts_before_the_next_sign_of_life() {
+    let (session, _outgoing) = session(&Arc::default());
+    session.handle(ClientMessage::Open {
+        window: 1,
+        options: CaptureOptions::default(),
+    });
+    session.handle(ClientMessage::Here);
+    let falls_silent = || {
+        let long_ago = Instant::now().checked_sub(LONG).unwrap();
+        session.connection.lock().unwrap().heard(long_ago);
+        assert!(!session.is_streaming(Instant::now()));
+    };
+    falls_silent();
+    session.handle(ClientMessage::Rest { resting: false });
+    assert!(session.is_streaming(Instant::now()), "the lid is open");
+    falls_silent();
+    session.handle(key(0x04, true));
+    assert!(session.is_streaming(Instant::now()), "and somebody types");
+    // It is there, and says itself that nobody looks.
+    falls_silent();
+    session.handle(ClientMessage::Rest { resting: true });
+    assert!(!session.is_streaming(Instant::now()));
+}
+
+#[test]
+fn a_client_that_never_gave_a_sign_may_be_silent_for_long() {
+    let (session, _outgoing) = session(&Arc::default());
+    session.handle(ClientMessage::Open {
+        window: 1,
+        options: CaptureOptions::default(),
+    });
+    session.handle(key(0x04, true));
+    assert!(session.is_streaming(Instant::now() + LONG));
+}
+
+#[test]
+fn a_window_that_takes_long_to_open_is_waited_for_by_nobody_else() {
+    let provider = Arc::new(FakeProvider::default());
+    *provider.starting_takes.lock().unwrap() = Duration::from_secs(1);
+    // Asked of the session itself: with a window opening, the pulse has nothing else to do.
+    let (session, _outgoing) = session(&provider);
     std::thread::scope(|scope| {
         scope.spawn(|| {
             session.handle(ClientMessage::Open {
