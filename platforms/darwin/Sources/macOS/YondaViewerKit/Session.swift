@@ -39,8 +39,13 @@ public final class Session {
     private var windowsHostname: String?
     /// Why there are no windows to choose from, on a host that is otherwise connected.
     public var windowsProblem: String? {
-        first.phase == .idle && !windowsOutage.isOn ? first.connectionFailure?.message ?? String(localized: "Its windows are not connected.") : nil
+        guard first.phase == .idle, !windowsOutage.isOn else { return nil }
+        // The host is there, so that it cannot be reached would not be true.
+        guard windowsObstacle?.cause != .other else { return String(localized: "Its windows are not connected.") }
+        return windowsObstacle?.words ?? first.connectionFailure?.message ?? String(localized: "Its windows are not connected.")
     }
+    /// What more there is to say of that.
+    var windowsObstacle: Obstacle? { first.connectionFailure.flatMap(obstacle(_:)) }
     /// The dev server whose page is shown, in the place of a window.
     public private(set) var shownServer: UInt16?
     /// The window that was shown in the main one when the connection was lost.
@@ -70,7 +75,7 @@ public final class Session {
     @ObservationIgnored var serving: ([DevServer]?) -> Void = { _ in }
     public internal(set) var problem: String? {
         get {
-            if case .failed(let failure) = servers.state { return first.problem ?? failure.said }
+            if case .failed = servers.state { return first.notice ?? obstacle?.words }
             return first.problem
         }
         set { first.problem = newValue }

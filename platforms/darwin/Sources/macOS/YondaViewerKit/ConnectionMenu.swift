@@ -29,7 +29,7 @@ public struct ConnectionMenu: View {
         case .idle:
             EmptyView()
         case .connecting:
-            Text("Connecting to \(session.hostLabel)…")
+            Text(verbatim: session.unreachedNote?.words ?? session.connectingWords)
             Button("Stop Connecting") { session.disconnect() }
         case .connected:
             running

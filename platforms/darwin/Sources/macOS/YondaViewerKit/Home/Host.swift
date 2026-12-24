@@ -16,7 +16,7 @@ struct HostPages: View {
             EmptyView()
         } note: {
             if case .failed(let failure) = session.servers.state {
-                Text("What is running cannot be listed: \(failure.said)")
+                Text("What is running cannot be listed: \(failure.said.isEmpty ? session.obstacle?.words ?? "" : failure.said)")
             } else if let running = session.servers.running {
                 if running.isEmpty { Text("A page an agent serves on \(session.hostLabel) appears here.") }
             } else {
@@ -38,7 +38,11 @@ struct HostWindows: View {
     }
 
     var body: some View {
-        if let problem = session.windowsProblem {
+        if let obstacle = session.windowsObstacle, obstacle.cause != .other, session.windowsProblem != nil {
+            ObstacleRow(obstacle: obstacle, tryAgain: session.retryWindows, isOnGlass: false)
+                .disabled(session.servers.outage.isOn)
+                .frame(maxWidth: 560, alignment: .leading)
+        } else if let problem = session.windowsProblem {
             HStack(spacing: 12) {
                 Text(problem).foregroundStyle(.secondary).textSelection(.enabled)
                 Button("Try Again", action: session.retryWindows).buttonStyle(.glass).disabled(session.servers.outage.isOn)
@@ -104,16 +108,7 @@ struct HostLine: View {
     var body: some View {
         GlassEffectContainer(spacing: 10) {
             VStack(spacing: 10) {
-                if !isConnecting, !session.servers.outage.isMissed, let problem = session.problem {
-                    Text(problem)
-                        .font(.callout)
-                        .textSelection(.enabled)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.horizontal, 18)
-                        .padding(.vertical, 11)
-                        .glassEffect(.regular, in: .rect(cornerRadius: 22))
-                        .glassEffectID("problem", in: glass)
-                }
+                if !session.servers.outage.isMissed { inTheWay }
                 HStack(spacing: 10) {
                     if session.servers.outage.isMissed { unreached } else if isConnecting { connecting } else if isWriting { writing } else { resting }
                 }
@@ -124,6 +119,32 @@ struct HostLine: View {
         .animation(.smooth(duration: 0.35), value: isWriting)
         .animation(.smooth(duration: 0.35), value: session.phase)
         .animation(.smooth(duration: 0.35), value: session.problem)
+        .animation(.smooth(duration: 0.35), value: session.unreached)
+        .onChange(of: failed?.cause == .noSuchName, initial: true) { _, isUnknown in
+            // The name is what is to be changed.
+            if isUnknown { (isWriting, focused) = (true, true) }
+        }
+    }
+
+    /// Why there is no connection, when none is being made.
+    private var failed: Obstacle? { isConnecting ? nil : session.obstacle }
+
+    @ViewBuilder private var inTheWay: some View {
+        if let obstacle = failed {
+            note { ObstacleRow(obstacle: obstacle, tryAgain: session.connect) }
+        } else if let obstacle = session.unreachedNote {
+            note { ObstacleRow(obstacle: obstacle) }
+        } else if !isConnecting, let problem = session.problem {
+            note { Text(problem).font(.callout).textSelection(.enabled).fixedSize(horizontal: false, vertical: true) }
+        }
+    }
+
+    private func note(@ViewBuilder _ content: () -> some View) -> some View {
+        content()
+            .padding(.horizontal, 18)
+            .padding(.vertical, 11)
+            .glassEffect(.regular, in: .rect(cornerRadius: 22))
+            .glassEffectID("problem", in: glass)
     }
 
     @ViewBuilder private var resting: some View {
@@ -157,7 +178,7 @@ struct HostLine: View {
     }
 
     @ViewBuilder private var connecting: some View {
-        underWay(Text("Connecting to \(session.hostLabel)…"))
+        underWay(Text(verbatim: session.connectingWords)).help(session.unreached?.said ?? "")
         round("Cancel", "xmark", id: "close") { session.disconnect() }
     }
 

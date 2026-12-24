@@ -342,9 +342,9 @@ It tries the way there as the app does, and hands on what the other Mac says of 
 
 | Symptom | What to check |
 |---|---|
-| The viewer cannot connect | Run `yonda doctor <host>`, or repeat the noninteractive SSH check in [Connect](#connect). Use the same host account that started sharing. |
+| The viewer cannot connect | It says what is in the way and offers the next step: **Try Again**, or **Show How** with a command for Terminal. **Details** has what `ssh` said. A Mac that you connected to before is tried again by itself until it answers. For more, run `yonda doctor <host>`, or repeat the noninteractive SSH check in [Connect](#connect). Use the same host account that started sharing. |
 | The helper is missing or outdated | SSH checks the remote `PATH`, `~/.local/bin`, `/opt/homebrew/bin` and `/usr/local/bin` before the helpers in `/Applications/Yonda.app` and `~/Applications/Yonda.app`. An older standalone CLI can take precedence. |
-| No picture or input | Check the two host permissions and reopen the sharing app. |
+| No picture or input | The viewer says which of the two permissions is missing on the host. Allow it there and reopen the sharing app. |
 | Video stalls | Try automatic viewing settings. Review a [stream record](docs/streaming.md#the-record) before attaching it to an issue. |
 
 Records omit screen contents and window titles. **Keep raw logs private.**

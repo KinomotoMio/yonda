@@ -205,7 +205,8 @@ func flush(_ listener: Listener) async {
         listener.opened(window: 4, width: 1280, height: 960, codec: "h264")
         listener.failed(message: "Yonda is not allowed to control this Mac yet.", code: "noControl")
         await flush(listener)
-        #expect(session.problem != nil && session.first.openWindow == 4)
+        #expect(session.problem == "Yonda on studio may not click or type yet. Allow it there, under Accessibility.")
+        #expect(session.first.openWindow == 4)
         session.dismissProblem()
         listener.failed(message: "Yonda is not allowed to control this Mac yet.", code: "noControl")
         await flush(listener)
@@ -224,7 +225,8 @@ func flush(_ listener: Listener) async {
         // This is why it is not opened.
         listener.failed(message: "Yonda is not allowed to see this Mac's screen yet.", code: "noScreen")
         await flush(listener)
-        #expect(session.problem != nil && session.first.opening == nil)
+        #expect(session.problem == "Yonda on studio may not see its screen yet. Allow it there, under Screen Recording.")
+        #expect(session.first.opening == nil)
         session.disconnect()
     }
 

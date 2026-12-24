@@ -21,7 +21,7 @@ final class RemoteWindow {
     var notice: String?
     /// Why nothing comes, or what went wrong with what does.
     var problem: String? {
-        get { reason ?? connectionFailure?.message ?? notice }
+        get { reason ?? connectionFailure.map { session.obstacle($0)?.words ?? $0.message } ?? notice }
         set {
             connectionFailure = nil
             reason = nil
@@ -343,14 +343,15 @@ final class RemoteWindow {
     }
 
     func failed(message: String, code: String?) {
+        let words = code.flatMap(Obstacle.cause(of:)).map { session.obstacle($0).words } ?? message
         // A permission that is missing there is met with every click, and with each new list of the
         // windows. It is said once for each window that is opened.
         if let code, opening == nil || code == "noControl", !isLost {
             guard told.insert(code).inserted else { return }
-            if code == "noControl" { return problem = message }
+            if code == "noControl" { return problem = words }
         }
         viewer = nextViewerState(state: viewer, event: .stopOpening)
-        problem = message
+        problem = words
         if isLost {
             giveUp()
             session.bringBack()
