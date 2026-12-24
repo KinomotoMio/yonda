@@ -64,5 +64,10 @@ final class ServerPages {
         return page
     }
 
+    /// Closes those of these ports, which are kept also while they are not shown.
+    func letGo(_ ports: [UInt16]) async {
+        for port in ports { await pages[port]?.letGo() }
+    }
+
     func forget() { pages = [:] }
 }

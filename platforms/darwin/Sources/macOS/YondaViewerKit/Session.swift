@@ -89,6 +89,11 @@ public final class Session {
     /// Files on their way there, one lot at a time, or there and not pasted yet.
     private(set) var bringing: Bringing?
 
+    /// What is done to the servers and windows there.
+    let managing = Deeds()
+    /// The window that was closed there from here, whose picture ends with it.
+    @ObservationIgnored private var closedThere: UInt32?
+
     @ObservationIgnored let video = VideoView()
     @ObservationIgnored let unseen: Unseen
     @ObservationIgnored let clipboard: SharedClipboard
@@ -167,6 +172,15 @@ public final class Session {
             if let self, pictureSize != nil { pictureEdge = edge }
         }
         servers.onConnected = { [weak self] in self?.serversConnected() }
+        servers.onServing = { [weak self] in self?.managing.serving($0) }
+        managing.name = { [weak self] in self?.hostLabel ?? "" }
+        managing.stop = { [servers] in try await servers.stop($0, forced: $1) }
+        managing.act = { [weak self] window, act, sure in
+            guard let connection = self?.connection else { throw Deeds.NotReached() }
+            try connection.act(window: window.id, app: Deeds.application(of: window), what: act.rawValue, sure: sure)
+        }
+        managing.shown = { [weak self] in self?.selection }
+        managing.open = { [weak self] in self?.follow($0) }
         silenceWatch = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.listenForSilence() }
         settingsWatch = NotificationCenter.default.addObserver(
             forName: UserDefaults.didChangeNotification, object: UserDefaults.standard, queue: .main
@@ -213,6 +227,7 @@ public final class Session {
 
     public func connect() {
         interrupted = nil
+        managing.forget()
         guard let listener = beginConnection() else { return }
         servers.connect(host: host, sshArgs: sshArgs, remoteYonda: remoteYonda)
         connectWindows(listener)
@@ -303,6 +318,7 @@ public final class Session {
         interrupted = nil
         sought = nil
         shownServer = nil
+        managing.forget()
         servers.disconnect(andWait: andWait)
         disconnectWindows()
     }
@@ -323,6 +339,7 @@ public final class Session {
 
     func listed(_ windows: [WindowInfo]) {
         self.windows = windows
+        managing.listed(windows)
         if let sought {
             self.sought = nil
             interrupted = nil
@@ -378,6 +395,8 @@ public final class Session {
         bringing = nil
         undelivered = nil
         windows = []
+        closedThere = nil
+        managing.forgetWindows()
         clearPicture()
     }
 
@@ -401,6 +420,20 @@ public final class Session {
         seeks += 1
         sought = window
         if viewer.phase == .idle { retryWindows() } else { refresh() }
+    }
+
+    /// Shows a window that something was said about, in place of whatever is shown.
+    private func follow(_ window: WindowInfo) {
+        seeks += 1
+        open(window.id)
+    }
+
+    /// What came of closing a window there or quitting its application. The picture of one that
+    /// is gone has nothing more to show.
+    func acted(window: UInt32, what: String, came: ActCame, message: String?) {
+        guard managing.answered(window: window, what: what, came: came, message: message) else { return }
+        closedThere = openWindow
+        closeWindow()
     }
 
     /// The application whose window there the person is working in.
@@ -429,6 +462,7 @@ public final class Session {
 
     func opened(window: UInt32, size: CGSize) {
         viewer = nextViewerState(state: viewer, event: .opened(window: window))
+        closedThere = nil
         pictureSize = size
         if let window = openWindowInfo, window.width > 0 {
             // Points, as the host's system draws them: a window's corners, and those of the
@@ -449,9 +483,12 @@ public final class Session {
     }
 
     func closed(reason: String) {
+        // It may end before the other Mac says that the window is closed.
+        let isWanted = openWindow != nil && openWindow == closedThere || openWindowInfo.map { managing.act(on: $0) != nil } ?? false
+        closedThere = nil
         viewer = nextViewerState(state: viewer, event: .closed)
         clearPicture()
-        if reason != "closed" { problem = String(localized: "The window’s stream ended: \(reason)") }
+        if reason != "closed", !isWanted { problem = String(localized: "The window’s stream ended: \(reason)") }
         refresh()
     }
 

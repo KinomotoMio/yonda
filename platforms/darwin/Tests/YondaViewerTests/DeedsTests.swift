@@ -1,0 +1,397 @@
+import AppKit
+import Network
+import Synchronization
+import Testing
+import YondaCore
+import YondaSupport
+@testable import YondaViewerKit
+
+/// Its page keeps a connection open for as long as it is there, as that of a dev server does.
+private final class HoldingServer: Sendable {
+    private let listener: NWListener
+    private let held = Mutex<(opened: Int, closed: Int)>((0, 0))
+    var opened: Int { held.withLock { $0.opened } }
+    var closed: Int { held.withLock { $0.closed } }
+    var address: URL { URL(string: "http://127.0.0.1:\(listener.port!.rawValue)/")! }
+
+    init() async throws {
+        let parameters = NWParameters.tcp
+        parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
+        listener = try NWListener(using: parameters)
+        listener.newConnectionHandler = { [weak self] connection in
+            connection.start(queue: .global())
+            connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { data, _, _, _ in
+                let isEvents = data.map { String(decoding: $0, as: UTF8.self).hasPrefix("GET /events") } ?? false
+                guard isEvents else {
+                    let page = "<body>page<script>new EventSource('/events')</script>"
+                    let head = "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: \(page.utf8.count)\r\nConnection: close\r\n\r\n"
+                    return connection.send(content: Data((head + page).utf8), completion: .contentProcessed { _ in connection.cancel() })
+                }
+                self?.held.withLock { $0.opened += 1 }
+                let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\ndata: 1\n\n"
+                connection.send(content: Data(head.utf8), completion: .idempotent)
+                // Nothing more comes, so this returns once the other side has closed it.
+                connection.receive(minimumIncompleteLength: 1, maximumLength: 1) { _, _, _, _ in
+                    self?.held.withLock { $0.closed += 1 }
+                    connection.cancel()
+                }
+            }
+        }
+        let ready = Mutex(false)
+        listener.stateUpdateHandler = { state in if state == .ready { ready.withLock { $0 = true } } }
+        listener.start(queue: .global())
+        for _ in 0..<200 where !ready.withLock({ $0 }) { try await Task.sleep(for: .milliseconds(10)) }
+        try #require(ready.withLock { $0 })
+    }
+
+    deinit { listener.cancel() }
+}
+
+@MainActor
+@Suite struct DeedsTests {
+    private static func server(_ port: UInt16, pid: Int32, started: UInt64? = 1, along: [UInt16] = [], agent: String? = nil) -> DevServer {
+        DevServer(project: "shop", process: "node", port: port, localPort: port, pid: pid, started: started, agent: agent, along: along)
+    }
+    private static func window(_ id: UInt32, _ app: String = "Editor", kind: WindowKind = .window, deeds: [String] = ["close", "quit"]) -> WindowInfo {
+        WindowInfo(id: id, title: "a", app: app, bundle: "test.\(app)", width: 64, height: 48, kind: kind, deeds: deeds)
+    }
+
+    private func until(at place: SourceLocation = #_sourceLocation, _ done: () -> Bool) async throws {
+        for _ in 0..<400 where !done() { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(done(), sourceLocation: place)
+    }
+
+    /// Stands in for the Mac that stops servers, and answers when it is told to.
+    @MainActor private final class Host {
+        var asked: [(port: UInt16, pid: Int32, forced: Bool)] = []
+        var letGo: [[UInt16]] = []
+        private var answers: [UInt16: CheckedContinuation<Stopped, Error>] = [:]
+
+        func managed(_ running: [DevServer]) -> Deeds {
+            let deeds = Deeds()
+            deeds.name = { "studio" }
+            deeds.letGo = { [weak self] ports in self?.goes(ports) }
+            deeds.stop = { [weak self] server, forced in try await self!.stop(server, forced) }
+            deeds.serving(running)
+            return deeds
+        }
+        private func goes(_ ports: [UInt16]) {
+            #expect(asked.count == letGo.count, "a page is let go of before its server is told to stop")
+            letGo.append(ports)
+        }
+        private func stop(_ server: DevServer, _ forced: Bool) async throws -> Stopped {
+            asked.append((server.port, server.pid, forced))
+            return try await withCheckedThrowingContinuation { answers[server.port] = $0 }
+        }
+        func say(_ came: Came, _ port: UInt16, also: [UInt16] = []) {
+            answers.removeValue(forKey: port)?.resume(returning: Stopped(port: port, came: came, also: also))
+        }
+        func breakOff(_ port: UInt16) { answers.removeValue(forKey: port)?.resume(throwing: YondaError.Failed(message: "gone")) }
+    }
+
+    // MARK: Stopping
+
+    @Test func stoppingAsksFirstAndShowsThatItGoesOnUntilTheListIsNew() async throws {
+        let (host, server) = (Host(), Self.server(5173, pid: 7, along: [5174]))
+        let deeds = host.managed([server])
+        deeds.askToStop(server)
+        #expect(deeds.question == .stop(server, forced: false))
+        deeds.answer()
+        #expect(deeds.question == nil && host.asked.isEmpty && !deeds.isStopping(server))
+
+        deeds.askToStop(server)
+        deeds.confirm(try #require(deeds.question))
+        #expect(deeds.isStopping(server) && deeds.isStopping(Self.server(5174, pid: 7)), "it is one process")
+        try await until { host.asked.count == 1 }
+        #expect(host.letGo == [[5173, 5174]])
+        deeds.askToStop(server)
+        #expect(deeds.question == nil)
+
+        host.say(.closed, 5173)
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(deeds.isStopping(server), "the list is still the old one")
+        #expect(deeds.said == nil)
+        // It was started again, by the person or an agent.
+        let next = Self.server(5173, pid: 9)
+        deeds.serving([next])
+        #expect(!deeds.isStopping(next) && !deeds.isStopping(server))
+    }
+
+    @Test func theProcessThatWasSeenIsStoppedAndNotTheOneInItsPlace() async throws {
+        let (host, seen) = (Host(), Self.server(5173, pid: 7))
+        let deeds = host.managed([seen])
+        deeds.askToStop(seen)
+        deeds.serving([Self.server(5173, pid: 8)])
+        deeds.confirm(try #require(deeds.question))
+        try await until { host.asked.count == 1 }
+        #expect(host.asked[0].pid == 7)
+        host.say(.other, 5173)
+        try await until { deeds.said != nil }
+        #expect(deeds.said?.words == "Something else is served there now. Nothing was stopped.")
+        #expect(!deeds.isStopping(seen))
+    }
+
+    @Test func twoThatAreStoppedAtOnceDoNotMix() async throws {
+        let (host, one, two) = (Host(), Self.server(1, pid: 1), Self.server(2, pid: 2))
+        let deeds = host.managed([one, two])
+        deeds.confirm(.stop(one, forced: false))
+        deeds.confirm(.stop(two, forced: false))
+        try await until { host.asked.count == 2 }
+        host.say(.agent, 2)
+        try await until { !deeds.isStopping(two) }
+        #expect(deeds.isStopping(one))
+        #expect(deeds.said?.words == "An agent is at work inside it. It was left running.")
+        host.breakOff(1)
+        try await until { !deeds.isStopping(one) }
+        #expect(deeds.said?.words == "Whether it stopped is not known yet. The list will show it.")
+    }
+
+    @Test func oneThatHasNotStoppedCanBeForcedAfterAnotherQuestion() async throws {
+        let (host, server) = (Host(), Self.server(5173, pid: 7))
+        let deeds = host.managed([server])
+        deeds.confirm(.stop(server, forced: false))
+        try await until { host.asked.count == 1 }
+        host.say(.still, 5173)
+        try await until { deeds.said != nil }
+        #expect(deeds.said?.words == "It has not stopped yet." && deeds.said?.offer == .force(server))
+        deeds.take(.force(server))
+        #expect(deeds.said == nil && deeds.question == .stop(server, forced: true))
+        #expect(deeds.question?.words(on: "studio") == "What it has not saved is lost.")
+        deeds.confirm(try #require(deeds.question))
+        try await until { host.asked.count == 2 }
+        #expect(host.asked[1].forced)
+        // It ended by itself meanwhile, and force had nothing left to do.
+        host.say(.gone, 5173)
+        try await until { deeds.said != nil }
+        #expect(deeds.said?.words == "Nothing is served on port 5173 any more.")
+        #expect(deeds.said?.offer == nil)
+    }
+
+    @Test func thereIsNoForcingOnceThePortIsClosed() async throws {
+        let (host, server) = (Host(), Self.server(5173, pid: 7))
+        let deeds = host.managed([server])
+        deeds.confirm(.stop(server, forced: false))
+        try await until { host.asked.count == 1 }
+        deeds.serving([])
+        host.say(.still, 5173)
+        try await until { deeds.said != nil }
+        #expect(deeds.said?.offer == nil)
+        #expect(deeds.said?.words == "Port 5173 is closed. What started the server is still running and may start it again.")
+
+        // Or it closes while the button is there.
+        deeds.serving([server])
+        deeds.confirm(.stop(server, forced: false))
+        try await until { host.asked.count == 2 }
+        host.say(.still, 5173)
+        try await until { deeds.said?.offer != nil }
+        deeds.serving([])
+        #expect(deeds.said == nil)
+    }
+
+    @Test func eachOutcomeIsSaidPlainly() {
+        let server = Self.server(5173, pid: 7)
+        func said(_ came: Came, also: [UInt16] = [], forced: Bool = false) -> String? {
+            Deeds.said(of: Stopped(port: 5173, came: came, also: also), server, forced: forced, isListed: true, on: "studio")?.words
+        }
+        #expect(said(.closed) == nil && said(.gone) == nil, "the card leaves")
+        #expect(said(.closed, also: [5174]) == "Stopped. What was started with it ended too: 5174.")
+        #expect(said(.again) == "It was started again. Something on studio keeps it running.")
+        #expect(said(.again, also: [5174]) == "It was started again. Something on studio keeps it running. What was started with it ended too: 5174.")
+        #expect(said(.refused) == "Yonda does not stop this one.")
+        #expect(said(.unknown) == "Whether it stopped is not known yet. The list will show it.")
+        #expect(Deeds.said(of: Stopped(port: 5173, came: .still, also: []), server, forced: true, isListed: true, on: "")?.offer == nil)
+    }
+
+    @Test func theQuestionSaysWhatElseGoesWithIt() {
+        let question = Deeds.Question.stop(Self.server(5173, pid: 7, along: [5174], agent: "Codex"), forced: false)
+        #expect(question.title(on: "studio") == "Stop “shop” on studio?")
+        #expect(question.words(on: "studio") == """
+            Port 5173 closes. To have it back, start it on studio or ask your agent.
+            It also serves 5174.
+            Codex started it and may start it again.
+            """)
+    }
+
+    @Test func whatIsAnsweredAfterThePersonHasLeftIsNotSaid() async throws {
+        let (host, server) = (Host(), Self.server(5173, pid: 7))
+        let deeds = host.managed([server])
+        deeds.confirm(.stop(server, forced: false))
+        try await until { host.asked.count == 1 }
+        deeds.forget()
+        #expect(!deeds.isStopping(server))
+        host.say(.still, 5173)
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(deeds.said == nil)
+    }
+
+    @Test func aPageThatIsLetGoOfHoldsNoConnectionAndCanBeOpenedAgain() async throws {
+        let server = try await HoldingServer()
+        let page = LivePage()
+        let pages = ServerPages { page }
+        _ = pages.page(at: 5173)
+        page.show(server.address)
+        try await until { server.opened == 1 && page.arrivals == 1 }
+        #expect(server.closed == 0)
+        await pages.letGo([5173, 5174])
+        try await until { server.closed == 1 }
+        #expect(await page.still() == nil, "an empty page is not how it looked")
+        page.show(server.address)
+        try await until { server.opened == 2 }
+        await page.letGo()
+    }
+
+    // MARK: Closing and quitting
+
+    private func connected(_ windows: [WindowInfo]) async throws -> (Session, TestConnection, Listener) {
+        let session = Session(
+            arguments: Arguments(["--host", "studio"]), servers: HostServers(), clipboard: SharedClipboard(pasteboard: .withUniqueName()), player: TestPlayer())
+        let listener = try #require(session.beginConnection())
+        let connection = TestConnection()
+        session.finishConnection(.success(connection), for: listener)
+        listener.connected(hostname: "studio")
+        listener.windows(windows: windows)
+        await flush(listener)
+        return (session, connection, listener)
+    }
+
+    @Test func closingAsksOnlyWhereAnAgentIsAtWork() async throws {
+        let window = Self.window(4)
+        let (session, connection, listener) = try await connected([window])
+        let deeds = session.managing
+        deeds.close(window)
+        #expect(connection.recorded.acts == [.init(window: 4, app: "test.Editor", what: "close", sure: false)])
+        #expect(deeds.act(on: window) == .close && deeds.acts(on: window).isEmpty)
+        deeds.close(window)
+        #expect(connection.recorded.acts.count == 1, "one at a time")
+        listener.acted(window: 4, what: "close", came: .agent, message: "Claude Code, Codex")
+        await flush(listener)
+        #expect(deeds.act(on: window) == nil && deeds.said == nil)
+        let question = try #require(deeds.question)
+        #expect(question == .close(window, agents: ["Claude Code", "Codex"]))
+        #expect(question.words(on: "studio") == "Claude Code and Codex are at work in Editor and may be in this window.")
+        deeds.confirm(question)
+        #expect(connection.recorded.acts.last == .init(window: 4, app: "test.Editor", what: "close", sure: true))
+        listener.acted(window: 4, what: "close", came: .done, message: nil)
+        await flush(listener)
+        #expect(deeds.act(on: window) == .close, "the list is still the old one")
+        listener.windows(windows: [])
+        await flush(listener)
+        #expect(deeds.act(on: window) == nil && deeds.said == nil)
+        session.disconnect()
+    }
+
+    @Test func quittingAlwaysAsksAndGoesForAllWindowsOfTheApplication() async throws {
+        let (one, two, other) = (Self.window(4), Self.window(5), Self.window(6, "Notes"))
+        let (session, connection, listener) = try await connected([one, two, other])
+        let deeds = session.managing
+        deeds.askToQuit(one)
+        #expect(connection.recorded.acts.isEmpty)
+        deeds.confirm(try #require(deeds.question))
+        #expect(connection.recorded.acts == [.init(window: 4, app: "test.Editor", what: "quit", sure: true)])
+        #expect(deeds.act(on: two) == .quit && deeds.act(on: other) == nil)
+        listener.acted(window: 4, what: "quit", came: .stays, message: "The application has no Quit in its menu.")
+        await flush(listener)
+        #expect(deeds.said?.words == "Editor did not quit. The application has no Quit in its menu.")
+        #expect(deeds.act(on: two) == nil)
+        session.disconnect()
+        #expect(deeds.said == nil || deeds.said?.offer == nil)
+    }
+
+    @Test func whatIsAskedThereIsShownOrIsInViewAlready() async throws {
+        let (one, two) = (Self.window(4), Self.window(5, "Notes"))
+        let (session, connection, listener) = try await connected([one, two, Self.window(9, "Desktop", kind: .display)])
+        let deeds = session.managing
+        deeds.close(one)
+        listener.acted(window: 4, what: "close", came: .asks, message: nil)
+        await flush(listener)
+        #expect(deeds.said?.words == "Editor asks something first." && deeds.said?.offer == .show(one))
+        deeds.take(.show(one))
+        #expect(connection.recorded.opened == [4] && session.seeks == 1 && deeds.said == nil)
+        for shown in [UInt32(4), 9] {
+            listener.opened(window: shown, width: 64, height: 48, codec: "h264")
+            await flush(listener)
+            deeds.close(one)
+            listener.acted(window: 4, what: "close", came: .asks, message: nil)
+            await flush(listener)
+            #expect(deeds.said != nil && deeds.said?.offer == nil)
+        }
+        deeds.close(two)
+        listener.acted(window: 5, what: "close", came: .elsewhere, message: nil)
+        await flush(listener)
+        #expect(deeds.said?.offer == .open(two))
+        listener.windows(windows: [one])
+        await flush(listener)
+        #expect(deeds.said == nil, "it is gone")
+        session.disconnect()
+    }
+
+    /// The picture may end before or after the other Mac says that the window is closed.
+    @Test(arguments: [true, false]) func closingTheWindowThatIsShownLeadsHomeWithoutAProblem(endsFirst: Bool) async throws {
+        let window = Self.window(4)
+        let (session, _, listener) = try await connected([window])
+        listener.opened(window: 4, width: 64, height: 48, codec: "h264")
+        await flush(listener)
+        session.managing.close(window)
+        if endsFirst { listener.closed(reason: "the window was closed") }
+        listener.acted(window: 4, what: "close", came: .done, message: nil)
+        listener.windows(windows: [])
+        if !endsFirst { listener.closed(reason: "the window was closed") }
+        await flush(listener)
+        #expect(session.openWindow == nil && session.problem == nil && session.managing.said == nil)
+        // One that ends by itself is still told of.
+        listener.windows(windows: [window])
+        listener.opened(window: 4, width: 64, height: 48, codec: "h264")
+        listener.closed(reason: "the window was closed")
+        await flush(listener)
+        #expect(session.problem != nil)
+        session.disconnect()
+    }
+
+    @Test func anotherWindowStaysInViewWhenOneIsClosed() async throws {
+        let (one, two) = (Self.window(4), Self.window(5))
+        let (session, connection, listener) = try await connected([one, two])
+        listener.opened(window: 5, width: 64, height: 48, codec: "h264")
+        await flush(listener)
+        session.managing.close(one)
+        listener.acted(window: 4, what: "close", came: .done, message: nil)
+        await flush(listener)
+        #expect(session.openWindow == 5 && connection.recorded.closes == 0)
+        session.disconnect()
+    }
+
+    @Test func eachIsWaitedForFromWhenItIsItsTurn() async throws {
+        let (one, two) = (Self.window(4), Self.window(5, "Notes"))
+        let (session, _, listener) = try await connected([one, two])
+        let deeds = session.managing
+        deeds.patience = 0.5
+        deeds.close(one)
+        deeds.close(two)
+        try await until { deeds.act(on: one) == nil }
+        #expect(deeds.act(on: two) == .close)
+        #expect(deeds.said?.words == "This window is still open.")
+        // Too late, and about something that is over.
+        listener.acted(window: 4, what: "close", came: .stays, message: "late")
+        await flush(listener)
+        #expect(deeds.said?.words == "This window is still open.")
+        try await until { deeds.act(on: two) == nil }
+        session.disconnect()
+    }
+
+    @Test func aQuestionDoesNotTakeThePlaceOfAnother() async throws {
+        let (one, two) = (Self.window(4), Self.window(5, "Notes"))
+        let (session, _, listener) = try await connected([one, two])
+        let deeds = session.managing
+        deeds.close(one)
+        deeds.askToQuit(two)
+        listener.acted(window: 4, what: "close", came: .agent, message: "Codex")
+        await flush(listener)
+        #expect(deeds.question == .quit(two))
+        deeds.answer()
+        try await until { deeds.question == .close(one, agents: ["Codex"]) }
+        // With the connection the window is out of reach.
+        listener.disconnected(failure: ConnectionFailure(kind: .transport, message: "gone"))
+        await flush(listener)
+        #expect(deeds.question == nil)
+        session.disconnect()
+    }
+}

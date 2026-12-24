@@ -231,3 +231,34 @@
 "Connect to a Mac to see what is running there." = "连上一台 Mac，看看那边在跑什么。";
 "Connect to Another Mac" = "连接另一台 Mac";
 "name or user@address, as for ssh" = "名字或用户@地址，和 ssh 一样填";
+
+/* Stopping a server, closing a window, quitting an application */
+"Stop" = "停止";
+"Force Stop" = "强制停止";
+"Stop “%@” on %@?" = "停止 %2$@ 上的“%1$@”？";
+"Port %@ closes. To have it back, start it on %@ or ask your agent." = "端口 %1$@ 会关闭。需要时在 %2$@ 上重新启动，或让 Agent 启动。";
+"%@ started it and may start it again." = "它是 %@ 启动的，之后可能会再次启动。";
+"It also serves %@." = "它还在使用端口 %@。";
+"What it has not saved is lost." = "它还没保存的内容会丢失。";
+"Stopped." = "已停止。";
+"%@ What was started with it ended too: %@." = "%1$@一起启动的也结束了：%2$@。";
+"It was started again. Something on %@ keeps it running." = "它又启动了，%@ 上有程序在让它保持运行。";
+"It has not stopped yet." = "它还没有停下来。";
+"Port %@ is closed. What started the server is still running and may start it again." = "端口 %@ 已经关闭。启动它的程序还在运行，可能会再次启动它。";
+"Nothing is served on port %@ any more." = "端口 %@ 上已经没有服务了。";
+"An agent is at work inside it. It was left running." = "里面有 Agent 正在工作，没有停止它。";
+"Something else is served there now. Nothing was stopped." = "那里现在是另一个服务，没有停止任何东西。";
+"Yonda does not stop this one." = "Yonda 不会停止这个服务。";
+"Whether it stopped is not known yet. The list will show it." = "还不知道它停了没有，稍后看列表。";
+"Close" = "关闭";
+"Close this window of %@?" = "关闭 %@ 的这个窗口？";
+"An agent" = "有 Agent";
+"%@ is at work in %@ and may be in this window." = "%1$@ 正在 %2$@ 里工作，可能就在这个窗口里。";
+"%@ are at work in %@ and may be in this window." = "%1$@ 正在 %2$@ 里工作，可能就在这个窗口里。";
+"Quit" = "退出";
+"Quit %@ on %@?" = "退出 %2$@ 上的 %1$@？";
+"Its windows close, and what runs in them ends." = "它的窗口会关闭，里面运行的程序也会结束。";
+"%@ asks something first." = "%@ 需要你先回答一个问题。";
+"This window is still open." = "这个窗口还开着。";
+"%@ did not quit." = "%@ 没有退出。";
+"It is on another desktop there. Open it, then close it." = "它在那台 Mac 的另一个桌面上，先打开再关闭。";

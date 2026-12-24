@@ -178,12 +178,25 @@ final class ServersHere {
     /// Nil until it has been looked at, which may find nothing.
     private(set) var running: [DevServer]?
     @ObservationIgnored private let list: @Sendable () -> [DevServer]
+    /// What is done to them.
+    let managing = Deeds()
 
-    init(list: @escaping @Sendable () -> [DevServer] = { serversHere() }) { self.list = list }
+    typealias Stop = @Sendable (DevServer, _ forced: Bool) throws -> Stopped
+
+    init(
+        list: @escaping @Sendable () -> [DevServer] = { serversHere() },
+        stop: @escaping Stop = { try stopServerHere(port: $0.port, pid: $0.pid, started: $0.started ?? 0, forced: $1) }
+    ) {
+        self.list = list
+        managing.name = { String(localized: "this Mac") }
+        managing.stop = { server, forced in try await HostServers.waiting { try stop(server, forced) } }
+        managing.look = { [weak self] in await self?.look() }
+    }
 
     func look() async {
         let list = list
         let found = await Task.detached { list() }.value
         if found != running { running = found }
+        managing.serving(found)
     }
 }

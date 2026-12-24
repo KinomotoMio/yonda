@@ -18,6 +18,13 @@ final class TestConnection: WindowConnectionProtocol {
         var rests = [Bool]()
         var hears = [Bool]()
         var turns = 0
+        var acts = [Act]()
+    }
+    struct Act: Equatable {
+        var window: UInt32
+        var app: String
+        var what: String
+        var sure: Bool
     }
     let calls = Mutex(Calls())
     var recorded: Calls { calls.withLock { $0 } }
@@ -29,7 +36,9 @@ final class TestConnection: WindowConnectionProtocol {
             $0.opened.append(window)
         }
     }
-    func act(window: UInt32, app: String, what: String, sure: Bool) {}
+    func act(window: UInt32, app: String, what: String, sure: Bool) {
+        calls.withLock { $0.acts.append(Act(window: window, app: app, what: what, sure: sure)) }
+    }
     func closeWindow() { calls.withLock { $0.closes += 1 } }
     func input(event: InputEvent) { calls.withLock { $0.input.append(event) } }
     func shown(timestampUs: UInt64) {}

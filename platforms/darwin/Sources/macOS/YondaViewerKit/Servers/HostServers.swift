@@ -19,7 +19,11 @@ public final class HostServers {
     private(set) var state = State.off
     private(set) var hostname: String?
     /// Nil until the host has said what is running, which may be nothing.
-    public private(set) var running: [DevServer]?
+    public private(set) var running: [DevServer]? {
+        didSet { onServing?(running) }
+    }
+    /// Told what is running each time the host says it, or nil once that is not known.
+    @ObservationIgnored var onServing: (([DevServer]?) -> Void)?
     /// Called when the host has answered, at first and each time again.
     @ObservationIgnored var onConnected: (() -> Void)?
     /// Told what agents on the host ask, whenever that changes.
@@ -97,6 +101,20 @@ public final class HostServers {
             throw YondaError.Failed(message: String(localized: "The other Mac cannot be reached right now."))
         }
         try await Task.detached { try mirror.putOff(number: number, seconds: seconds) }.value
+    }
+
+    /// Stops a server of the host, the very process that was seen. Takes up to about seven
+    /// seconds. Any other error than `NotReached` leaves open what came of it.
+    func stop(_ server: DevServer, forced: Bool) async throws -> Stopped {
+        guard let mirror, state == .connected, let started = server.started else { throw Deeds.NotReached() }
+        return try await Self.waiting { try mirror.stopServer(port: server.port, pid: server.pid, started: started, forced: forced) }
+    }
+
+    /// Waits for what blocks, on a thread that nothing else needs.
+    static func waiting<Value: Sendable>(for work: @escaping @Sendable () throws -> Value) async throws -> Value {
+        try await withCheckedThrowingContinuation { done in
+            DispatchQueue.global(qos: .userInitiated).async { done.resume(with: Result(catching: work)) }
+        }
     }
 
     fileprivate func connected(hostname: String?) {
