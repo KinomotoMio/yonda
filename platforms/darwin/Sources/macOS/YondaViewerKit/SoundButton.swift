@@ -4,6 +4,7 @@ import SwiftUI
 /// symbol alone says which: it is on as a rule, and what is always lit says nothing.
 struct SoundButton: View {
     let session: Session
+    let window: RemoteWindow
 
     var body: some View {
         Toggle(isOn: Binding { isOn } set: { session.play(sound: $0) }) {
@@ -21,10 +22,10 @@ struct SoundButton: View {
     }
 
     private var problem: String? {
-        if case .impossible(let reason) = session.sound { reason } else { nil }
+        if case .impossible(let reason) = window.sound { reason } else { nil }
     }
 
-    private var isOn: Bool { session.sound == .on }
+    private var isOn: Bool { window.sound == .on }
 
     private var help: String {
         if let problem { return String(localized: "The sound of \(session.hostLabel) cannot be heard: \(problem)") }

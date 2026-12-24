@@ -24,11 +24,12 @@ struct PicturePickers: View {
 /// Below it is what can be done with the window that is shown.
 struct PictureMenu: View {
     let session: Session
+    let window: RemoteWindow
 
     var body: some View {
         Menu("More Actions", systemImage: "ellipsis") {
             PicturePickers().pickerStyle(.inline)
-            if let window = session.openWindowInfo, !session.managing.acts(on: window).isEmpty {
+            if let window = self.window.openWindowInfo, !session.managing.acts(on: window).isEmpty {
                 Divider()
                 WindowEntries(window: window, managing: session.managing, place: session.hostLabel)
             }

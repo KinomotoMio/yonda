@@ -25,6 +25,8 @@ struct ViewerView<Accessory: View>: View {
         self.accessory = accessory()
     }
 
+    private var window: RemoteWindow { session.first }
+
     /// Puts a page into a window of its own, or brings that forward if it has one.
     private func open(apart page: PageKey) {
         shown.turnOut(page)
@@ -37,7 +39,7 @@ struct ViewerView<Accessory: View>: View {
             .onGeometryChange(for: CGSize.self) { $0.size } action: {
                 width = $0.width
                 // About the room a window opened next will have.
-                if !isPicture { session.pictureArea(is: $0) }
+                if !isPicture { window.pictureArea(is: $0) }
             }
             .navigationTitle(title)
             .navigationSubtitle(subtitle)
@@ -45,7 +47,7 @@ struct ViewerView<Accessory: View>: View {
             .nothingBehindToolbar()
             .toolbar { toolbar }
             // A page has the top of the window to itself, with its own bar on it.
-            .background { WindowAppearance(isDark: isPicture ? session.pictureEdge?.isDark : nil) }
+            .background { WindowAppearance(isDark: isPicture ? window.pictureEdge?.isDark : nil) }
             .overlay(alignment: .top) {
                 // A page has them above what it says itself.
                 if !isPage { SessionNotes(shown: shown, isOverPicture: isPicture).padding(.top, 12) }
@@ -68,7 +70,7 @@ struct ViewerView<Accessory: View>: View {
             // The connection stays: an agent there may call at any time.
             .onDisappear {
                 if let page = shown.front { shown.pages.page(of: page).stopRecording() }
-                session.closeWindow()
+                window.closeWindow()
             }
     }
 
@@ -77,7 +79,7 @@ struct ViewerView<Accessory: View>: View {
             ServerPage(key: page, shown: shown, notes: SessionNotes(shown: shown), leave: shown.leave, turnOut: { open(apart: page) })
                 .id(page)
         } else if isPicture {
-            RemotePicture(session: session, showTextBar: showTextBar)
+            RemotePicture(window: window, showTextBar: showTextBar)
         } else {
             Home(session: session, calls: calls, shown: shown, openApart: open(apart:))
                 .transition(.opacity)
@@ -85,12 +87,12 @@ struct ViewerView<Accessory: View>: View {
     }
 
     private var isPage: Bool { shown.front != nil }
-    private var isPicture: Bool { !isPage && (session.openWindow != nil || session.opening != nil) }
+    private var isPicture: Bool { !isPage && (window.openWindow != nil || window.opening != nil) }
     private var isHome: Bool { !isPage && !isPicture }
 
     private var title: String {
         if let page = shown.front { return shown.title(of: page) }
-        guard let window = session.shownWindowInfo else { return "Yonda" }
+        guard let window = window.shownWindowInfo else { return "Yonda" }
         // The whole screen is that Mac; which of its displays it is comes second.
         return window.kind == .display ? session.hostLabel : window.title
     }
@@ -100,7 +102,7 @@ struct ViewerView<Accessory: View>: View {
         return switch session.phase {
         case .idle, .connecting: ""
         case .connected:
-            switch session.shownWindowInfo {
+            switch window.shownWindowInfo {
             case let display? where display.kind == .display: display.title
             case let window?: String(localized: "\(window.app) on \(session.hostLabel)")
             case nil: session.hostLabel
@@ -128,20 +130,20 @@ struct ViewerView<Accessory: View>: View {
         // Without the toolbar's own glass: the toolbar gives an item its final size at once,
         // so glass that is to grow smoothly has to be the readout's own.
         ToolbarItem {
-            StreamReadout(stats: session.stats, size: session.pictureSize, silent: session.silentSeconds, pinned: $showStats)
+            StreamReadout(stats: window.stats, size: window.pictureSize, silent: window.silentSeconds, pinned: $showStats)
         }
         .sharedBackgroundVisibility(.hidden)
-        .hidden(session.openWindow == nil)
+        .hidden(window.openWindow == nil)
 
         ToolbarItemGroup {
-            if session.openWindow != nil {
-                PictureMenu(session: session)
-                if session.sound != .unknown { SoundButton(session: session) }
+            if window.openWindow != nil {
+                PictureMenu(session: session, window: window)
+                if window.sound != .unknown { SoundButton(session: session, window: window) }
                 Toggle("Text Bar", systemImage: "keyboard", isOn: $showTextBar)
                     .help("Show the bar for sending text typed on this Mac")
             }
         }
-        .hidden(session.openWindow == nil)
+        .hidden(window.openWindow == nil)
 
         ToolbarSpacer(.fixed)
 
@@ -176,7 +178,7 @@ struct SessionNotes: View {
             }
             if place == .main { ofTheConnection }
         }
-        .animation(.snappy, value: session.bringing)
+        .animation(.snappy, value: session.first.bringing)
         .animation(.snappy, value: session.problem)
         .animation(.snappy, value: said)
         .animation(.snappy, value: actInView)
@@ -187,12 +189,12 @@ struct SessionNotes: View {
             ActNote(act: act)
                 .transition(.move(edge: .top).combined(with: .opacity))
         }
-        if session.phase == .connected, let problem = session.notice {
+        if session.phase == .connected, let problem = session.first.notice {
             ProblemBanner(text: problem, dismiss: session.dismissProblem)
                 .transition(.move(edge: .top).combined(with: .opacity))
         }
         // What is there can be pasted only into a window.
-        if let bringing = session.bringing, !bringing.isThere || isOverPicture {
+        if let bringing = session.first.bringing, !bringing.isThere || isOverPicture {
             BringingNote(bringing: bringing, host: session.hostLabel)
                 .transition(.move(edge: .top).combined(with: .opacity))
         }
@@ -209,7 +211,7 @@ struct SessionNotes: View {
     var said: [Deeds.Said] { isInUse ? [session.managing, here].compactMap(\.said) : [] }
 
     /// Of the window whose picture this is over.
-    private var actInView: Deeds.Act? { isOverPicture ? session.shownWindowInfo.flatMap(session.managing.act(on:)) : nil }
+    private var actInView: Deeds.Act? { isOverPicture ? session.first.shownWindowInfo.flatMap(session.managing.act(on:)) : nil }
 }
 
 private struct ProblemBanner: View {

@@ -38,21 +38,21 @@ import YondaSupport
         session = Session(
             arguments: Arguments(["--host", "studio"]), servers: HostServers(), clipboard: SharedClipboard(pasteboard: pasteboard),
             player: TestPlayer())
-        session.copyFiles = { [copying] host, _, files in
+        session.first.copyFiles = { [copying] host, _, files in
             #expect(host == "studio")
             return try copying.copy(files)
         }
-        listener = try #require(session.beginConnection())
-        session.finishConnection(.success(connection), for: listener)
+        listener = try #require(session.first.beginConnection())
+        session.first.finishConnection(.success(connection), for: listener)
         // Never ordered in: nothing of it is seen.
         window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 64, height: 48), styleMask: .titled, backing: .buffered, defer: true)
         window.isReleasedWhenClosed = false
-        window.contentView = session.video
+        window.contentView = session.first.video
         listener.connected(hostname: "studio")
         listener.windows(windows: picture)
         listener.opened(window: 4, width: 64, height: 48, codec: "h264")
         await flush(listener)
-        window.makeFirstResponder(session.video)
+        window.makeFirstResponder(session.first.video)
     }
 
     isolated deinit {
@@ -79,13 +79,13 @@ import YondaSupport
         let event = NSEvent.keyEvent(
             with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: window.windowNumber, context: nil,
             characters: letter, charactersIgnoringModifiers: letter, isARepeat: false, keyCode: code)!
-        return session.video.performKeyEquivalent(with: event)
+        return session.first.video.performKeyEquivalent(with: event)
     }
 
     /// The copy arrives, and what follows from that has happened.
     private func arrive() async throws {
         copying.arrives()
-        try await until { session.bringing?.isThere != false }
+        try await until { session.first.bringing?.isThere != false }
     }
 
     private func until(_ isSo: () -> Bool) async throws {
@@ -105,24 +105,24 @@ import YondaSupport
     @Test func droppedFilesAreCopiedThenPasted() async throws {
         let files = try [file("a.png"), file("b.log")]
         let drag = Drag(files, on: pasteboard)
-        #expect(session.video.draggingEntered(drag) == .copy)
-        #expect(session.video.performDragOperation(drag))
-        #expect(session.bringing == Bringing(files))
+        #expect(session.first.video.draggingEntered(drag) == .copy)
+        #expect(session.first.video.performDragOperation(drag))
+        #expect(session.first.bringing == Bringing(files))
         // One lot at a time, and nothing is sent before it is there.
-        #expect(session.video.draggingEntered(drag) == [])
-        #expect(!session.video.performDragOperation(drag))
+        #expect(session.first.video.draggingEntered(drag) == [])
+        #expect(!session.first.video.performDragOperation(drag))
         #expect(input.isEmpty)
         try await arrive()
         #expect(input == [clipboard("/there/a.png", "/there/b.log")] + pasted)
         #expect(copying.asked.withLock { $0 } == [files.map(\.path)])
-        #expect(session.bringing == nil && session.problem == nil)
-        #expect(session.video.draggingEntered(drag) == .copy)
+        #expect(session.first.bringing == nil && session.problem == nil)
+        #expect(session.first.video.draggingEntered(drag) == .copy)
     }
 
     @Test func whatWasCopiedHereIsStillPastedAfterADrop() async throws {
         pasteboard.clearContents()
         pasteboard.setString("words", forType: .string)
-        session.bring(files: [try file("a")])
+        session.first.bring(files: [try file("a")])
         try await arrive()
         press(9, "v")
         #expect(input.dropFirst(3).first == .clipboard(clipboard: Clipboard(text: "words", png: nil)))
@@ -142,7 +142,7 @@ import YondaSupport
         // With another key held it is another command, which carries no files.
         copyHere([try file("b")])
         press(9, "v", [.command, .option])
-        #expect(session.bringing == nil)
+        #expect(session.first.bringing == nil)
     }
 
     @Test func otherFilesPastedMeanwhileAreRefusedWithAWord() async throws {
@@ -162,37 +162,37 @@ import YondaSupport
     }
 
     @Test func nothingIsPastedIntoTheMiddleOfTyping() async throws {
-        session.bring(files: [try file("a.png")])
-        session.video.send?(.key(usage: 4, down: true, modifiers: 0))
+        session.first.bring(files: [try file("a.png")])
+        session.first.video.send?(.key(usage: 4, down: true, modifiers: 0))
         pasteboard.clearContents()
         pasteboard.setString("older by now", forType: .string)
         try await arrive()
         #expect(input.dropFirst() == [clipboard("/there/a.png")])
-        #expect(session.bringing?.isThere == true)
-        #expect(session.bringing?.words(host: "studio") == "a.png is on studio. Press ⌘V to paste it.")
+        #expect(session.first.bringing?.isThere == true)
+        #expect(session.first.bringing?.words(host: "studio") == "a.png is on studio. Press ⌘V to paste it.")
         press(9, "v")
         #expect(input.dropFirst(2) == pasted[...], "as it says, that pastes the file")
-        #expect(session.bringing == nil)
+        #expect(session.first.bringing == nil)
     }
 
     /// The line is gone, and with it what it said about the next paste.
     @Test func whatWasCopiedHereMeanwhileIsPastedOnceTheLineIsGone() async throws {
-        session.saysThere = 0.05
-        session.bring(files: [try file("a")])
-        session.video.send?(.text(text: "x"))
+        session.first.saysThere = 0.05
+        session.first.bring(files: [try file("a")])
+        session.first.video.send?(.text(text: "x"))
         pasteboard.clearContents()
         pasteboard.setString("a sentence", forType: .string)
         try await arrive()
-        try await until { session.bringing == nil }
+        try await until { session.first.bringing == nil }
         press(9, "v")
         #expect(input.dropFirst(2).first == .clipboard(clipboard: Clipboard(text: "a sentence", png: nil)))
 
         // Files from here that were not pasted are still what was copied here last.
         copyHere([try file("b")])
         press(9, "v")
-        session.video.send?(.text(text: "x"))
+        session.first.video.send?(.text(text: "x"))
         try await arrive()
-        try await until { session.bringing == nil }
+        try await until { session.first.bringing == nil }
         let before = input.count
         press(9, "v")
         #expect(input.dropFirst(before) == pasted[...])
@@ -200,32 +200,32 @@ import YondaSupport
     }
 
     @Test func switchingToAnotherAppMeanwhileIsNotTyping() async throws {
-        session.bring(files: [try file("a")])
-        for down in [true, false] { session.video.send?(.key(usage: 0xE3, down: down, modifiers: 0)) }
-        session.video.send?(.pointerMove(x: 0, y: 0))
+        session.first.bring(files: [try file("a")])
+        for down in [true, false] { session.first.video.send?(.key(usage: 0xE3, down: down, modifiers: 0)) }
+        session.first.video.send?(.pointerMove(x: 0, y: 0))
         try await arrive()
         #expect(input.suffix(3) == ([clipboard("/there/a")] + pasted)[...])
     }
 
     @Test func filesWaitForAWindowIfNoneIsOpenWhenTheyArrive() async throws {
-        session.bring(files: [try file("a")])
+        session.first.bring(files: [try file("a")])
         listener.closed(reason: "closed")
         await flush(listener)
         copying.arrives()
-        try await until { session.bringing == nil }
+        try await until { session.first.bringing == nil }
         #expect(input.isEmpty)
-        #expect(session.video.draggingEntered(Drag([try file("b")], on: pasteboard)) == [], "there is nothing to drop on")
+        #expect(session.first.video.draggingEntered(Drag([try file("b")], on: pasteboard)) == [], "there is nothing to drop on")
         listener.opened(window: 5, width: 64, height: 48, codec: "h264")
         await flush(listener)
         #expect(input == [clipboard("/there/a")])
-        #expect(session.bringing?.isThere == true)
+        #expect(session.first.bringing?.isThere == true)
     }
 
     @Test func filesDoNotArriveInAnotherConnection() async throws {
-        session.bring(files: [try file("a")])
+        session.first.bring(files: [try file("a")])
         listener.disconnected(failure: ConnectionFailure(kind: .transport, message: "gone"))
         await flush(listener)
-        #expect(session.bringing == nil)
+        #expect(session.first.bringing == nil)
         copying.arrives()
         try await Task.sleep(for: .milliseconds(100))
         #expect(input.isEmpty)
@@ -237,16 +237,16 @@ import YondaSupport
         copyHere([try file("a")])
         press(9, "v")
         copying.arrives()
-        try await until { session.bringing == nil }
+        try await until { session.first.bringing == nil }
         #expect(session.problem == "no room")
         #expect(input.isEmpty)
         press(9, "v")
-        #expect(session.bringing != nil)
+        #expect(session.first.bringing != nil)
         copying.arrives()
     }
 
     @Test func foldersAndWhatIsTooMuchAreRefused() throws {
-        session.bring(files: [try file("a"), folder])
+        session.first.bring(files: [try file("a"), folder])
         #expect(session.problem == "Folders cannot be copied yet. Choose files.")
         let link = folder.appending(path: "link")
         try FileManager.default.createSymbolicLink(at: link, withDestinationURL: folder)
@@ -256,9 +256,9 @@ import YondaSupport
         #expect(Bringing.refusal(of: many) == "Those are too many files to copy at once. Choose up to 100.")
         let half = Bringing.most / 2
         #expect(Bringing.refusal(of: [try file("b", bytes: half), try file("c", bytes: half)]) == nil)
-        session.bring(files: [try file("b", bytes: half), try file("c", bytes: half + 1)])
+        session.first.bring(files: [try file("b", bytes: half), try file("c", bytes: half + 1)])
         #expect(session.problem == "That is too large to drop here. Use yonda drop in a terminal.")
-        #expect(session.bringing == nil)
+        #expect(session.first.bringing == nil)
         #expect(copying.asked.withLock { $0.isEmpty })
     }
 

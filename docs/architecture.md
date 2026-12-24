@@ -167,7 +167,12 @@ Both viewer entry points supply a session, and what is
 [shown](../platforms/darwin/Sources/macOS/YondaViewerKit/Servers/Shown.swift), to the same
 [window and commands](../platforms/darwin/Sources/macOS/YondaViewerKit/ViewerWindow.swift).
 The [session](../platforms/darwin/Sources/macOS/YondaViewerKit/Session.swift)
-owns the connection and the state shown in the window. Its
+is one host: what runs there, which windows it has, the shared clipboard, and what is done to
+them. A [remote window](../platforms/darwin/Sources/macOS/YondaViewerKit/RemoteWindow.swift) is
+what is shown of one of them, and owns its connection, picture, sound and input. The session has
+one, for the main window. That one's connection also brings the list of windows and whether the
+host is locked, and carries what is closed or quit there. When it ends, those and what the host
+was given of the clipboard are forgotten. Its
 [listener](../platforms/darwin/Sources/macOS/YondaViewerKit/Listener.swift)
 serializes incoming events, decodes frames off the main thread and hands
 updates to the main thread. The app delegates decide when to quit.

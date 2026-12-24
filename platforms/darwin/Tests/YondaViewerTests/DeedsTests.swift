@@ -264,12 +264,12 @@ private final class HoldingServer: Sendable {
         session.managing.confirm(.quit(one, agents: nil))
         listener.acted(window: 4, what: "quit", came: .done, message: nil)
         await flush(listener)
-        #expect(session.openWindow == 5 && connection.recorded.closes == 0)
+        #expect(session.first.openWindow == 5 && connection.recorded.closes == 0)
         // Or it was the same one, whose windows are all gone. The list may come first.
         listener.windows(windows: [])
         listener.closed(reason: "the window was closed")
         await flush(listener)
-        #expect(session.openWindow == nil && session.problem == nil)
+        #expect(session.first.openWindow == nil && session.problem == nil)
         session.disconnect()
     }
 
@@ -330,9 +330,9 @@ private final class HoldingServer: Sendable {
     private func connected(_ windows: [WindowInfo]) async throws -> (Session, TestConnection, Listener) {
         let session = Session(
             arguments: Arguments(["--host", "studio"]), servers: HostServers(), clipboard: SharedClipboard(pasteboard: .withUniqueName()), player: TestPlayer())
-        let listener = try #require(session.beginConnection())
+        let listener = try #require(session.first.beginConnection())
         let connection = TestConnection()
-        session.finishConnection(.success(connection), for: listener)
+        session.first.finishConnection(.success(connection), for: listener)
         listener.connected(hostname: "studio")
         listener.windows(windows: windows)
         await flush(listener)
@@ -461,7 +461,7 @@ private final class HoldingServer: Sendable {
         listener.windows(windows: [])
         if !endsFirst { listener.closed(reason: "the window was closed") }
         await flush(listener)
-        #expect(session.openWindow == nil && session.problem == nil && session.managing.said == nil)
+        #expect(session.first.openWindow == nil && session.problem == nil && session.managing.said == nil)
         // One that ends by itself is still told of.
         listener.windows(windows: [window])
         listener.opened(window: 4, width: 64, height: 48, codec: "h264")
@@ -479,7 +479,7 @@ private final class HoldingServer: Sendable {
         session.managing.close(one)
         listener.acted(window: 4, what: "close", came: .done, message: nil)
         await flush(listener)
-        #expect(session.openWindow == 5 && connection.recorded.closes == 0)
+        #expect(session.first.openWindow == 5 && connection.recorded.closes == 0)
         session.disconnect()
     }
 
@@ -549,13 +549,13 @@ private final class HoldingServer: Sendable {
         listener.opened(window: 4, width: 64, height: 48, codec: "h264")
         await flush(listener)
         deeds.askToQuit(window)
-        session.updateSilence(steady: true, elapsed: 30)
-        #expect(session.silentSeconds != nil && deeds.acts(on: window).isEmpty)
+        session.first.updateSilence(steady: true, elapsed: 30)
+        #expect(session.first.silentSeconds != nil && deeds.acts(on: window).isEmpty)
         #expect(WindowEntries(window: window, managing: deeds) {}.entries == [.open])
         // The question was there before.
         deeds.confirm(try #require(deeds.question))
         #expect(connection.recorded.acts.isEmpty && deeds.said?.words == "The other Mac cannot be reached right now.")
-        session.updateSilence(steady: true, elapsed: 0)
+        session.first.updateSilence(steady: true, elapsed: 0)
         #expect(deeds.acts(on: window) == [.close, .quit])
         session.disconnect()
     }

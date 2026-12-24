@@ -6,12 +6,12 @@ import YondaSupport
 import YondaVideo
 
 /// Hears from the connection on its reading thread, decodes video off the main thread, and
-/// reports to the session on the main thread.
+/// reports to its window on the main thread.
 final class Listener: WindowObserver, @unchecked Sendable {
     /// Starts suspended so nothing is handled before `connection` is set.
     let events = DispatchQueue(label: "yonda.viewer.events")
     let attempt: UInt64
-    weak var session: Session?
+    weak var window: RemoteWindow?
     var connection: (any WindowConnectionProtocol)?
     private var shown = false
     private lazy var decoder = H264Decoder { [weak self] picture in
@@ -19,21 +19,21 @@ final class Listener: WindowObserver, @unchecked Sendable {
             self?.shown = true
             debugLog("first picture \(CVPixelBufferGetWidth(picture))x\(CVPixelBufferGetHeight(picture))")
         }
-        DispatchQueue.main.async { self?.session?.video.show(picture) }
+        DispatchQueue.main.async { self?.window?.video.show(picture) }
     }
 
     private let heard = OSAllocatedUnfairLock(initialState: (last: Date(), steady: false))
 
-    init(session: Session, attempt: UInt64) {
-        self.session = session
+    init(window: RemoteWindow, attempt: UInt64) {
+        self.window = window
         self.attempt = attempt
         events.suspend()
     }
 
-    private func onMain(_ update: @escaping (Session) -> Void) {
+    private func onMain(_ update: @escaping (RemoteWindow) -> Void) {
         events.async { [weak self] in
             DispatchQueue.main.async {
-                if let session = self?.session { update(session) }
+                if let window = self?.window { update(window) }
             }
         }
     }
@@ -51,13 +51,13 @@ final class Listener: WindowObserver, @unchecked Sendable {
     }
 
     func opened(window: UInt32, width: UInt32, height: UInt32, codec: String) {
-        onMain { session in
+        onMain { shown in
             guard codec == "h264" else {
-                session.problem = "This host sends \(codec) pictures, which this app cannot show."
-                session.closeWindow()
+                shown.problem = "This host sends \(codec) pictures, which this app cannot show."
+                shown.closeWindow()
                 return
             }
-            session.opened(window: window, size: CGSize(width: Int(width), height: Int(height)))
+            shown.opened(window: window, size: CGSize(width: Int(width), height: Int(height)))
         }
     }
 
@@ -94,7 +94,7 @@ final class Listener: WindowObserver, @unchecked Sendable {
     }
 
     func copied(clipboard: Clipboard) {
-        onMain { $0.clipboard.copiedThere(clipboard) }
+        onMain { $0.copiedThere(clipboard) }
     }
 
     func hears(can: Bool, problem: String?) {

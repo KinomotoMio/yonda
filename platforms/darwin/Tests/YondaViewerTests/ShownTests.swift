@@ -165,8 +165,8 @@ import YondaSupport
 
     /// With the window closed nothing sees that, and it would open with what was left in it.
     @Test func whatWasFollowedWhileTheWindowWasClosedComesFirst() async throws {
-        let listener = try #require(session.beginConnection())
-        session.finishConnection(.success(TestConnection()), for: listener)
+        let listener = try #require(session.first.beginConnection())
+        session.first.finishConnection(.success(TestConnection()), for: listener)
         listener.connected(hostname: "studio")
         await flush(listener)
         shown.show(here: 5173)

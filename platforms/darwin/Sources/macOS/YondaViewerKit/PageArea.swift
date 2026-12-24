@@ -66,7 +66,7 @@ struct PageArea<Back: View, Actions: View>: View {
                 DownloadNote(downloads: page.downloads)
             }
             // The one below moves up when the one above goes.
-            .animation(.snappy, value: notes?.session.bringing)
+            .animation(.snappy, value: notes?.session.first.bringing)
             .animation(.snappy, value: notes?.session.problem)
             .animation(.snappy, value: notes?.said)
             .padding(.top, 2 * PageBar<Back, Actions>.margin + PageBar<Back, Actions>.height)

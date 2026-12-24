@@ -21,9 +21,9 @@ import YondaSupport
     }
 
     private func connect() async throws -> (TestConnection, Listener) {
-        let listener = try #require(session.beginConnection())
+        let listener = try #require(session.first.beginConnection())
         let connection = TestConnection()
-        session.finishConnection(.success(connection), for: listener)
+        session.first.finishConnection(.success(connection), for: listener)
         listener.connected(hostname: "studio")
         await flush(listener)
         return (connection, listener)
@@ -66,11 +66,11 @@ import YondaSupport
         await flush(listener)
         let copying = DispatchSemaphore(value: 0)
         defer { copying.signal() }
-        session.copyFiles = { _, _, files in
+        session.first.copyFiles = { _, _, files in
             copying.wait()
             return files
         }
-        session.bring(files: [folder.appending(path: "index.html")])
+        session.first.bring(files: [folder.appending(path: "index.html")])
         session.show(server: 1)
         let window = window(pages: ServerPages { page })
         page.open(server.address.appending(path: "attachment"))
@@ -100,7 +100,7 @@ import YondaSupport
         second.windows(windows: screen)
         await flush(second)
         #expect(connection.recorded.opened == (shownHere == nil ? [4] : []))
-        #expect(session.opening == (shownHere == nil ? 4 : nil))
+        #expect(session.first.opening == (shownHere == nil ? 4 : nil))
         window.close()
     }
 }

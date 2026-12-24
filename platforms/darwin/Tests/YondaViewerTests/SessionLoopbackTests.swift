@@ -93,12 +93,12 @@ struct SessionLoopbackTests {
         }
         let agents = try #require(window("With an agent"))
         session.open(agents.id)
-        try await awaitEvent("its picture", session) { session.openWindow == agents.id && session.video.layer?.contents != nil }
+        try await awaitEvent("its picture", session) { session.first.openWindow == agents.id && session.first.video.layer?.contents != nil }
         deeds.close(agents)
         try await awaitEvent("the question", session) { deeds.question != nil }
         #expect(deeds.question == .close(agents, agents: ["Codex"]))
         deeds.confirm(try #require(deeds.question))
-        try await awaitEvent("the window to close", session) { session.openWindow == nil && window("With an agent") == nil }
+        try await awaitEvent("the window to close", session) { session.first.openWindow == nil && window("With an agent") == nil }
         #expect(session.problem == nil && deeds.said == nil && deeds.act(on: agents) == nil)
         #expect(session.phase == .connected)
     }
@@ -195,40 +195,40 @@ struct SessionLoopbackTests {
         #expect(session.phase == .connected)
         #expect(session.recentHosts.isEmpty)
         session.open(1)
-        #expect(session.opening == 1)
+        #expect(session.first.opening == 1)
         try await awaitEvent("a decoded picture and statistics", session) {
-            session.video.layer?.contents != nil && session.stats != nil
+            session.first.video.layer?.contents != nil && session.first.stats != nil
         }
-        #expect(session.openWindow == 1)
-        #expect(session.opening == nil)
-        #expect(session.pictureSize == CGSize(width: 1280, height: 960))
-        #expect(session.silentSeconds == nil)
-        try await awaitEvent("sound to play", session) { session.sound != .unknown && player.next != nil }
+        #expect(session.first.openWindow == 1)
+        #expect(session.first.opening == nil)
+        #expect(session.first.pictureSize == CGSize(width: 1280, height: 960))
+        #expect(session.first.silentSeconds == nil)
+        try await awaitEvent("sound to play", session) { session.first.sound != .unknown && player.next != nil }
         // Stopped in the middle, after which nobody asks for what comes.
         session.play(sound: false)
         #expect(player.next == nil)
         session.play(sound: true)
         try await awaitEvent("sound again", session) { player.next != nil }
-        session.closeWindow()
-        try await awaitEvent("a closed stream", session) { session.selection == nil }
+        session.first.closeWindow()
+        try await awaitEvent("a closed stream", session) { session.first.selection == nil }
         #expect(session.phase == .connected)
         #expect(session.problem == nil)
-        #expect(session.video.layer?.contents == nil)
+        #expect(session.first.video.layer?.contents == nil)
         session.open(9)
-        try await awaitEvent("a rejected window", session) { session.problem != nil && session.opening == nil }
+        try await awaitEvent("a rejected window", session) { session.problem != nil && session.first.opening == nil }
         #expect(session.phase == .connected)
         session.open(1)
-        try await awaitEvent("a second picture", session) { session.video.layer?.contents != nil }
+        try await awaitEvent("a second picture", session) { session.first.video.layer?.contents != nil }
         #expect(session.problem == nil)
         session.disconnect()
         #expect(session.phase == .idle)
         #expect(session.windows.isEmpty)
-        #expect(session.video.layer?.contents == nil)
+        #expect(session.first.video.layer?.contents == nil)
 
         let missing = client(ssh + ".absent")
         defer { missing.disconnect() }
         missing.connect()
         try await awaitEvent("a missing SSH helper", missing) { missing.phase == .idle }
-        #expect(missing.connectionFailure?.kind == .helperUnavailable)
+        #expect(missing.first.connectionFailure?.kind == .helperUnavailable)
     }
 }

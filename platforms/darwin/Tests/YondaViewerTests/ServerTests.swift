@@ -47,7 +47,7 @@ private func until(_ done: () -> Bool) async throws {
     @Test func aHostThatIsNotSharingStillShowsWhatIsRunning() async throws {
         let mirrors = TestMirrors()
         let session = Session(arguments: Arguments(["--host", "1"]), servers: mirrors.servers(), clipboard: SharedClipboard(), player: TestPlayer())
-        let windows = try #require(session.beginConnection())
+        let windows = try #require(session.first.beginConnection())
         session.servers.connect(host: "1", sshArgs: [], remoteYonda: nil)
         let (observer, _) = try await mirrors.latest(1)
         #expect(session.phase == .connecting)
@@ -61,7 +61,7 @@ private func until(_ done: () -> Bool) async throws {
         #expect(session.phase == .connected)
         #expect(session.hostLabel == "studio")
         #expect(session.windowsProblem == "studio is not sharing its windows")
-        #expect(session.notice == nil)
+        #expect(session.first.notice == nil)
         #expect(shop.address?.absoluteString == "http://localhost:15173")
         session.disconnect()
         #expect(session.phase == .idle)
@@ -220,7 +220,7 @@ private func until(_ done: () -> Bool) async throws {
             clipboard: SharedClipboard(pasteboard: .withUniqueName()), player: TestPlayer())
         session.show(server: 5173)
         #expect(session.shownServer == 5173)
-        #expect(session.openWindow == nil)
+        #expect(session.first.openWindow == nil)
         session.disconnect(andWait: true)
         #expect(session.shownServer == nil)
     }

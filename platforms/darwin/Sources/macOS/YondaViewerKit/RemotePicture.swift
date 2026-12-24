@@ -7,14 +7,14 @@ import YondaCore
 /// so there is one window to look at and not one inside another. Nothing lies over it: the
 /// toolbar has a strip of its own, where the picture's upper edge goes on.
 struct RemotePicture: View {
-    let session: Session
+    let window: RemoteWindow
     let showTextBar: Bool
 
     private static let textBarHeight: CGFloat = 56
 
     var body: some View {
         ZStack {
-            Surroundings(edge: session.pictureEdge, picture: session.pictureSize)
+            Surroundings(edge: window.pictureEdge, picture: window.pictureSize)
                 .ignoresSafeArea()
             ShapedWindow(shape: shape)
             picture
@@ -25,17 +25,17 @@ struct RemotePicture: View {
     private var picture: some View {
         VStack(spacing: 0) {
             Group {
-                if let size = session.pictureSize, session.openWindow != nil {
-                    VideoArea(view: session.video)
+                if let size = window.pictureSize, window.openWindow != nil {
+                    VideoArea(view: window.video)
                         .modifier(Shaped(size: size))
                 } else {
                     ProgressView("Opening…")
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .onGeometryChange(for: CGSize.self) { $0.size } action: { session.pictureArea(is: $0) }
+            .onGeometryChange(for: CGSize.self) { $0.size } action: { window.pictureArea(is: $0) }
             if showTextBar {
-                TextBar(session: session)
+                TextBar(window: window)
                     .frame(height: Self.textBarHeight)
                     .transition(.opacity)
             }
@@ -43,7 +43,7 @@ struct RemotePicture: View {
     }
 
     private var shape: ShapedWindow.Shape? {
-        guard let window = session.shownWindowInfo, window.width > 0, window.height > 0 else { return nil }
+        guard let window = self.window.shownWindowInfo, window.width > 0, window.height > 0 else { return nil }
         let size = CGSize(width: Int(window.width), height: Int(window.height))
         return .init(size: size, below: showTextBar ? Self.textBarHeight : 0)
     }
@@ -100,22 +100,22 @@ private struct Surroundings: View {
 
 /// Text written here with this Mac's input method, sent as a whole.
 private struct TextBar: View {
-    @Bindable var session: Session
+    @Bindable var window: RemoteWindow
 
     var body: some View {
         HStack(spacing: 8) {
             Image(systemName: "keyboard")
                 .foregroundStyle(.secondary)
-            TextField("Text", text: $session.typed, prompt: Text("Write here, then send it all at once"))
+            TextField("Text", text: $window.typed, prompt: Text("Write here, then send it all at once"))
                 .textFieldStyle(.plain)
                 .labelsHidden()
-                .onSubmit(session.sendTyped)
-            Button("Send", systemImage: "arrow.up.circle.fill", action: session.sendTyped)
+                .onSubmit(window.sendTyped)
+            Button("Send", systemImage: "arrow.up.circle.fill", action: window.sendTyped)
                 .labelStyle(.iconOnly)
                 .buttonStyle(.borderless)
                 .font(.title2)
-                .foregroundStyle(session.typed.isEmpty ? AnyShapeStyle(.tertiary) : AnyShapeStyle(.tint))
-                .disabled(session.typed.isEmpty)
+                .foregroundStyle(window.typed.isEmpty ? AnyShapeStyle(.tertiary) : AnyShapeStyle(.tint))
+                .disabled(window.typed.isEmpty)
                 .help("Send this text to the window")
         }
         .padding(.leading, 14)

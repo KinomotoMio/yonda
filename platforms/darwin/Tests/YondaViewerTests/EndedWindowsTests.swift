@@ -39,9 +39,9 @@ import YondaSupport
     }
 
     private func reachWindows() async throws -> (TestConnection, Listener) {
-        let listener = try #require(session.beginConnection())
+        let listener = try #require(session.first.beginConnection())
         let connection = TestConnection()
-        session.finishConnection(.success(connection), for: listener)
+        session.first.finishConnection(.success(connection), for: listener)
         listener.connected(hostname: "studio")
         await flush(listener)
         return (connection, listener)
@@ -62,20 +62,20 @@ import YondaSupport
         listener.hears(can: true, problem: nil)
         listener.audible()
         await flush(listener)
-        session.typed = "half a sentence"
+        session.first.typed = "half a sentence"
         pasteboard.clearContents()
         pasteboard.setString("words", forType: .string)
-        session.video.willPaste?()
-        session.video.willPaste?()
-        #expect(pasted(first) == 1 && player.next != nil && session.sound == .on)
+        session.first.video.willPaste?()
+        session.first.video.willPaste?()
+        #expect(pasted(first) == 1 && player.next != nil && session.first.sound == .on)
 
         listener.disconnected(failure: ConnectionFailure(kind: .transport, message: "gone"))
         await flush(listener)
         #expect(first.recorded.disconnected)
         #expect(session.phase == .connected && session.servers.running == [shop] && session.hostLabel == "studio")
-        #expect(session.windows.isEmpty && !session.isLocked && session.openWindow == nil && session.pictureSize == nil)
-        #expect(session.windowsProblem == "gone" && session.sound == .unknown && player.next == nil)
-        #expect(session.typed == "half a sentence")
+        #expect(session.windows.isEmpty && !session.isLocked && session.first.openWindow == nil && session.first.pictureSize == nil)
+        #expect(session.windowsProblem == "gone" && session.first.sound == .unknown && player.next == nil)
+        #expect(session.first.typed == "half a sentence")
 
         // The one that was open comes back, and that Mac may have lost what it was given.
         let (second, next) = try await reachWindows()
@@ -85,7 +85,7 @@ import YondaSupport
         #expect(second.recorded.opened == [4])
         next.opened(window: 4, width: 64, height: 48, codec: "h264")
         await flush(next)
-        session.video.willPaste?()
+        session.first.video.willPaste?()
         #expect(pasted(second) == 1 && pasted(first) == 1)
     }
 
@@ -124,8 +124,8 @@ import YondaSupport
 
         // Nor when there was no connection to be had.
         session.seek(.init(name: "Editor"))
-        let failing = try #require(session.beginConnection())
-        session.finishConnection(.failure(YondaError.Failed(message: "refused")), for: failing)
+        let failing = try #require(session.first.beginConnection())
+        session.first.finishConnection(.failure(YondaError.Failed(message: "refused")), for: failing)
         let (third, last) = try await reachWindows()
         last.windows(windows: list)
         await flush(last)
@@ -139,13 +139,76 @@ import YondaSupport
         listener.opened(window: 5, width: 64, height: 48, codec: "h264")
         listener.disconnected(failure: ConnectionFailure(kind: .transport, message: "gone"))
         await flush(listener)
-        let failing = try #require(session.beginConnection())
-        session.finishConnection(.success(TestConnection()), for: failing)
+        let failing = try #require(session.first.beginConnection())
+        session.first.finishConnection(.success(TestConnection()), for: failing)
         failing.disconnected(failure: ConnectionFailure(kind: .transport, message: "still gone"))
         await flush(failing)
         let (connection, next) = try await reachWindows()
         next.windows(windows: list)
         await flush(next)
         #expect(connection.recorded.opened == [5])
+    }
+
+    // MARK: A second window
+
+    @Test func aSecondWindowEndsWithoutTouchingTheFirstOrTheHost() async throws {
+        let (one, listener) = try await reachWindows()
+        listener.windows(windows: list)
+        listener.locked(isLocked: true)
+        listener.opened(window: 4, width: 64, height: 48, codec: "h264")
+        listener.hears(can: true, problem: nil)
+        listener.audible()
+        await flush(listener)
+        let other = TestPlayer(), second = RemoteWindow(of: session, player: other), two = TestConnection()
+        let its = try #require(second.beginConnection())
+        second.finishConnection(.success(two), for: its)
+        its.connected(hostname: "another name")
+        // The first says these, and once is enough.
+        its.windows(windows: [])
+        its.locked(isLocked: false)
+        await flush(its)
+        #expect(second.phase == .connected && second.open(5))
+        its.opened(window: 5, width: 32, height: 24, codec: "h264")
+        its.audible()
+        await flush(its)
+        #expect(session.windows == list && session.isLocked && session.hostname == "studio")
+        #expect(two.recorded.opened == [5] && one.recorded.opened.isEmpty)
+        #expect(second.openWindowInfo == list[1] && session.first.openWindowInfo == list[0])
+        #expect(other.next != nil && player.next != nil)
+
+        // What is typed goes to its own window. The clipboard is one for the host.
+        pasteboard.clearContents()
+        pasteboard.setString("words", forType: .string)
+        second.video.willPaste?()
+        second.typed = "text"
+        second.sendTyped()
+        #expect(pasted(two) == 1 && two.recorded.input.last == .text(text: "text") && one.recorded.input.isEmpty)
+        session.first.video.willPaste?()
+        #expect(pasted(one) == 0)
+
+        its.disconnected(failure: ConnectionFailure(kind: .transport, message: "gone"))
+        await flush(its)
+        #expect(second.problem == "gone" && second.openWindow == nil && second.pictureSize == nil && other.next == nil)
+        #expect(session.phase == .connected && session.windows == list && session.isLocked && session.problem == nil)
+        #expect(session.first.openWindow == 4 && session.first.pictureSize == CGSize(width: 64, height: 48) && player.next != nil)
+        #expect(!one.recorded.disconnected && one.recorded.closes == 0)
+        session.first.video.willPaste?()
+        #expect(pasted(one) == 0, "the host still has it")
+        listener.disconnected(failure: ConnectionFailure(kind: .transport, message: "gone"))
+        await flush(listener)
+        let (next, last) = try await reachWindows()
+        last.windows(windows: list)
+        await flush(last)
+        #expect(next.recorded.opened == [4])
+    }
+
+    @Test func aHostAndItsWindowGoTogether() async throws {
+        weak var (gone, window): (Session?, RemoteWindow?)
+        do {
+            let session = Session(
+                arguments: Arguments(["--host", "studio"]), servers: mirrors.servers(), clipboard: SharedClipboard(pasteboard: pasteboard), player: TestPlayer())
+            (gone, window) = (session, session.first)
+        }
+        try await until { gone == nil && window == nil }
     }
 }
