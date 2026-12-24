@@ -35,9 +35,14 @@ struct Asked: Equatable, Identifiable, Sendable {
     var versionsThere: [There] = []
 
     struct There: Equatable, Sendable {
+        /// As that Mac said last.
         var standing: Standing
         var localPort: UInt16?
+        /// That Mac cannot be reached, so there is no way to the page for now.
+        var isOutOfReach = false
     }
+
+    var isOutOfReach: Bool { there?.isOutOfReach ?? false }
 
     var id: String { "\(host ?? "")/\(call.number)" }
     /// Nil for a call without a page.
@@ -265,13 +270,13 @@ public final class Calls {
 
     func follow(_ servers: HostServers, label: @escaping () -> String) {
         self.servers = servers
-        servers.onCalls = { [weak self] calls in
+        servers.onCalls = { [weak self] calls, areOutOfReach in
             let host = label()
             self?.elsewhere = calls.map {
                 Asked(
                     host: host, call: $0.call, state: $0.state, later: $0.later.map(Date.init(seconds:)),
-                    there: .init(standing: $0.standing, localPort: $0.localPort),
-                    versionsThere: $0.versions.map { .init(standing: $0.standing, localPort: $0.localPort) })
+                    there: .init(standing: $0.standing, localPort: $0.localPort, isOutOfReach: areOutOfReach),
+                    versionsThere: $0.versions.map { .init(standing: $0.standing, localPort: $0.localPort, isOutOfReach: areOutOfReach) })
             }
             self?.settle()
         }
@@ -412,7 +417,7 @@ public final class Calls {
         let desk = desk
         if let there = asked.there {
             let places = asked.call.versions.isEmpty ? [there] : asked.versionsThere
-            return places.map { $0.standing == .same && $0.localPort == nil ? .gone : $0.standing }
+            return places.map { $0.standing == .same && $0.localPort == nil && !$0.isOutOfReach ? .gone : $0.standing }
         }
         return await Task.detached {
             asked.call.versions.isEmpty ? [desk.standing(call: asked.call)] : desk.standings(call: asked.call)

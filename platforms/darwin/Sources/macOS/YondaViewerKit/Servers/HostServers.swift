@@ -18,7 +18,8 @@ public final class HostServers {
 
     private(set) var state = State.off
     private(set) var hostname: String?
-    /// Nil until the host has said what is running, which may be nothing.
+    /// Nil until the host has said what is running, which may be nothing. While it cannot be
+    /// reached this is what it said last.
     public private(set) var running: [DevServer]? {
         didSet { onServing?(running) }
     }
@@ -26,17 +27,25 @@ public final class HostServers {
     @ObservationIgnored var onServing: (([DevServer]?) -> Void)?
     /// Called when the host has answered, at first and each time again.
     @ObservationIgnored var onConnected: (() -> Void)?
-    /// Told what agents on the host ask, whenever that changes.
-    @ObservationIgnored var onCalls: (([HostCall]) -> Void)?
+    /// Lasts from the loss of the connection until the host has said again what is running.
+    let outage = Outage()
+    /// Called when the connection has ended and is not made again.
+    @ObservationIgnored var onEnded: (() -> Void)?
+    /// Told what agents on the host ask, and whether their pages are out of reach, whenever
+    /// either changes.
+    @ObservationIgnored var onCalls: ((_ calls: [HostCall], _ areOutOfReach: Bool) -> Void)?
     /// Told which agents on the host stopped or wait in their conversations, whenever that
     /// changes. All of them each time.
     @ObservationIgnored var onNotices: (([Notice]) -> Void)?
     @ObservationIgnored private var notices: [Notice] = [] {
         didSet { if notices != oldValue { onNotices?(notices) } }
     }
-    @ObservationIgnored private var calls: [HostCall] = [] {
-        didSet { if calls != oldValue { onCalls?(calls) } }
+    @ObservationIgnored private var calls = (all: [HostCall](), areOutOfReach: false) {
+        didSet { if calls != oldValue { onCalls?(calls.all, calls.areOutOfReach) } }
     }
+    /// For how many seconds after what is running the calls are waited for: a host that has none
+    /// says nothing of them.
+    @ObservationIgnored var waitsForCalls = 5.0
 
     @ObservationIgnored private var mirror: (any ServerMirrorProtocol)?
     @ObservationIgnored private var observer: Observer?
@@ -79,9 +88,7 @@ public final class HostServers {
         observer = nil
         state = .off
         hostname = nil
-        running = nil
-        calls = []
-        notices = []
+        forget()
         guard let mirror else { return }
         self.mirror = nil
         if andWait { work.sync { mirror.stop() } } else { work.async { mirror.stop() } }
@@ -123,29 +130,45 @@ public final class HostServers {
         onConnected?()
     }
 
-    fileprivate func serving(_ servers: [DevServer]) { running = servers }
+    fileprivate func serving(_ servers: [DevServer]) {
+        outage.end()
+        running = servers
+        guard calls.areOutOfReach else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + waitsForCalls) { [weak self] in
+            if let self, calls.areOutOfReach, !outage.isOn { calls = ([], false) }
+        }
+    }
 
-    fileprivate func calling(_ calls: [HostCall]) { self.calls = calls }
+    fileprivate func calling(_ calls: [HostCall]) { self.calls = (calls, false) }
 
     /// They stand while the connection is interrupted: a moment without a network is no news.
     fileprivate func noticing(_ notices: [Notice]) { self.notices = notices }
 
+    /// Nobody has said that anything stopped, so all of it stands.
     fileprivate func interrupted() {
         state = .connecting
+        // Without a list there is nothing to stand.
+        if running != nil { outage.begin() }
+        // They still wait, and there is no way to their pages.
+        let cut = calls.all.map { HostCall(
+                call: $0.call, state: $0.state, later: $0.later, standing: $0.standing, localPort: nil,
+                versions: $0.versions.map { VersionPlace(standing: $0.standing, localPort: nil) }) }
+        calls = (cut, true)
+    }
+
+    private func forget() {
+        outage.end()
         running = nil
-        // They still wait, and their pages are out of reach.
-        calls = calls.map { HostCall(
-                call: $0.call, state: $0.state, later: $0.later, standing: $0.call.page == nil ? .same : .gone, localPort: nil,
-                versions: $0.versions.map { _ in VersionPlace(standing: .gone, localPort: nil) }) }
+        calls = ([], false)
+        notices = []
     }
 
     fileprivate func ended(problem: String?) {
         mirror = nil
         observer = nil
-        running = nil
-        calls = []
-        notices = []
+        forget()
         state = problem.map(State.failed) ?? .off
+        onEnded?()
     }
 
     /// Passes on, in order and on the main thread, what the mirror says on its own.

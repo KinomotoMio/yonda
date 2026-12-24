@@ -120,7 +120,7 @@ public final class Session {
         }
         managing.name = { [weak self] in self?.hostLabel ?? "" }
         managing.stop = { [servers] in try await servers.stop($0, forced: $1) }
-        managing.isReached = { [servers] in servers.state == .connected }
+        managing.isReached = { [servers] in servers.state == .connected && !servers.outage.isOn }
         managing.isCarrying = { [weak self] in self?.first.silentSeconds == nil }
         managing.act = { [weak self] window, act, sure in
             guard let self else { throw Deeds.NotReached() }

@@ -68,7 +68,7 @@ private func until(_ done: () -> Bool) async throws {
         #expect(session.servers.running == nil)
     }
 
-    @Test func aLostConnectionIsMadeAgainWithoutTheOldList() async throws {
+    @Test func whatWasRunningStandsUntilTheHostSaysOtherwise() async throws {
         let mirrors = TestMirrors()
         let servers = mirrors.servers()
         servers.connect(host: "1", sshArgs: [], remoteYonda: nil)
@@ -76,15 +76,92 @@ private func until(_ done: () -> Bool) async throws {
         observer.connected(hostname: nil)
         observer.serving(servers: [shop])
         observer.interrupted()
-        try await until { servers.state == .connecting }
-        #expect(servers.running == nil)
+        try await until { servers.outage.isOn }
+        #expect(servers.running == [shop] && servers.state == .connecting)
+        // It answers before it has looked what is running.
         observer.connected(hostname: nil)
+        try await until { servers.state == .connected }
+        #expect(servers.running == [shop] && servers.outage.isOn)
         observer.serving(servers: [])
         try await until { servers.running == [] }
-        #expect(servers.state == .connected)
+        #expect(!servers.outage.isOn)
+        observer.interrupted()
         observer.ended(problem: "gone")
         try await until { servers.state == .failed("gone") }
-        #expect(servers.running == nil)
+        #expect(servers.running == nil && !servers.outage.isOn)
+    }
+
+    @Test func aBlinkOfTheNetworkIsNotSpokenOf() async throws {
+        let mirrors = TestMirrors(), servers = mirrors.servers(), outage = servers.outage
+        #expect(outage.patience == 1.5)
+        outage.patience = 0.3
+        var misses = 0
+        outage.missed = { misses += 1 }
+        servers.connect(host: "1", sshArgs: [], remoteYonda: nil)
+        let (observer, _) = try await mirrors.latest(1)
+        observer.connected(hostname: nil)
+        try await until { servers.state == .connected }
+        observer.interrupted()
+        try await until { servers.state == .connecting }
+        #expect(!outage.isOn, "nothing was known yet that could stand")
+        observer.connected(hostname: nil)
+        observer.serving(servers: [shop])
+        observer.interrupted()
+        try await until { outage.isOn }
+        observer.connected(hostname: nil)
+        observer.serving(servers: [shop])
+        try await until { !outage.isOn }
+        observer.interrupted()
+        try await until { outage.isOn }
+        // The time of the one before is not counted.
+        try await Task.sleep(for: .milliseconds(150))
+        let since = outage.since
+        observer.connected(hostname: nil)
+        observer.interrupted()
+        try await until { outage.isMissed }
+        #expect(misses == 1 && outage.since == since, "one that goes on began when it began")
+        servers.disconnect(andWait: true)
+        #expect(!outage.isMissed && servers.running == nil)
+    }
+
+    @Test func callsKeepTheirPlaceWhileTheirMacIsOutOfReach() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "yonda-none-\(UUID().uuidString)")
+        let (mirrors, calls) = (TestMirrors(), Calls(desk: CallDesk.open(directory: directory.path)))
+        let servers = mirrors.servers()
+        servers.waitsForCalls = 0.2
+        calls.follow(servers) { "studio" }
+        servers.connect(host: "1", sshArgs: [], remoteYonda: nil)
+        let (observer, _) = try await mirrors.latest(1)
+        func call(_ number: UInt32, _ page: Page?) -> Call {
+            Call(number: number, at: UInt64(number), question: "?", wants: .answer, page: page, project: "shop", servedFrom: nil, caller: nil)
+        }
+        let page = Page(port: 5173, connectHost: "::1", path: "/")
+        let all = [
+            HostCall(call: call(1, page), state: .waiting, standing: .same, localPort: 15173),
+            HostCall(call: call(2, Page(port: 5174, connectHost: "::1", path: "/")), state: .waiting, standing: .gone, localPort: nil),
+            HostCall(call: call(3, nil), state: .waiting, standing: .same, localPort: nil),
+        ]
+        observer.connected(hostname: "studio")
+        observer.serving(servers: [shop])
+        observer.calling(calls: all)
+        try await until { calls.waiting.count == 3 }
+        #expect(calls.waiting.map(\.isOutOfReach) == [false, false, false])
+        observer.interrupted()
+        try await until { calls.waiting.allSatisfy(\.isOutOfReach) }
+        #expect(calls.waiting.count == 3 && calls.waiting[0].address == nil)
+        #expect(await calls.standings(of: calls.waiting[0]) == [.same], "nobody has said that it stopped")
+        #expect(await calls.standings(of: calls.waiting[1]) == [.gone])
+        observer.connected(hostname: "studio")
+        observer.serving(servers: [shop])
+        observer.calling(calls: all)
+        try await until { !calls.waiting.contains(where: \.isOutOfReach) }
+        #expect(calls.waiting[0].address != nil)
+        // A host that has none any more does not say so.
+        observer.interrupted()
+        observer.connected(hostname: "studio")
+        observer.serving(servers: [shop])
+        try await until { calls.waiting.isEmpty }
+        servers.disconnect(andWait: true)
     }
 
     @Test func aMirrorGivenUpOnIsStoppedAndNoLongerHeard() async throws {
