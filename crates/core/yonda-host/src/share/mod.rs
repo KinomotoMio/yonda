@@ -31,6 +31,7 @@ use yonda_protocol::attach::{
     WindowInfo, read_frame, write_frame,
 };
 use yonda_protocol::record::{About, Event};
+use yonda_protocol::sound::SoundPacket;
 use yonda_protocol::strategy::Choice;
 
 /// What the provider will send for a window it agreed to capture.
@@ -45,9 +46,20 @@ pub struct Picture {
 
 /// Where a provider delivers one capture. May be called from any thread.
 ///
-/// Seam (entry): the core implements it, and a platform's capture calls it with each frame.
+/// Seam (entry): the core implements it, and a platform's capture calls it with each frame,
+/// and with each packet of sound.
 pub trait FrameSink: Send + Sync {
     fn frame(&self, frame: VideoFrame);
+    /// The sound of the capture, while [`WindowProvider::hear`] has it wanted: every packet,
+    /// also of silence, with the loudest there is in it before encoding, from 0 to 1. What
+    /// is worth sending is decided here.
+    fn sound(&self, packet: SoundPacket, peak: f32) {
+        let _ = (packet, peak);
+    }
+    /// There is no more sound, or none came, and nobody stopped it. The pictures go on.
+    fn sound_ended(&self, reason: String) {
+        let _ = reason;
+    }
     /// The capture is over and was not stopped by us: the window closed, or capturing failed.
     fn ended(&self, reason: String);
 }
@@ -95,6 +107,14 @@ pub trait WindowProvider: Send + Sync {
     /// and whenever the connection turns out to carry more or less than was being sent.
     fn set_rate(&self, capture: u64, bitrate: u32, frames_per_second: u32) {
         let _ = (capture, bitrate, frames_per_second);
+    }
+    /// Begin handing over what sounds in this capture, as Opus of about so many bits a
+    /// second (see `yonda_protocol::sound`), or go on at that rate; with `None`, stop. To
+    /// return at once: what turns out later not to be possible is told to the sink
+    /// ([`FrameSink::sound_ended`]). An error says why there will be none.
+    fn hear(&self, capture: u64, bitrate: Option<u32>) -> Result<(), String> {
+        let _ = capture;
+        bitrate.map_or(Ok(()), |_| Err("this host cannot send sound".to_string()))
     }
     /// A number that is another one whenever something was put on this machine's clipboard.
     /// `None` where the clipboard cannot be read. Putting something there is an

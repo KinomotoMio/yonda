@@ -469,6 +469,9 @@ impl Link for Taking {
         self.frames.fetch_add(1, Ordering::SeqCst);
         Ok(Sent { pieces: 1, spares: 0 })
     }
+    fn send_sound(&self, _: u8, packets: &[SoundPacket]) -> Result<usize, NotSent> {
+        Ok(packets.iter().map(|packet| packet.data.len()).sum())
+    }
     fn pad(&self, _: u8, _: u32, _: u16, bytes: usize) -> Result<usize, NotSent> {
         self.padded.fetch_add(1, Ordering::SeqCst);
         Ok(bytes)
