@@ -42,7 +42,8 @@ fn copy(file: &str, at: Moment, run: impl Fn(&str, File) -> RunResult) -> Result
             Ok(handle) if handle.metadata().map(|m| m.is_file()).unwrap_or(false) => handle,
             _ => return Err(format!("cannot read {file} (not a regular file?)")),
         };
-        let result = run(&script(&remote_name(file, at, which)), handle);
+        let long = handle.metadata().map(|m| m.len()).unwrap_or(0);
+        let result = run(&script(&remote_name(file, at, which), long), handle);
         if result.status != TAKEN || which >= MOST_OF_ONE_NAME {
             return Ok(result);
         }
@@ -50,36 +51,90 @@ fn copy(file: &str, at: Moment, run: impl Fn(&str, File) -> RunResult) -> Result
     }
 }
 
-/// With `set -C` the shell itself never writes over a file, even one that came to be there
-/// after it was looked for.
-fn script(name: &str) -> String {
+/// The file has its name only once all `long` bytes of it are there: when the connection goes,
+/// what the script reads just ends. (One that is still written to here may be longer.) With
+/// `set -C` the shell itself never takes a name that is taken, even since it was looked for.
+fn script(name: &str, long: u64) -> String {
     let name = shell_quote(name);
     format!(
-        r#"umask 077; set -C; d="$HOME/.yonda/drops"; f="$d"/{name}; mkdir -p "$d" || exit 1; [ -e "$f" ] && exit {TAKEN}; cat > "$f" && printf '%s\n' "$f""#
+        r#"umask 077; set -C; d="$HOME/.yonda/drops"; f="$d"/{name}; mkdir -p "$d" || exit 1
+[ -e "$f" ] && exit {TAKEN}
+t=$(mktemp "$d/.coming-XXXXXX") || exit 1
+trap 'rm -f "$t"' EXIT; trap 'exit 1' HUP INT TERM
+cat >| "$t" || exit 1
+[ $(wc -c < "$t") -ge {long} ] || {{ echo "only a part of it arrived" >&2; exit 1; }}
+(: > "$f") 2>/dev/null || {{ [ -e "$f" ] && exit {TAKEN}; exit 1; }}
+mv -f "$t" "$f" && printf '%s\n' "$f""#
     )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::{Path, PathBuf};
     use std::process::Command;
+
+    fn home(name: &str) -> PathBuf {
+        std::env::temp_dir().join(format!("yonda-drop-{name}-{}", std::process::id()))
+    }
+
+    /// Runs the script here as the host would, after `before`.
+    fn run_in(home: &Path, before: &str, script: &str, handle: File) -> RunResult {
+        let output = Command::new("sh")
+            .args(["-c", &format!("{before}{script}")])
+            .env("HOME", home)
+            .stdin(handle)
+            .output()
+            .unwrap();
+        RunResult {
+            status: output.status.code().unwrap_or(-1),
+            stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+        }
+    }
+
+    #[test]
+    fn what_did_not_arrive_whole_is_not_left_there() {
+        let home = home("part");
+        std::fs::create_dir_all(&home).unwrap();
+        let file = home.join("a.bin");
+        std::fs::write(&file, vec![7; 300_000]).unwrap();
+        let left = || {
+            let there = std::fs::read_dir(home.join(".yonda/drops")).unwrap();
+            there
+                .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+                .collect::<Vec<_>>()
+        };
+        // The connection went after a third of it.
+        let part = home.join("part");
+        std::fs::write(&part, vec![7; 100_000]).unwrap();
+        let cut = run_in(&home, "", &script("a.bin", 300_000), File::open(&part).unwrap());
+        assert_ne!(cut.status, 0);
+        assert_eq!(cut.stdout, "");
+        assert_eq!(cut.stderr.trim(), "only a part of it arrived");
+        assert_eq!(left(), [""; 0]);
+        // There is no room for it. A limit on the size of a file stands in for that.
+        let full = run_in(
+            &home,
+            "trap '' XFSZ; ulimit -f 100; ",
+            &script("a.bin", 300_000),
+            File::open(&file).unwrap(),
+        );
+        assert_ne!(full.status, 0);
+        assert_eq!(full.stdout, "");
+        assert_eq!(left(), [""; 0]);
+        // One that was written to since it was measured is whole.
+        let grown = run_in(&home, "", &script("a.bin", 200_000), File::open(&file).unwrap());
+        assert_eq!(grown.status, 0, "{}", grown.stderr);
+        assert_eq!(left(), ["a.bin"]);
+        assert_eq!(std::fs::read(grown.stdout.trim()).unwrap().len(), 300_000);
+        std::fs::remove_dir_all(&home).unwrap();
+    }
 
     #[test]
     fn files_of_one_name_in_one_second_are_all_kept() {
-        let home = std::env::temp_dir().join(format!("yonda-drop-{}", std::process::id()));
-        let run = |script: &str, handle: File| {
-            let output = Command::new("sh")
-                .args(["-c", script])
-                .env("HOME", &home)
-                .stdin(handle)
-                .output()
-                .unwrap();
-            RunResult {
-                status: output.status.code().unwrap_or(-1),
-                stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
-                stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
-            }
-        };
+        let home = home("name");
+        let run = |script: &str, handle: File| run_in(&home, "", script, handle);
         let mut there = Vec::new();
         for words in ["one", "two", "three"] {
             let directory = home.join(words);
