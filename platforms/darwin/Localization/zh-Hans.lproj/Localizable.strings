@@ -151,3 +151,7 @@
 "Connect to Another Mac" = "连接另一台 Mac";
 "name or user@address, as for ssh" = "名字或用户@地址，和 ssh 一样填";
 "%@ has no window on %@ that can be shown." = "%2$@ 上没有能打开的 %1$@ 窗口。";
+"%@ stopped" = "%@ 停下来了";
+"%@ asks you something" = "%@ 有问题问你";
+"%@ waits for your permission" = "%@ 在等你允许";
+"%@ has news" = "%@ 有新消息";
