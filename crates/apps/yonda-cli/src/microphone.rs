@@ -9,7 +9,8 @@ it is what the trial is to find out.
                                   offers it. Exits with 0 if it does, 1 if it is not
                                   installed and 3 if macOS does not show it
   sudo yonda microphone install   Install the one that came with this Yonda.app. If macOS does
-                                  not load it, it is removed again
+                                  not load it, it is removed again, and the version before
+                                  it that worked is put back
   sudo yonda microphone remove    Remove it, and nothing else
 
 Installing and removing need an administrator, for a folder of the system
@@ -87,7 +88,13 @@ mod here {
                 "The Yonda microphone {version} is installed, but macOS did not start its audio service again. Restart \
                  this Mac to have it loaded."
             )),
-            Ok(Installed::NotLoaded) => fail("this macOS did not load the Yonda microphone. It was removed again.", 1),
+            Ok(Installed::NotLoaded { back: None }) => {
+                fail("this macOS did not load the Yonda microphone. It was removed again.", 1)
+            }
+            Ok(Installed::NotLoaded { back: Some(version) }) => fail(
+                &format!("this macOS did not load the new Yonda microphone. Version {version} is back in its place."),
+                1,
+            ),
             Err(problem) => fail(&words(&problem), 1),
         }
     }

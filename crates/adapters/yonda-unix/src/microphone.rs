@@ -47,8 +47,11 @@ pub enum Installed {
     Now(String),
     /// It is in its place, and the audio service that would load it did not start again.
     AfterRestart(String),
-    /// macOS had its chance and does not show it. It was taken out again.
-    NotLoaded,
+    /// macOS had its chance and does not show it. It was taken out again, and the version that
+    /// macOS did show before is back in its place, if there was one.
+    NotLoaded {
+        back: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -196,7 +199,8 @@ fn install_with(
     let version = version(bundle).ok_or(Refused::NoApp)?;
     let place = folder.join(BUNDLE);
     // One that macOS does not show is put in anew, which tells whether macOS loads it.
-    if there(&place)?.as_ref() == Some(&version) && system.is_seen() {
+    let worked = there(&place)?.filter(|_| system.is_seen());
+    if worked.as_ref() == Some(&version) {
         return Ok(Installed::Already(version));
     }
     if let Some(marked) = quarantined(bundle) {
@@ -229,17 +233,24 @@ fn install_with(
         let _ = fs::remove_dir_all(&new);
         return Err(Refused::File(place, problem));
     }
-    clear(folder)?;
 
     if !restart(system) {
+        clear(folder)?;
         return Ok(Installed::AfterRestart(version));
     }
     if system.within(APPEAR, &|| system.is_seen()) {
+        clear(folder)?;
         return Ok(Installed::Now(version));
     }
-    take_out(folder)?;
+    if worked.is_some() {
+        fs::rename(&place, &new).map_err(at(&place))?;
+        fs::rename(&old, &place).map_err(at(&place))?;
+        clear(folder)?;
+    } else {
+        take_out(folder)?;
+    }
     restart(system);
-    Ok(Installed::NotLoaded)
+    Ok(Installed::NotLoaded { back: worked })
 }
 
 fn remove_with(system: &dyn System, folder: &Path, before_silence: impl FnOnce()) -> Result<Removed, Refused> {
@@ -749,7 +760,7 @@ pub(crate) mod tests {
                 assert_eq!(done.unwrap(), Installed::Now("1.0".into()));
                 assert_eq!(bench.left(), [BUNDLE]);
             } else {
-                assert_eq!(done.unwrap(), Installed::NotLoaded);
+                assert_eq!(done.unwrap(), Installed::NotLoaded { back: None });
                 assert!(bench.left().is_empty());
             }
         }
@@ -759,9 +770,31 @@ pub(crate) mod tests {
     fn what_macos_does_not_load_is_taken_out_again() {
         let mut bench = Bench::new("refused");
         bench.loads = |_| false;
-        assert_eq!(bench.install().0.unwrap(), Installed::NotLoaded);
+        assert_eq!(bench.install().0.unwrap(), Installed::NotLoaded { back: None });
         assert!(bench.left().is_empty());
         assert_eq!(bench.restarts(), 2);
+    }
+
+    #[test]
+    fn a_version_that_worked_comes_back_when_macos_does_not_load_the_new_one() {
+        let mut bench = Bench::new("back");
+        bench.loads = |version| version == "1.0";
+        bench.install().0.unwrap();
+        write_bundle(&bench.source(), IDENTIFIER, "1.1");
+        assert_eq!(
+            bench.install().0.unwrap(),
+            Installed::NotLoaded {
+                back: Some("1.0".into())
+            }
+        );
+        assert_eq!(version(&bench.place()).as_deref(), Some("1.0"));
+        assert!(bench.shown.get());
+        assert_eq!((bench.left(), bench.restarts()), (vec![BUNDLE.to_string()], 3));
+
+        // One that did not work either does not.
+        bench.shown.set(false);
+        assert_eq!(bench.install().0.unwrap(), Installed::NotLoaded { back: None });
+        assert!(bench.left().is_empty());
     }
 
     #[test]

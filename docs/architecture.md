@@ -579,11 +579,11 @@ Nothing else is installed, and [the command](../crates/adapters/yonda-unix/src/m
 writes nowhere else, also not under `~/.yonda`. It copies the plug-in to that folder under
 another name, gives it to root, checks the signature and the identifier of that copy, and
 renames it into place. It then ends `coreaudiod`, which macOS starts again, so all sound stops
-for a moment. If the microphone does not appear within ten seconds, the plug-in is removed and the
-audio service restarted once more. A plug-in marked as downloaded is refused. Uninstalling Yonda
-leaves the plug-in, so remove it first. Where the same version is installed and shown,
-`install` changes nothing. `yonda microphone status` says what is there, and needs
-no administrator.
+for a moment. If the microphone does not appear within ten seconds, the plug-in is removed, a
+version that macOS showed before is put back, and the audio service restarted once more. A
+plug-in marked as downloaded is refused. Uninstalling Yonda leaves the plug-in, so remove it
+first. Where the same version is installed and shown, `install` changes nothing.
+`yonda microphone status` says what is there, and needs no administrator.
 
 No program is switched to this microphone, and the default one stays as it is.
 
