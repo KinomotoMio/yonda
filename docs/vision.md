@@ -14,8 +14,8 @@ work needs your judgment, you come back as the first reader of the result.
 Trying what the agent built tells you what to write next.
 
 You should not have to keep checking whether it is time to come back. The agent knows when
-it has something for you to try and a question only you can answer. **The agent calls, and
-answering the call puts you in front of the result.**
+it needs you: for a decision, for something only you know, for your hands, or to try what it
+made. **The agent calls, and answering the call puts you in front of what it is about.**
 
 ## The moment that matters
 
@@ -33,9 +33,11 @@ of that work to the developer to make the next decision.
   setup. For a web app, bring the live page into a local browser. For a
   native app, bring the relevant window. A server can have something worth
   trying even when it has no desktop.
-- **Call only for judgment.** A call has something to try and one question about it. Being
-  done is not a reason to interrupt someone. What the person says goes back to the agent
-  in a form it can act on, and silence is never taken for a yes.
+- **Call when the person is needed.** A call is made because an agent cannot settle
+  something without them, whether or not there is anything to look at. A page, a choice or
+  a place in the page is something it may bring along. One thing is asked at a time. What the
+  person says goes back to the agent in a form it can act on, “not now” is an answer they can
+  give, and silence is never taken for a yes.
 - **Keep the work running.** Leaving a view should leave the build, the
   conversation and the application running. If the target has changed,
   say so before showing a different result.
@@ -48,8 +50,8 @@ of that work to the developer to make the next decision.
   Let the developer choose what to share, for how long, and whether anyone
   else may act on it.
 
-For each proposal, ask what the developer will be able to try when they
-come back, and which decision that will help them make.
+For each proposal, ask what the agent needs of the developer, what they
+have before them when they come back, and which decision that will help them make.
 
 See the [README](../README.md) for what works today and
 [applications across platforms](platforms.md) for how the design supports

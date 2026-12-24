@@ -52,6 +52,19 @@ pub fn project(directory: &str) -> Option<String> {
     resolver().project(directory).map(|project| project.name)
 }
 
+/// What to call the work in the directory: its project or, in none, the directory's own name.
+/// The home directory has no name that would tell anything.
+pub fn known_as(directory: &str) -> Option<String> {
+    let name = || {
+        let path = std::path::Path::new(directory);
+        let real = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+        (real != std::path::Path::new(&system::home_directory()))
+            .then(|| Some(real.file_name()?.to_string_lossy().into_owned()))
+            .flatten()
+    };
+    project(directory).or_else(name)
+}
+
 /// Whether the server has a page to look at. One that takes its time, as when it first has to
 /// build the page, is taken to.
 pub fn has_a_page(server: &yonda_protocol::ListeningPort) -> bool {

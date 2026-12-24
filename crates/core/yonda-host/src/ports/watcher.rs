@@ -55,7 +55,7 @@ impl PortWatcher {
         if let Some(policy) = &self.policy {
             let called = |port: u16| {
                 let mut waiting = calls.iter().filter(|kept| state(kept) == CallState::Waiting);
-                waiting.any(|kept| kept.call.page.port == port)
+                waiting.any(|kept| kept.call.pages().any(|page| page.port == port))
             };
             ports.retain(|port| policy.should_mirror(port) || called(port.port));
         }

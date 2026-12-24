@@ -25,6 +25,12 @@ pub mod condition;
 pub mod picture;
 pub mod servers;
 pub mod viewer;
+
+/// Seconds since 1970.
+#[cfg(unix)]
+fn now() -> u64 {
+    std::time::UNIX_EPOCH.elapsed().map_or(0, |since| since.as_secs())
+}
 use viewer::ConnectionFailure;
 
 uniffi::setup_scaffolding!();

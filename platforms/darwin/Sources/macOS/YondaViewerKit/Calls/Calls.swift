@@ -25,9 +25,11 @@ struct Asked: Equatable, Identifiable, Sendable {
     }
 
     var id: String { "\(host ?? "")/\(call.number)" }
-    var place: CallPlace { CallPlace(host: host, port: call.page.port) }
+    /// Zero for a call without a page, which is not shown yet.
+    var port: UInt16 { call.page?.port ?? 0 }
+    var place: CallPlace { CallPlace(host: host, port: port) }
     /// What to call it by, briefly.
-    var project: String { call.project ?? "localhost:\(call.page.port)" }
+    var project: String { call.project ?? "localhost:\(port)" }
     /// Who is asking and what for, as far as they said.
     var caller: String? {
         let known = [call.caller?.agent, call.caller?.task].compactMap(\.self)
@@ -36,8 +38,9 @@ struct Asked: Equatable, Identifiable, Sendable {
 
     /// Where the page is opened on this Mac; nil while there is no way to it.
     var address: URL? {
-        guard let there else { return LivePage.address(of: call.page) }
-        return there.localPort.flatMap { LivePage.address(of: Page(port: $0, connectHost: "localhost", path: call.page.path)) }
+        guard let page = call.page else { return nil }
+        guard let there else { return LivePage.address(of: page) }
+        return there.localPort.flatMap { LivePage.address(of: Page(port: $0, connectHost: "localhost", path: page.path)) }
     }
 }
 
@@ -134,7 +137,7 @@ public final class Calls {
         self.servers = servers
         servers.onCalls = { [weak self] calls in
             let host = label()
-            self?.elsewhere = calls.map {
+            self?.elsewhere = calls.filter { $0.call.page != nil }.map {
                 Asked(host: host, call: $0.call, state: $0.state, there: .init(standing: $0.standing, localPort: $0.localPort))
             }
             self?.settle()
@@ -146,7 +149,7 @@ public final class Calls {
         do {
             let found = try await Task.detached { try desk.progress() }.value
             problem = nil
-            here = found.map { Asked(call: $0.call, state: $0.state) }
+            here = found.filter { $0.call.page != nil }.map { Asked(call: $0.call, state: $0.state) }
             settle()
         } catch {
             problem = message(of: error)

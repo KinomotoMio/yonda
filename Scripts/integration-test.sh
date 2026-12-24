@@ -130,6 +130,8 @@ if [ "$(uname)" = Darwin ]; then
   OUT="$(stops false)"
   case "$OUT" in *'"decision":"block"'*"http://localhost:$PORT"*) ;; *) die "the agent was not reminded: $OUT" ;; esac
   OUT="$(stops true)"; [ -z "$OUT" ] || die "the agent was reminded again: $OUT"
+  OUT="$(cd "$TMP" && stops false)"
+  case "$OUT" in *'"decision":"block"'*) ;; *) die "the agent was not reminded without a page: $OUT" ;; esac
   YONDA_HOME="$TMP/hook" "$BIN" call "$PORT" "Does it work?" --no-wait --no-open > /dev/null || die "could not call"
   OUT="$(stops false)"; [ -z "$OUT" ] || die "the agent was reminded while a call waits: $OUT"
 

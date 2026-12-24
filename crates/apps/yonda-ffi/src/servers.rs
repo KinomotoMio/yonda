@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-pub use yonda_client::{DevServer, HostCall};
+pub use yonda_client::{DevServer, HostCall, VersionPlace};
 use yonda_host::calls::{CallState, Standing};
 use yonda_protocol::call::{Answer, Call};
 
@@ -21,6 +21,16 @@ pub struct DevServer {
 pub struct HostCall {
     pub call: Call,
     pub state: CallState,
+    #[uniffi(default = None)]
+    pub later: Option<u64>,
+    pub standing: Standing,
+    pub local_port: Option<u16>,
+    #[uniffi(default = [])]
+    pub versions: Vec<VersionPlace>,
+}
+
+#[uniffi::remote(Record)]
+pub struct VersionPlace {
     pub standing: Standing,
     pub local_port: Option<u16>,
 }
@@ -133,6 +143,21 @@ impl ServerMirror {
         #[cfg(not(unix))]
         {
             let _ = (number, answer, picture);
+            Err(YondaError::new("connecting is not available on this platform yet"))
+        }
+    }
+
+    /// Tells the host that the person said not now, for so many seconds or as long as is
+    /// usual. Fails on a host of version 0.2.0, which does not know that. Not on a thread that
+    /// draws.
+    pub fn put_off(&self, number: u32, seconds: Option<u64>) -> Result<(), YondaError> {
+        #[cfg(unix)]
+        {
+            self.mirror.put_off(number, seconds).map_err(YondaError::new)
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = (number, seconds);
             Err(YondaError::new("connecting is not available on this platform yet"))
         }
     }

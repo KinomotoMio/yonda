@@ -1,26 +1,48 @@
-//! `yonda call` and `yonda calls`: an agent asks a person to try something, and reads what
-//! they answer. What the commands print is for the agent, in words it can act on.
+//! `yonda call` and `yonda calls`: an agent needs the person, and reads what they answer. What
+//! the commands print is for the agent, in words it can act on.
 
-use yonda_host::calls::CallState;
-use yonda_protocol::call::{Kept, Verdict};
+use yonda_host::calls::{Ask, CallState, mark, page, version};
+use yonda_protocol::call::{Answer, Kept, Verdict, Wants};
+
+use crate::support::{Arguments, UsageError};
 
 pub const HELP: &str = "\
-yonda call — ask the person to come and try something you made.
+yonda call — reach the person when you need them.
 
-  yonda call <page> \"<question>\" --task \"<what you were asked to do>\"
+  yonda call \"<what you need of them>\" --task \"<what you were asked to do>\"
 
-<page> is a port, a port with a path, or the address your dev server printed:
-  5173      5173/settings      http://localhost:5173/settings
+One sentence is enough. The person gets a notification, wherever they are connected from, and
+the command prints what they answer. They are not in your conversation then, and may have
+other agents at work: --task tells them in a few words whose question it is.
 
-The person gets a notification. It opens the running page with your question under it. They
-use the page, point at part of it if they like, and answer. The command prints the answer.
-They are not in your conversation then, and may have other agents at work: --task tells them
-in a few words whose question it is, \"Make the Buy button stand out\".
+  yonda call \"Delete the old data, or keep it?\" --option Delete --option Keep
+  yonda call \"Does the sidebar close quickly enough now?\" --page 5173/settings
+  yonda call \"Is this too crowded?\" --page 5173 --at \"#buy | It takes two lines now\"
+  yonda call \"Which one?\" --version \"Narrow=5173\" --version \"Wide=5174\"
+  yonda call \"Plug in the phone and unlock it\" --do
+  yonda call \"The import runs until noon; the page is slow meanwhile\" --tell
 
 When to call
-  Something is ready to be tried, and how it looks or feels decides what you do next.
-  Do not call to say that you are done, or for what you can check yourself.
-  Ask one thing that trying the page answers: \"Does the sidebar close quickly enough now?\"
+  When they are not here and only they can settle it: a decision, something only they know,
+  something their hands have to do or somebody else has to be asked, a change of direction,
+  how a thing looks or feels. While they are here, ask in the conversation instead.
+  Not to say that you are done: Yonda tells them that you stopped. Not for what you can find
+  out or check yourself. Ask one thing at a time, in their language.
+  Never ask for a password, a key or a code. Have them enter it where it belongs, with --do.
+
+What it can bring along, in any combination that makes sense
+  --about <words>       What they have to know to answer, in a few lines at most
+  --option <words>      An answer to pick; two to four. They can still say something else
+  --page <page>         A page you serve here, running: 5173, 5173/settings or the address your
+                        dev server printed. They use it, and can point at a part of it.
+                        `yonda call <page> \"<question>\"` is the same
+  --at <css>            Marks an element of the page; \"<css> | <note>\" says something to it.
+                        Repeat it to walk them through several, each answered in turn
+  --version <name>=<page>
+                        Versions to switch between in place and to choose from; two to four
+  --do                  They are to do something, and answer that it is done or cannot be
+  --window <app>        The application whose window to open for it, like \"Simulator\"
+  --tell                Only tells them something. Nobody answers, and the command returns
 
 Waiting
   The command waits until the person answers, which can take minutes or a night. If your
@@ -28,7 +50,9 @@ Waiting
   with `yonda calls <number> --wait`. A call outlives the command that made it.
   Codex is not woken when a command ends. With Yonda's hook set up there, pass --no-wait and
   stop: the hook waits instead, and brings you the answer.
-  No answer is not a yes. Do something else meanwhile, or stop there.
+  No answer is not a yes. If they say not now, the call stays and they are told of it again
+  later. Do something else meanwhile, or stop there.
+  An answer does not prove who gave it.
 
 Options
   --task <words>        What you were asked to do, in a few words, in the person's language
@@ -44,10 +68,97 @@ Options
 If the person hears nothing, `yonda doctor` says what is in the way.
 
 Exit status
-  0  the person answered; read what they said
+  0  the person answered; read what they said. With --tell: they are told
   3  the person set the call aside without an answer
   4  nobody has answered yet
-  5  the call was withdrawn, or replaced by a newer one about the same page";
+  5  the call was withdrawn, or replaced by a newer one that asks the same or about the same
+     page";
+
+/// What `yonda call` was given.
+pub struct Request {
+    pub ask: Ask,
+    pub task: Option<String>,
+    pub wait: bool,
+    pub at_most: Option<u64>,
+    pub json: bool,
+    pub open: bool,
+}
+
+/// `None` if it is only asked how to call.
+pub fn request(tokens: &[String]) -> Result<Option<Request>, UsageError> {
+    let args = Arguments::parse(
+        tokens,
+        &["--do", "--tell", "--no-wait", "--json", "--no-open", "--help", "-h"],
+        &[
+            "--about",
+            "--option",
+            "--page",
+            "--at",
+            "--version",
+            "--window",
+            "--task",
+            "--at-most",
+        ],
+    )?;
+    if args.has("--help") || args.has("-h") {
+        return Ok(None);
+    }
+    let usage = |problem: &str| UsageError(format!("{problem}\n\n{HELP}"));
+    // A page first, as version 0.2.0 wants it, or only what is needed.
+    let (at, question) = match (args.positionals.as_slice(), args.value("--page")) {
+        ([at, question], None) => (Some(at.as_str()), question),
+        ([_, _], Some(_)) => return Err(usage("the page is there twice: before the question and with --page")),
+        ([question], _) if page(question).is_ok() => {
+            return Err(usage("say in a sentence what you need of the person there"));
+        }
+        ([question], at) => (at, question),
+        _ => return Err(usage("a call takes one sentence, in quotes")),
+    };
+    let wants = match (args.has("--do"), args.has("--tell")) {
+        (true, true) => {
+            return Err(usage(
+                "--do waits until it is done, and --tell for nothing; use one of them",
+            ));
+        }
+        (true, false) => Wants::Hands,
+        (false, true) => Wants::Nothing,
+        (false, false) => Wants::Answer,
+    };
+    let text = |name: &str| args.value(name).map(String::from);
+    Ok(Some(Request {
+        ask: Ask {
+            question: question.clone(),
+            wants,
+            about: text("--about"),
+            options: args.values("--option").to_vec(),
+            page: at.map(page).transpose().map_err(UsageError)?,
+            marks: all(args.values("--at"), mark)?,
+            versions: all(args.values("--version"), version)?,
+            window: text("--window"),
+            project: None,
+            caller: None,
+        },
+        task: text("--task"),
+        wait: !args.has("--no-wait"),
+        at_most: at_most(&args)?,
+        json: args.has("--json"),
+        open: !args.has("--no-open"),
+    }))
+}
+
+fn all<T>(texts: &[String], read: impl Fn(&str) -> Result<T, String>) -> Result<Vec<T>, UsageError> {
+    texts.iter().map(|text| read(text).map_err(UsageError)).collect()
+}
+
+/// How many seconds to wait for an answer, if not as long as it takes.
+pub fn at_most(args: &Arguments) -> Result<Option<u64>, UsageError> {
+    args.value("--at-most")
+        .map(|text| {
+            text.parse::<u64>()
+                .map_err(|_| UsageError("--at-most must be a number of seconds".to_string()))
+        })
+        .transpose()
+}
 
 /// The exit statuses in [`HELP`].
 fn status(state: CallState, kept: &Kept) -> i32 {
@@ -67,23 +178,20 @@ fn outcome(state: CallState, kept: &Kept) -> String {
     let Some(answer) = &kept.answer else {
         return match state {
             CallState::Withdrawn => format!("Call {number} was withdrawn."),
-            CallState::Replaced { by } => format!("Call {number} was replaced by call {by}, about the same page."),
+            CallState::Replaced { by } => format!("Call {number} was replaced by call {by}."),
+            _ if kept.call.wants == Wants::Nothing => format!("The person has not seen call {number} yet."),
             _ => format!(
-                "Nobody has answered call {number} yet. That is not a yes. The call stays; to wait for the answer: \
-                 yonda calls {number} --wait"
+                "Nobody has answered call {number} yet. That is not a yes. {}; to wait for the answer: \
+                 yonda calls {number} --wait",
+                if kept.later.is_some() {
+                    "The person said not now, and is told of it again later"
+                } else {
+                    "The call stays"
+                }
             ),
         };
     };
-    let words = answer.words.as_deref().filter(|words| !words.trim().is_empty());
-    let mut lines = vec![match (answer.verdict, words) {
-        (Verdict::Good, None) => "The person tried it: good as it is.".to_string(),
-        (Verdict::Good, Some(words)) => format!("The person tried it: good as it is. They add: {words}"),
-        (Verdict::Said, Some(words)) => format!("The person says: {words}"),
-        (Verdict::Said, None) => "The person pointed at something without a word.".to_string(),
-        (Verdict::SetAside, _) => {
-            "The person set the call aside without an answer. That is not a yes; do not ask the same again.".to_string()
-        }
-    }];
+    let mut lines = said(kept, answer);
     if let Some(pointed) = &answer.pointed {
         let text = pointed
             .text
@@ -107,15 +215,73 @@ fn outcome(state: CallState, kept: &Kept) -> String {
     lines.join("\n")
 }
 
+fn some(words: Option<&String>) -> Option<&str> {
+    words.map(|words| words.trim()).filter(|words| !words.is_empty())
+}
+
+/// What the person said, one thing a line.
+fn said(kept: &Kept, answer: &Answer) -> Vec<String> {
+    let words = some(answer.words.as_ref());
+    let good = match kept.call.wants {
+        Wants::Hands => "The person did it.",
+        Wants::Nothing => "The person has seen it.",
+        Wants::Answer => "The person tried it: good as it is.",
+    };
+    let first = match (answer.verdict, &answer.chosen) {
+        (Verdict::SetAside, _) => {
+            return vec![
+                "The person set the call aside without an answer. That is not a yes; do not ask the same again."
+                    .to_string(),
+            ];
+        }
+        (Verdict::Good, _) => Some(good.to_string()),
+        (Verdict::Said, Some(chosen)) => Some(format!("The person chose: {chosen}")),
+        (Verdict::Said, None) if answer.cannot => Some("The person says that it cannot be done.".to_string()),
+        (Verdict::Said, None) if words.is_none() && answer.replies.is_empty() => {
+            Some("The person pointed at something without a word.".to_string())
+        }
+        (Verdict::Said, None) => None,
+    };
+    let mut lines: Vec<String> = match (first, words) {
+        (Some(first), Some(words)) => vec![first, format!("They add: {words}")],
+        (Some(first), None) => vec![first],
+        (None, Some(words)) => vec![format!("The person says: {words}")],
+        (None, None) => vec!["The person answered each place:".to_string()],
+    };
+    let place = |mark: u32| {
+        let marked = kept.call.marks.get((mark as usize).wrapping_sub(1));
+        marked.map_or_else(|| mark.to_string(), |marked| format!("{mark} ({})", marked.selector))
+    };
+    for reply in &answer.replies {
+        let says = match (reply.verdict, some(reply.words.as_ref())) {
+            (Verdict::Good, None) => "good as it is".to_string(),
+            (Verdict::Good, Some(words)) => format!("good as it is. {words}"),
+            (Verdict::Said, words) => words.unwrap_or("nothing").to_string(),
+            (Verdict::SetAside, _) => "passed over, which is not a yes".to_string(),
+        };
+        lines.push(format!("At {}: {says}", place(reply.mark)));
+    }
+    for mark in &answer.missing {
+        lines.push(format!("Not found in the page, and not shown: {}", place(*mark)));
+    }
+    lines
+}
+
 /// The same for an agent that stopped, and is told by its hook.
 #[cfg(unix)]
 pub fn brought(kept: &Kept) -> String {
+    let call = &kept.call;
     format!(
-        "{}\n\nThat is their answer to call {}: “{}”. Act on it. If it leads to something new for them to try, ask with \
-         another call; they are at the page now.",
+        "{}\n\nThat is what they say to call {}: “{}”. Act on it. If you need them again and they are not in the \
+         conversation, make another call{}",
         outcome(CallState::Answered, kept),
-        kept.call.number,
-        kept.call.question
+        call.number,
+        call.question,
+        if call.page.is_some() {
+            "; they are at the page now."
+        } else {
+            "."
+        }
     )
 }
 
@@ -129,16 +295,6 @@ fn summary(state: CallState) -> &'static str {
     }
 }
 
-pub struct Ask<'a> {
-    pub page: &'a str,
-    pub question: &'a str,
-    pub task: Option<&'a str>,
-    pub wait: bool,
-    pub at_most: Option<u64>,
-    pub json: bool,
-    pub open: bool,
-}
-
 #[cfg(unix)]
 pub use here::{ask, list, one, withdraw};
 
@@ -146,56 +302,67 @@ pub use here::{ask, list, one, withdraw};
 mod here {
     use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-    use yonda_host::calls::{CallState, Calls, caller, page, state};
-    use yonda_protocol::call::{Kept, encode};
+    use yonda_host::calls::{CallState, Calls, caller, state};
+    use yonda_protocol::call::{Kept, Page, Wants, encode};
     use yonda_unix::{app, calls, ports};
 
-    use super::{Ask, outcome, status, summary};
+    use super::{Request, outcome, status, summary};
     use crate::support::{fail, say, warn};
 
     const LOOK_EVERY: Duration = Duration::from_millis(500);
 
     /// `yonda call`.
-    pub fn ask(ask: &Ask) -> ! {
-        let page = page(ask.page).unwrap_or_else(|problem| fail(&problem, 2));
-        let listening = ports::listening();
-        let server = listening
-            .as_ref()
-            .and_then(|ports| ports.iter().find(|port| port.port == page.port));
-        if listening.is_some() && server.is_none() {
+    pub fn ask(request: Request) -> ! {
+        let Request { mut ask, .. } = request;
+        let pages: Vec<&Page> = ask
+            .page
+            .iter()
+            .chain(ask.versions.iter().map(|version| &version.page))
+            .collect();
+        // Looking at every process takes a moment, and tells nothing about a call without a page.
+        let listening = (!pages.is_empty()).then(ports::listening).flatten();
+        if let Some(listening) = &listening
+            && let Some(page) = pages
+                .iter()
+                .find(|page| !listening.iter().any(|port| port.port == page.port))
+        {
             fail(
                 &format!("nothing is listening on port {}; start the dev server first", page.port),
                 1,
             );
         }
+        ask.project = std::env::current_dir()
+            .ok()
+            .and_then(|directory| ports::known_as(&directory.to_string_lossy()));
+        ask.caller = caller(|name| std::env::var(name).ok(), request.task.as_deref());
         let calls = calls::here();
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |since| since.as_secs());
-        let caller = caller(|name| std::env::var(name).ok(), ask.task);
         let call = calls
-            .make(page, ask.question, server, caller, now)
+            .make(ask, &listening.unwrap_or_default(), now)
             .unwrap_or_else(|problem| fail(&problem, 2));
-        if ask.open && !app::wake() {
+        if request.open && !app::wake() {
             warn(
                 "the Yonda app could not be opened from here. If it is not open already, nobody hears of the call until it is",
             );
         }
         let number = call.number;
-        if !ask.wait {
-            if ask.json {
-                say(&encode(&read(&calls, number)));
+        let is_told = call.wants == Wants::Nothing;
+        if is_told || !request.wait {
+            say(&if request.json {
+                encode(&read(&calls, number))
+            } else if is_told {
+                format!("Call {number} tells the person. Go on; there is no answer to wait for.")
             } else {
-                say(&format!(
-                    "Call {number} is waiting for the person. For the answer: yonda calls {number} --wait"
-                ));
-            }
+                format!("Call {number} is waiting for the person. For the answer: yonda calls {number} --wait")
+            });
             std::process::exit(0)
         }
         warn(&format!(
             "call {number} is waiting for the person. If this command is cut short: yonda calls {number} --wait"
         ));
-        finish(&calls, number, true, ask.at_most, ask.json)
+        finish(&calls, number, true, request.at_most, request.json)
     }
 
     /// `yonda calls <number>`.
@@ -222,11 +389,13 @@ mod here {
             let call = &kept.call;
             let agent = call.caller.as_ref().and_then(|caller| caller.agent.as_ref());
             say(&format!(
-                "{:>4}  {}  {}{}  {}{}",
+                "{:>4}  {}  {}{}{}",
                 call.number,
                 summary(state(kept)),
-                call.page.port,
-                call.page.path,
+                call.page
+                    .as_ref()
+                    .map(|page| format!("{}{}  ", page.port, page.path))
+                    .unwrap_or_default(),
                 agent.map(|agent| format!("{agent}: ")).unwrap_or_default(),
                 call.question
             ));
@@ -246,12 +415,17 @@ mod here {
     fn finish(calls: &Calls, number: u32, wait: bool, at_most: Option<u64>, json: bool) -> ! {
         let started = Instant::now();
         let patience = at_most.map(Duration::from_secs);
+        let mut put_off = None;
         let (kept, state) = loop {
             let kept = read(calls, number);
             let state = state(&kept);
             let waited = patience.is_some_and(|patience| started.elapsed() >= patience);
             if state != CallState::Waiting || !wait || waited {
                 break (kept, state);
+            }
+            if kept.later != put_off {
+                put_off = kept.later;
+                warn("the person said not now. The call stays, and they are told of it again later");
             }
             std::thread::sleep(LOOK_EVERY);
         };
@@ -267,12 +441,12 @@ mod here {
 
 #[cfg(not(unix))]
 mod elsewhere {
-    use super::Ask;
+    use super::Request;
     use crate::support::fail;
 
     const NOT_YET: &str = "calls are not available on this platform yet";
 
-    pub fn ask(_: &Ask) -> ! {
+    pub fn ask(_: Request) -> ! {
         fail(NOT_YET, 1)
     }
     pub fn one(_: u32, _: bool, _: Option<u64>, _: bool) -> ! {
@@ -290,30 +464,25 @@ pub use elsewhere::{ask, list, one, withdraw};
 
 #[cfg(test)]
 mod tests {
-    use yonda_protocol::call::{Answer, Call, Page, Pointed, Seen};
+    use yonda_protocol::call::{Pointed, Reply, Seen, decode};
 
     use super::*;
 
     fn kept(answer: Option<Answer>) -> Kept {
         Kept {
-            call: Call {
-                number: 3,
-                at: 1,
-                question: "Quick enough?".to_string(),
-                page: Page {
-                    port: 5173,
-                    connect_host: "localhost".to_string(),
-                    path: "/".to_string(),
-                },
-                project: None,
-                served_from: None,
-                caller: None,
-            },
             answer,
-            closed: None,
-            taken: false,
-            waited: false,
+            ..decode(
+                r##"{"call":{"number":3,"at":1,"question":"Quick enough?","page":{"port":5173,"connectHost":"localhost",
+                "path":"/"},"marks":[{"selector":"#buy"},{"selector":"nav"}]}}"##,
+            )
+            .unwrap()
         }
+    }
+
+    fn wanting(wants: Wants, answer: Option<Answer>) -> Kept {
+        let mut kept = kept(answer);
+        kept.call.wants = wants;
+        kept
     }
 
     fn answer(verdict: Verdict, words: Option<&str>) -> Answer {
@@ -321,6 +490,10 @@ mod tests {
             at: 2,
             verdict,
             words: words.map(String::from),
+            chosen: None,
+            cannot: false,
+            replies: Vec::new(),
+            missing: Vec::new(),
             seen: None,
             pointed: None,
             picture: None,
@@ -366,5 +539,100 @@ mod tests {
         let aside = kept(Some(answer(Verdict::SetAside, None)));
         assert_eq!(status(CallState::Taken, &aside), 3);
         assert!(outcome(CallState::Taken, &aside).contains("not a yes"));
+    }
+
+    #[test]
+    fn a_choice_a_task_and_a_walk_come_back_as_what_they_are() {
+        let of = |kept: Kept| outcome(CallState::Answered, &kept);
+        let mut chose = answer(Verdict::Said, Some("but not today"));
+        chose.chosen = Some("Delete".to_string());
+        assert_eq!(
+            of(kept(Some(chose))),
+            "The person chose: Delete\nThey add: but not today"
+        );
+
+        assert_eq!(
+            of(wanting(Wants::Hands, Some(answer(Verdict::Good, None)))),
+            "The person did it."
+        );
+        let mut cannot = answer(Verdict::Said, None);
+        cannot.cannot = true;
+        assert!(of(wanting(Wants::Hands, Some(cannot))).contains("cannot be done"));
+
+        let mut walk = answer(Verdict::Said, None);
+        walk.replies = vec![Reply {
+            mark: 1,
+            verdict: Verdict::Said,
+            words: Some("tighter".to_string()),
+        }];
+        walk.missing = vec![2];
+        assert_eq!(
+            of(kept(Some(walk))),
+            "The person answered each place:\nAt 1 (#buy): tighter\nNot found in the page, and not shown: 2 (nav)"
+        );
+    }
+
+    #[test]
+    fn not_now_is_said_to_be_no_answer() {
+        let mut waiting = kept(None);
+        waiting.later = Some(9);
+        let says = outcome(CallState::Waiting, &waiting);
+        assert!(says.contains("not a yes") && says.contains("not now"), "{says}");
+        assert_eq!(status(CallState::Waiting, &waiting), 4);
+    }
+
+    fn asked(words: &[&str]) -> Result<Request, String> {
+        let tokens: Vec<String> = words.iter().map(ToString::to_string).collect();
+        match request(&tokens) {
+            Ok(Some(request)) => Ok(request),
+            Ok(None) => Err("help".to_string()),
+            Err(error) => Err(error.0.lines().next().unwrap_or_default().to_string()),
+        }
+    }
+
+    #[test]
+    fn a_sentence_is_a_call_and_the_page_first_still_is() {
+        let ask = |words: &[&str]| asked(words).unwrap().ask;
+        assert_eq!(ask(&["Keep it?"]).page, None);
+        let old = ask(&["5173/a", "Quick enough?"]);
+        assert_eq!(old, ask(&["Quick enough?", "--page", "5173/a"]));
+        assert_eq!(old.page.unwrap().path, "/a");
+
+        let request = asked(&[
+            "Plug it in",
+            "--do",
+            "--window",
+            "Simulator",
+            "--no-wait",
+            "--task",
+            "Test it",
+        ])
+        .unwrap();
+        assert_eq!(request.ask.wants, Wants::Hands);
+        assert_eq!(request.ask.window.as_deref(), Some("Simulator"));
+        assert!(!request.wait && request.open && request.task.is_some());
+        assert_eq!(ask(&["It runs.", "--tell"]).wants, Wants::Nothing);
+
+        let walk = ask(&["Look", "--page", "5173", "--at", "#a | one", "--at", "#b"]);
+        assert_eq!(walk.marks.len(), 2);
+        let versions = ask(&["Which?", "--version", "A=5173", "--version", "B=5174/x"]);
+        assert_eq!(versions.versions[1].page.path, "/x");
+    }
+
+    #[test]
+    fn what_cannot_be_a_call_is_refused_with_a_reason() {
+        for (words, says) in [
+            (&[][..], "one sentence"),
+            (&["Keep", "it?"], "is not a page"),
+            (&["a", "b", "c"], "one sentence"),
+            (&["5173"], "sentence"),
+            (&["5173", "Good?", "--page", "5173"], "twice"),
+            (&["Go", "--do", "--tell"], "one of them"),
+            (&["Look", "--page", "example.com:80"], "another machine"),
+            (&["Which?", "--version", "5173"], "is not a version"),
+        ] {
+            let problem = asked(words).err().unwrap();
+            assert!(problem.contains(says), "{words:?}: {problem}");
+        }
     }
 }

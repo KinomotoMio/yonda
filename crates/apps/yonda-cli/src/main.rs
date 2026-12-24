@@ -20,8 +20,9 @@ const USAGE: &str = "\
 yonda — use another machine as your dev machine, from this one.
 
 For an agent, on the machine it works on:
-  yonda call <page> \"<question>\"   Ask the person to try a page you serve, and wait for what
-                                 they say. Read `yonda call --help` before the first call
+  yonda call \"<what you need>\"   Reach the person when you need them, with a page to try or
+                                 without, and wait for what they say. Read `yonda call
+                                 --help` before the first call
   yonda calls [<number>]        The calls of the last week, or one and its answer
   yonda hook                    For the agent's own hooks: tells it of calls, and to make one
                                  when it stops and you are away. `yonda hook --help` sets it up
@@ -126,7 +127,8 @@ fn run(tokens: &[String]) -> Result<(), UsageError> {
         "host" => {
             let Some((subcommand, rest)) = rest.split_first() else {
                 return Err(UsageError(
-                    "usage: yonda host ports|watch|answer|attach|report|pacing|transport|repair|serve".to_string(),
+                    "usage: yonda host ports|watch|answer|later|attach|report|pacing|transport|repair|serve"
+                        .to_string(),
                 ));
             };
             let args = Arguments::parse(
@@ -134,10 +136,11 @@ fn run(tokens: &[String]) -> Result<(), UsageError> {
                 &["--all", "--json", "--demo"],
                 &["--interval", "--socket", "--back", "--output", "--every"],
             )?;
-            let allowed = usize::from(matches!(
-                subcommand.as_str(),
-                "pacing" | "transport" | "repair" | "answer"
-            ));
+            let allowed = match subcommand.as_str() {
+                "pacing" | "transport" | "repair" | "answer" => 1,
+                "later" => 2,
+                _ => 0,
+            };
             if let Some(extra) = args.positionals.get(allowed) {
                 return Err(UsageError(format!("unexpected argument {extra}")));
             }
@@ -163,6 +166,14 @@ fn run(tokens: &[String]) -> Result<(), UsageError> {
                     host::run_answer(number.ok_or_else(|| {
                         UsageError("usage: yonda host answer <number>, with the answer on standard input".to_string())
                     })?)
+                }
+                "later" => {
+                    let numbers = args.positionals.iter().map(|number| number.parse::<u64>().ok());
+                    let numbers: Option<Vec<u64>> = numbers.collect();
+                    let usage = || UsageError("usage: yonda host later <number> [<seconds>]".to_string());
+                    let numbers = numbers.ok_or_else(usage)?;
+                    let number = numbers.first().and_then(|number| u32::try_from(*number).ok());
+                    host::run_later(number.ok_or_else(usage)?, numbers.get(1).copied())
                 }
                 "attach" => host::run_attach(args.value("--socket")),
                 "report" => host::run_report(
@@ -245,32 +256,10 @@ fn run(tokens: &[String]) -> Result<(), UsageError> {
             };
             record_commands::run_replay(file, args.value("--pacing"), every(&args)?, args.value("--output"));
         }
-        "call" => {
-            let args = Arguments::parse(
-                rest,
-                &["--no-wait", "--json", "--no-open", "--help", "-h"],
-                &["--task", "--at-most"],
-            )?;
-            if args.has("--help") || args.has("-h") {
-                say(call::HELP);
-                return Ok(());
-            }
-            let [page, question] = args.positionals.as_slice() else {
-                return Err(UsageError(format!(
-                    "a call takes a page and one question, in quotes\n\n{}",
-                    call::HELP
-                )));
-            };
-            call::ask(&call::Ask {
-                page,
-                question,
-                task: args.value("--task"),
-                wait: !args.has("--no-wait"),
-                at_most: at_most(&args)?,
-                json: args.has("--json"),
-                open: !args.has("--no-open"),
-            });
-        }
+        "call" => match call::request(rest)? {
+            Some(request) => call::ask(request),
+            None => say(call::HELP),
+        },
         "calls" => {
             let args = Arguments::parse(rest, &["--wait", "--json", "--withdraw"], &["--at-most"])?;
             let number = match args.positionals.as_slice() {
@@ -286,7 +275,7 @@ fn run(tokens: &[String]) -> Result<(), UsageError> {
             if args.has("--withdraw") {
                 call::withdraw(number);
             } else {
-                let at_most = at_most(&args)?;
+                let at_most = call::at_most(&args)?;
                 call::one(
                     number,
                     args.has("--wait") || at_most.is_some(),
@@ -341,16 +330,6 @@ fn run(tokens: &[String]) -> Result<(), UsageError> {
         other => return Err(UsageError(format!("unknown command: {other}\n\n{USAGE}"))),
     }
     Ok(())
-}
-
-/// How many seconds to wait for an answer, if not as long as it takes.
-fn at_most(args: &Arguments) -> Result<Option<u64>, UsageError> {
-    args.value("--at-most")
-        .map(|text| {
-            text.parse::<u64>()
-                .map_err(|_| UsageError("--at-most must be a number of seconds".to_string()))
-        })
-        .transpose()
 }
 
 /// How many streams before the latest the record asked for is of.

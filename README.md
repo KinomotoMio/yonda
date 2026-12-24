@@ -193,14 +193,14 @@ stop. Run only one sharing service per account.
 
 ## Let an agent call you
 
-An agent can ask you to try what it made, on this Mac or on the one this Mac is connected
-to. Set it up once, by telling your agent:
+An agent that needs you can call you, on this Mac or from the one this Mac is connected to:
+for a decision, for something only you know or can do, or to try what it made. Set it up once, by telling your agent:
 
 > Run `yonda hook --help` and add Yonda's hook to your settings.
 
 From then on Claude Code or Codex knows it can call you. While you are here it tells you in
-the conversation, as ever. When it is about to stop and you have left, and your project is
-serving a page, it is reminded to call you if that page needs your eyes. You are taken to have
+the conversation, as ever. When it is about to stop and you have left, it is reminded to call
+you if there is something only you can settle. You are taken to have
 left when the screen is locked, when nothing was touched for two minutes, or when the agent
 runs over SSH.
 
@@ -210,7 +210,11 @@ answer. Interrupt it to go on in the conversation instead.
 
 Without the hook, ask for a call in a prompt:
 
-> When something is ready for me to try, run `yonda call --help`, then call me and wait.
+> When you need me and I am not here, run `yonda call --help`, then call me and wait.
+
+A call can bring background, answers to pick from, a running page with the places to look at,
+or versions to compare. The app shows calls that have a page so far, and the page with the
+question; the rest is in the command.
 
 You get a notification with the agent's question. It opens the running page. Use it, click
 **Point** to pick the part you mean, and answer. The agent receives your words, a selector
@@ -229,7 +233,8 @@ changes in the same window.
 - To be called from another Mac, connect to it once. Yonda stays connected with its windows
   closed, connects again after the network was away, and does so when you next open it.
   The page opens here, and your answer goes to the agent there. **Disconnect** ends that.
-- Calls are about http pages.
+- The page a call brings is an http page.
+- An agent never needs a password, a key or a code by way of a call. Do not give it one.
 - The app speaks English and simplified Chinese, whichever this Mac does.
 - No answer is never taken for a yes. An answer is also no proof of who gave it, so do not
   use it to authorize something that needs one.
@@ -248,7 +253,7 @@ Replace the placeholders before running these commands.
 
 | Command | Effect |
 |---|---|
-| `yonda call <page> "<question>" --task "<words>"` | For an agent: ask the person to try a page, saying what it was asked to do, and wait for the answer. |
+| `yonda call "<what it needs>" --task "<words>"` | For an agent: reach the person when only they can settle something, and wait for the answer. `--page` brings a page to try; `yonda call --help` has the rest. |
 | `yonda calls` | List the calls of the last week. Add a number to read one and its answer. |
 | `yonda hook` | For an agent's own hooks: tells it of calls, and reminds it to make one when you are away. `yonda hook --help` says how to add it. |
 | `yonda doctor [<host>]` | Say what does not work on this Mac, or on the way to the host and there, and what to do about it. For programs there are `--json` and an [exit status](docs/platforms.md#installation-and-diagnostics). |

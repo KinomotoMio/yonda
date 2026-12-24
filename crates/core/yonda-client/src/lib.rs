@@ -21,6 +21,6 @@ pub mod viewer;
 pub mod window;
 
 pub use forward::{Forward, ForwardPlan};
-pub use session::{DevServer, HostCall, MirrorEvent, MirrorSession, PortForwarder};
+pub use session::{DevServer, HostCall, MirrorEvent, MirrorSession, PortForwarder, VersionPlace};
 pub use settings::ClientSettings;
 pub use window::{WindowClient, WindowObserver};

@@ -140,7 +140,7 @@ struct SystemNoticesTests {
     private func outcome(_ number: UInt32, through center: Center?) async throws -> Announcement? {
         calls.announced = nil
         let page = Page(port: 5173, connectHost: "127.0.0.1", path: "/")
-        let call = Call(number: number, at: 1, question: "Good?", page: page, project: nil, servedFrom: nil, caller: nil)
+        let call = Call(number: number, at: 1, question: "Good?", wants: .answer, page: page, project: nil, servedFrom: nil, caller: nil)
         SystemNotices(calls: calls, center: center).announce(Asked(call: call, state: .waiting))
         for _ in 0..<200 where calls.announced == nil { try await Task.sleep(for: .milliseconds(10)) }
         return calls.announced

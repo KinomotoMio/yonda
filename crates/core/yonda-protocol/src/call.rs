@@ -1,8 +1,13 @@
-//! A call: an agent asks a person to come and try something it made, and the person answers.
+//! A call: an agent needs the person, for a decision, for something only they know or for
+//! their hands, and the person answers. A page it is about is only something it may bring.
 //!
 //! Both are kept on the machine the agent works on, as JSON, so that neither has to be there
 //! while the other is: an agent that was cut short finds the answer later, and a person who
 //! was away finds the call. A field added later is optional, as in every message here.
+//!
+//! Version 0.2.0 needs every call it reads to have a page, and knows three verdicts. What
+//! it could not read is therefore kept out of its way (see [`HostMessage`](crate::HostMessage)),
+//! and a [`Verdict`] gets no new values: what more an answer says is in fields of its own.
 
 use serde::{Deserialize, Serialize};
 
@@ -36,7 +41,50 @@ pub struct Caller {
     pub session: Option<String>,
 }
 
-/// What an agent asks a person to try, and what it wants to know.
+/// What an agent needs of the person.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Wants {
+    /// Their hands: that they do something, and say that it is done or cannot be.
+    Hands,
+    /// Nothing: they are only to know.
+    Nothing,
+    /// An answer. Also what a later version wants and this one does not know.
+    #[default]
+    #[serde(other)]
+    Answer,
+}
+
+impl Wants {
+    fn is_answer(&self) -> bool {
+        *self == Wants::Answer
+    }
+}
+
+/// An element of the page that the question is about.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Mark {
+    /// A CSS selector. The first element it finds is meant.
+    pub selector: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
+/// One of several pages the person is to choose from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Version {
+    pub name: String,
+    pub page: Page,
+    /// As in [`Call`], for this page.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub served_from: Option<String>,
+}
+
+/// What an agent needs the person for, and what it brings along.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Call {
@@ -44,9 +92,29 @@ pub struct Call {
     pub number: u32,
     /// Seconds since 1970.
     pub at: u64,
+    /// What it needs, in a sentence, whatever it [`Wants`].
     pub question: String,
-    pub page: Page,
-    /// Name of the project the page belongs to, if known.
+    #[serde(default, skip_serializing_if = "Wants::is_answer")]
+    pub wants: Wants,
+    /// What the person has to know to answer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub about: Option<String>,
+    /// Answers to choose from. The person may still say something else.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub options: Vec<String>,
+    /// The page to look at. With `versions`, that of the first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page: Option<Page>,
+    /// What to look at in it, one after the other.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub marks: Vec<Mark>,
+    /// Pages to switch between in place, and to choose from.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub versions: Vec<Version>,
+    /// The application whose window to open for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window: Option<String>,
+    /// Name of the project the page belongs to or, without a page, the agent works in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project: Option<String>,
     /// The directory the page was being served from, if known: how a different page that
@@ -58,11 +126,22 @@ pub struct Call {
     pub caller: Option<Caller>,
 }
 
-/// What the person's answer comes to.
+impl Call {
+    /// Every page the person may be shown.
+    pub fn pages(&self) -> impl Iterator<Item = &Page> {
+        self.page
+            .iter()
+            .chain(self.versions.iter().map(|version| &version.page))
+    }
+}
+
+/// What the person's answer comes to. No further ones are added: 0.2.0 loses a message that
+/// has one it does not know.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Verdict {
-    /// They tried it and it is good as it is.
+    /// They tried it and it is good as it is; did what they were asked to; or have seen what
+    /// they were only to know.
     Good,
     /// Read what they said.
     Said,
@@ -99,6 +178,17 @@ pub struct Pointed {
     pub height: u32,
 }
 
+/// What the person says to one of the marks.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Reply {
+    /// Which, counted from 1.
+    pub mark: u32,
+    pub verdict: Verdict,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub words: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Answer {
@@ -108,6 +198,17 @@ pub struct Answer {
     /// In the person's own words.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub words: Option<String>,
+    /// The option, or the name of the version, they chose. The verdict is then `Said`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chosen: Option<String>,
+    /// What they were asked to do cannot be done. The verdict is then `Said`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cannot: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub replies: Vec<Reply>,
+    /// The marks, counted from 1, whose place was not in the page.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub missing: Vec<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seen: Option<Seen>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -140,10 +241,14 @@ pub struct Kept {
     /// Whether an agent has been given the answer.
     #[serde(default)]
     pub taken: bool,
-    /// Whether an agent is kept from stopping until there is an answer, or was and was let go
-    /// without one.
+    /// Whether an agent has stopped on account of it: it is kept from stopping until there is
+    /// an answer, or was let go without one. When it stops again, that is about something else.
     #[serde(default)]
     pub waited: bool,
+    /// The person said not now. It still waits, and they are told of it again at this time, in
+    /// seconds since 1970.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub later: Option<u64>,
 }
 
 /// How far a call has come.
@@ -183,18 +288,43 @@ pub enum Standing {
     },
 }
 
+/// Of the page the call is about. One without a page has nothing that could be gone.
+pub fn standing(call: &Call, ports: &[ListeningPort]) -> Standing {
+    call.page.as_ref().map_or(Standing::Same, |page| {
+        standing_of(page, call.project.as_ref(), call.served_from.as_ref(), ports)
+    })
+}
+
+/// Of each of its versions, in their order.
+pub fn standings(call: &Call, ports: &[ListeningPort]) -> Vec<Standing> {
+    let of = |version: &Version| {
+        standing_of(
+            &version.page,
+            version.project.as_ref(),
+            version.served_from.as_ref(),
+            ports,
+        )
+    };
+    call.versions.iter().map(of).collect()
+}
+
 /// A server that was restarted is the same one, so it is recognised by where it runs and not
 /// by its process.
-pub fn standing(call: &Call, ports: &[ListeningPort]) -> Standing {
-    let Some(now) = ports.iter().find(|port| port.port == call.page.port) else {
+fn standing_of(
+    page: &Page,
+    project: Option<&String>,
+    served_from: Option<&String>,
+    ports: &[ListeningPort],
+) -> Standing {
+    let Some(now) = ports.iter().find(|port| port.port == page.port) else {
         return Standing::Gone;
     };
-    let same_place = match (&call.served_from, &now.cwd) {
+    let same_place = match (served_from, &now.cwd) {
         (Some(then), Some(now)) => then == now,
         // Not known, so there is nothing to say against it.
         _ => true,
     };
-    if same_place || (call.project.is_some() && call.project == now.project) {
+    if same_place || (project.is_some() && project == now.project.as_ref()) {
         Standing::Same
     } else {
         Standing::Another {
@@ -223,11 +353,17 @@ mod tests {
             number: 3,
             at: 1_800_000_000,
             question: "收起够快吗？".to_string(),
-            page: Page {
+            wants: Wants::Answer,
+            about: None,
+            options: Vec::new(),
+            page: Some(Page {
                 port: 5173,
                 connect_host: "127.0.0.1".to_string(),
                 path: "/settings".to_string(),
-            },
+            }),
+            marks: Vec::new(),
+            versions: Vec::new(),
+            window: None,
             project: None,
             served_from: None,
             caller: None,
@@ -235,7 +371,9 @@ mod tests {
         let text = encode(&call);
 
         assert!(!text.contains("project") && text.contains("connectHost"), "{text}");
-        assert!(!text.contains("caller"), "{text}");
+        for absent in ["caller", "wants", "options", "marks", "versions"] {
+            assert!(!text.contains(absent), "{text}");
+        }
         assert_eq!(decode(&text), Some(call));
     }
 

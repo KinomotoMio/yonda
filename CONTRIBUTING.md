@@ -41,7 +41,7 @@ it. The following entry points work for a contributor or a coding agent.
 | Window discovery on the host | [ScreenWindowProvider.swift](platforms/darwin/Sources/macOS/YondaHostKit/ScreenWindowProvider.swift) | Check the list with both host products. Record the permissions and Spaces used. |
 | Window checks from the CLI | [window_commands.rs](crates/apps/yonda-cli/src/window_commands.rs) | Run the probe without opening a viewer. Frame counts confirm receipt only. |
 | Stream metrics and their presentation | [Record measures](crates/core/yonda-protocol/src/record/digest.rs) and [CLI output](crates/apps/yonda-cli/src/record_commands.rs) | Compare summaries of the same saved record before and after the change. |
-| What a call needs, or what its answer counts for | [Calls](crates/core/yonda-host/src/calls.rs) | Run `cargo test -p yonda-host calls`. |
+| What a call may say, or what its answer counts for | [Asking](crates/core/yonda-host/src/calls/asking.rs) and [Calls](crates/core/yonda-host/src/calls.rs) | Run `cargo test -p yonda-host calls`. |
 | When an agent is reminded to call, or what it is told | [Away](crates/core/yonda-host/src/away.rs), and the words in [the command](crates/apps/yonda-cli/src/hook.rs) | Run `cargo test -p yonda-host away` and `cargo test -p yonda-cli hook`. Then try a real agent: the words decide whether it calls too often. |
 | How a person answers a call | [CallWindow.swift](platforms/darwin/Sources/macOS/YondaViewerKit/Calls/CallWindow.swift) | Run the Swift `CallTests` and `LivePageTests`. Answer a call in the app, then ask again about the same page. |
 | Which ports to mirror | [MirrorPolicy](crates/core/yonda-host/src/ports/policy.rs) | Run `cargo test -p yonda-host ports` with a fixture for the changed decision. |

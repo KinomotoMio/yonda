@@ -1,21 +1,20 @@
-//! Whether an agent that is about to stop should call the person first. Decided here: when
-//! somebody counts as away, and which of the running pages a call could be about.
+//! Whether an agent that is about to stop is reminded that it can call the person. Decided
+//! here: when somebody counts as away, and when a call would be one too many.
 //!
-//! An agent that stops says so where it was asked, and a person who left does not see it.
-//! Most of the time that is fine, and being told to call every time would teach everybody to
-//! ignore calls. So this speaks up only where a call can be made and is not being made.
+//! That it stopped, a notice tells. The reminder is for what an agent would
+//! otherwise leave in the conversation, for somebody who is not there to read it: something
+//! only they can settle, with or without a page to look at.
 
 use std::time::Duration;
 
-use yonda_protocol::ListeningPort;
-use yonda_protocol::call::{CallState, Kept, Verdict, state};
+use yonda_protocol::call::{CallState, Kept, Verdict, Wants, state};
 
 /// Nobody has touched this machine for so long: they are not waiting in front of it. Short,
 /// because an agent stops only once, and somebody who left two minutes before that would
 /// otherwise never hear of it. Somebody who only sat still gets a notification.
 const AWAY_AFTER: Duration = Duration::from_secs(2 * 60);
 
-/// How long the pages of a project are left alone after the person set a call about one
+/// How long the agents of a project leave the person alone after they set a call from one
 /// aside, in seconds.
 const LEFT_ALONE_FOR: u64 = 60 * 60;
 
@@ -45,36 +44,29 @@ impl Presence {
     }
 }
 
-/// The servers a person who is away could be called about by an agent that works in
-/// `project` and is about to stop; none when it had better just stop. `now` is in seconds
-/// since 1970.
-pub fn worth_a_call<'a>(
-    project: &str,
+/// Whether an agent that works in `project`, in the conversation `session`, and is about to
+/// stop may call a person who is away. `now` is in seconds since 1970.
+pub fn may_be_called(
+    project: Option<&str>,
+    session: Option<&str>,
     presence: Presence,
-    servers: &'a [ListeningPort],
     kept: &[Kept],
     now: u64,
-) -> Vec<&'a ListeningPort> {
-    let ours: Vec<&ListeningPort> = servers
-        .iter()
-        .filter(|server| server.project.as_deref() == Some(project))
-        .collect();
+) -> bool {
     let is_ours = |kept: &&Kept| {
-        kept.call.project.as_deref() == Some(project) || ours.iter().any(|s| s.port == kept.call.page.port)
+        let caller = kept.call.caller.as_ref();
+        (project.is_some() && kept.call.project.as_deref() == project)
+            || (session.is_some() && caller.and_then(|caller| caller.session.as_deref()) == session)
     };
     // One question at a time, and no asking again somebody who would rather not be asked.
     let is_enough = kept.iter().filter(is_ours).any(|kept| match state(kept) {
-        CallState::Waiting => true,
+        CallState::Waiting => kept.call.wants != Wants::Nothing,
         CallState::Answered | CallState::Taken => kept.answer.as_ref().is_some_and(|answer| {
             answer.verdict == Verdict::SetAside && now.saturating_sub(answer.at) < LEFT_ALONE_FOR
         }),
         CallState::Withdrawn | CallState::Replaced { .. } => false,
     });
-    if is_enough || !presence.is_away() {
-        Vec::new()
-    } else {
-        ours
-    }
+    presence.is_away() && !is_enough
 }
 
 /// Whether what a server says first, asked for `/`, is that it has a page to look at. Not
@@ -96,7 +88,7 @@ pub fn has_a_page(head: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use yonda_protocol::call::{Answer, Call, Page};
+    use yonda_protocol::call::{Answer, decode};
 
     use super::*;
 
@@ -106,57 +98,24 @@ mod tests {
         Presence::new(false, false, AWAY_AFTER)
     }
 
-    fn server(port: u16, project: Option<&str>) -> ListeningPort {
-        ListeningPort {
-            port,
-            connect_host: "127.0.0.1".to_string(),
-            pid: 1,
-            process: "node".to_string(),
-            cwd: None,
-            project: project.map(String::from),
-            worktree: false,
-        }
-    }
-
-    fn kept(port: u16, verdict: Option<(Verdict, u64)>) -> Kept {
+    /// A call from the project `shop`, made in the conversation `a`.
+    fn kept(wants: &str, verdict: Option<(Verdict, u64)>) -> Kept {
+        let call = format!(
+            r#"{{"number":1,"at":1,"question":"Keep it?","wants":"{wants}","project":"shop","caller":{{"session":"a"}}}}"#
+        );
+        let answer = |(verdict, at)| Answer {
+            verdict,
+            at,
+            ..decode(r#"{"at":1,"verdict":"good"}"#).unwrap()
+        };
         Kept {
-            call: Call {
-                number: 1,
-                at: NOW - 10_000,
-                question: "Quick enough?".to_string(),
-                page: Page {
-                    port,
-                    connect_host: "localhost".to_string(),
-                    path: "/".to_string(),
-                },
-                project: Some("shop".to_string()),
-                served_from: None,
-                caller: None,
-            },
-            answer: verdict.map(|(verdict, at)| Answer {
-                at,
-                verdict,
-                words: None,
-                seen: None,
-                pointed: None,
-                picture: None,
-            }),
-            closed: None,
-            taken: verdict.is_some(),
-            waited: false,
+            answer: verdict.map(answer),
+            ..decode(&format!(r#"{{"call":{call}}}"#)).unwrap()
         }
     }
 
-    fn ports(presence: Presence, kept: &[Kept]) -> Vec<u16> {
-        let servers = [
-            server(5173, Some("shop")),
-            server(3000, Some("other")),
-            server(5432, None),
-        ];
-        worth_a_call("shop", presence, &servers, kept, NOW)
-            .iter()
-            .map(|server| server.port)
-            .collect()
+    fn may(kept: Kept) -> bool {
+        may_be_called(Some("shop"), Some("b"), away(), &[kept], NOW)
     }
 
     #[test]
@@ -168,22 +127,30 @@ mod tests {
     }
 
     #[test]
-    fn a_call_is_worth_it_about_what_this_project_runs_and_only_while_nobody_is_there() {
-        assert_eq!(ports(away(), &[]), [5173]);
-        assert!(ports(Presence::new(false, false, Duration::ZERO), &[]).is_empty());
-        assert!(worth_a_call("shop", away(), &[server(3000, Some("other"))], &[], NOW).is_empty());
+    fn whoever_is_away_may_be_called_and_nobody_who_is_there() {
+        assert!(may_be_called(Some("shop"), None, away(), &[], NOW));
+        assert!(may_be_called(None, None, away(), &[], NOW));
+        let here = Presence::new(false, false, Duration::ZERO);
+        assert!(!may_be_called(Some("shop"), None, here, &[], NOW));
     }
 
     #[test]
     fn nobody_is_asked_twice_at_once_nor_soon_after_they_would_rather_not() {
-        assert!(ports(away(), &[kept(5173, None)]).is_empty());
-        assert!(ports(away(), &[kept(5173, Some((Verdict::SetAside, NOW - 60)))]).is_empty());
-        assert_eq!(
-            ports(away(), &[kept(5173, Some((Verdict::SetAside, NOW - LEFT_ALONE_FOR)))]),
-            [5173]
-        );
-        // What they said was dealt with, and there is something new to try.
-        assert_eq!(ports(away(), &[kept(5173, Some((Verdict::Said, NOW - 60)))]), [5173]);
+        assert!(!may(kept("answer", None)));
+        assert!(!may(kept("answer", Some((Verdict::SetAside, NOW - 60)))));
+        assert!(may(kept("answer", Some((Verdict::SetAside, NOW - LEFT_ALONE_FOR)))));
+        // What they said was dealt with, and there may be something new to ask.
+        assert!(may(kept("answer", Some((Verdict::Said, NOW - 60)))));
+        // Having been told something, they were not asked anything.
+        assert!(may(kept("nothing", None)));
+    }
+
+    #[test]
+    fn another_project_is_another_matter_unless_the_same_agent_asks() {
+        let waiting = [kept("answer", None)];
+        assert!(may_be_called(Some("blog"), Some("b"), away(), &waiting, NOW));
+        assert!(!may_be_called(Some("blog"), Some("a"), away(), &waiting, NOW));
+        assert!(may_be_called(None, None, away(), &waiting, NOW));
     }
 
     #[test]

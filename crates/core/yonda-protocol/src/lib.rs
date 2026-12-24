@@ -2,8 +2,9 @@
 //!
 //! Two channels exist. The port stream (this module) is one-way: the host writes one JSON
 //! object per line and the client reads them. The window channel ([`attach`]) is two-way and
-//! carries video. A [`call`] is neither: it is kept on the host until it is answered. Nor is
-//! what [`doctor`] goes by, which an app leaves on its own machine. Nothing here opens a
+//! carries video. A [`call`] is neither: it is kept on the host until it is answered, and a
+//! [`notice`] until the agent goes on; the port stream tells of both. Nor is what
+//! [`doctor`] goes by, which an app leaves on its own machine. Nothing here opens a
 //! connection, so this crate builds for every platform a host or a client may run on.
 
 pub mod attach;
@@ -11,11 +12,13 @@ pub mod call;
 pub mod datagram;
 pub mod doctor;
 pub mod keys;
+pub mod notice;
 pub mod record;
 pub mod spare;
 pub mod strategy;
 
-use serde::{Deserialize, Serialize};
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Deserializer, Serialize};
 
 /// Bumped when a message changes meaning. Additions do not need it: unknown message types
 /// and unknown fields are ignored by older clients.
@@ -49,6 +52,8 @@ pub enum Kind {
     Snapshot,
     /// What agents on the host are asking the person.
     Calls,
+    /// Which agents on the host stopped or wait.
+    Notices,
     Ping,
 }
 
@@ -63,8 +68,24 @@ pub struct HostMessage {
     pub hostname: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ports: Option<Vec<ListeningPort>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// The calls with a page. Version 0.2.0 loses the whole message over one without.
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "those_known")]
     pub calls: Option<Vec<call::Kept>>,
+    /// The calls without one, in the same message.
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "those_known")]
+    pub asks: Option<Vec<call::Kept>>,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "those_known")]
+    pub notices: Option<Vec<notice::Notice>>,
+}
+
+/// A list without what this version cannot read, which is then not the end of the rest.
+fn those_known<'de, D: Deserializer<'de>, T: DeserializeOwned>(from: D) -> Result<Option<Vec<T>>, D::Error> {
+    let all: Option<Vec<serde_json::Value>> = Deserialize::deserialize(from)?;
+    Ok(all.map(|all| {
+        all.into_iter()
+            .filter_map(|one| serde_json::from_value(one).ok())
+            .collect()
+    }))
 }
 
 impl HostMessage {
@@ -88,9 +109,26 @@ impl HostMessage {
     /// The calls that wait on the host, and what became of the latest others. Clients that
     /// do not know it skip it, as they do every kind of message they do not know.
     pub fn calls(calls: Vec<call::Kept>) -> Self {
+        let (calls, asks): (Vec<_>, Vec<_>) = calls.into_iter().partition(|kept| kept.call.page.is_some());
         HostMessage {
             calls: Some(calls),
+            asks: Some(asks).filter(|asks| !asks.is_empty()),
             ..Self::empty(Kind::Calls)
+        }
+    }
+
+    /// All the calls of the message, the latest first.
+    pub fn every_call(&self) -> Vec<call::Kept> {
+        let mut all: Vec<_> = self.calls.iter().chain(&self.asks).flatten().cloned().collect();
+        all.sort_by_key(|kept| std::cmp::Reverse(kept.call.number));
+        all
+    }
+
+    /// Every notice that stands on the host, the latest first. Skipped like the calls.
+    pub fn notices(notices: Vec<notice::Notice>) -> Self {
+        HostMessage {
+            notices: Some(notices),
+            ..Self::empty(Kind::Notices)
         }
     }
 
@@ -106,6 +144,8 @@ impl HostMessage {
             hostname: None,
             ports: None,
             calls: None,
+            asks: None,
+            notices: None,
         }
     }
 

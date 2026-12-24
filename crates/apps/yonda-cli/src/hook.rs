@@ -10,12 +10,11 @@ use yonda_protocol::ListeningPort;
 pub const HELP: &str = "\
 yonda hook — for the hooks of a coding agent: Claude Code and Codex.
 
-  When a session starts, the agent is told in two sentences that `yonda call` is there.
-  When it is about to stop, it is reminded once to call you, and only if all of this holds:
-    you are away: the screen is locked, nothing was touched for two minutes, or the agent
-      was started over SSH;
-    the project it works in is serving a page on this machine;
-    no call about that project is waiting for you, and you set none aside in the last hour.
+  When a session starts, the agent is told in a few sentences that `yonda call` is there.
+  When it is about to stop, it is reminded once that it can call you if there is something
+  only you can settle. That is only if you are away: the screen is locked, nothing was touched
+  for two minutes, or the agent was started over SSH. And only if no call from it or its
+  project is waiting for you, and you set none aside in the last hour.
   When it stops with a call of its own waiting, and nothing would wake it once you answer, the
   hook waits in its place, for as long as its timeout says, and hands it your answer. Until
   then the conversation shows as busy. Interrupt it to go on there instead. That is Codex;
@@ -36,19 +35,20 @@ directory that CLAUDE_CONFIG_DIR or CODEX_HOME names. Codex then wants it truste
 The agent needs `yonda` on its PATH. `yonda doctor`, run by the agent, says whether it finds it.";
 
 const INTRODUCTION: &str = "\
-`yonda call <page> \"<question>\"` asks the person to try a page you serve on this machine and prints what they say; it \
-reaches them when they are not here. While they are, just tell them in the conversation. You are told when you are about \
-to stop and they have left. Someone who answered a call is looking at that page: ask about your next version of it with \
-another. `yonda call --help` says how.";
+`yonda call \"<what you need>\"` reaches the person when they are not here, and prints what they answer. It is for what \
+only they can settle: a decision, something only they know, something their hands have to do, how a thing you made looks \
+or feels. It can bring a page you serve, a choice, or versions to compare. While they are here, ask in the conversation. \
+Being done is no reason to call: they are told that you stopped. You are reminded of this when you are about to stop and \
+they have left. `yonda call --help` says how.";
 
 /// What the hook replies to the event an agent handed it, if anything. `answer` is what the
 /// person said to a call made in the conversation it is given, and may take as long as they do
-/// if it is told to wait. `candidates` finds what a call could be about for an agent working in
-/// the directory it is given.
+/// if it is told to wait. `may_call` finds, for an agent working in a directory and in a
+/// conversation, whether it is to be reminded that it can call, and which pages it serves.
 fn reply(
     event: &Value,
     answer: impl FnOnce(&str, bool) -> Option<String>,
-    candidates: impl FnOnce(&str) -> Vec<ListeningPort>,
+    may_call: impl FnOnce(&str, Option<&str>) -> Option<Vec<ListeningPort>>,
 ) -> Option<Value> {
     let text = |name: &str| event.get(name).and_then(Value::as_str);
     let go_on = |reason: String| json!({ "decision": "block", "reason": reason });
@@ -70,8 +70,7 @@ fn reply(
             if is_told {
                 return None;
             }
-            let servers = candidates(text("cwd")?);
-            (!servers.is_empty()).then(|| go_on(reminder(&servers, is_woken)))
+            may_call(text("cwd")?, text("session_id")).map(|servers| go_on(reminder(&servers, is_woken)))
         }
         _ => None,
     }
@@ -91,6 +90,14 @@ fn reminder(servers: &[ListeningPort], is_woken: bool) -> String {
         .iter()
         .map(|server| format!("http://localhost:{}", server.port))
         .collect();
+    let pages = if pages.is_empty() {
+        String::new()
+    } else {
+        format!(
+            " If it is about how something looks or feels, bring the page with --page: this project is serving {}.",
+            pages.join(" and ")
+        )
+    };
     let how = if is_woken {
         "`, in the background if your tool can do that, and act on the answer."
     } else {
@@ -98,13 +105,12 @@ fn reminder(servers: &[ListeningPort], is_woken: bool) -> String {
          it tomorrow."
     };
     format!(
-        "The person is not at this machine, so they do not see that you stopped. This project is serving {}.\n\
-         If you made something there whose look or feel decides what comes next, call them now: check yourself what you \
-         can, then ask one thing with `yonda call <page> \"<question>\" --task \"<what you were asked to do, in a few \
-         words>\"{how}\n\
-         If nothing needs their judgement, or another agent gave you this work, do not call. Then stop, without \
-         repeating what you said.",
-        pages.join(" and ")
+        "The person is not at this machine. They are told that you stopped, and cannot answer you here.\n\
+         If there is something only they can settle before you can go on well (a decision, something only they know, \
+         something their hands have to do, how what you made looks or feels), call them now with one question: \
+         `yonda call \"<what you need>\" --task \"<what you were asked to do, in a few words>\"{how}{pages}\n\
+         Being done is no reason to call. If you need nothing of them, or another agent gave you this work, do not \
+         call. Then stop, without repeating what you said."
     )
 }
 
@@ -120,7 +126,7 @@ pub fn run() {
     let _ = input.read_to_string(&mut text);
     if let Some(reply) = serde_json::from_str(&text)
         .ok()
-        .and_then(|event| reply(&event, answer, candidates))
+        .and_then(|event| reply(&event, answer, may_call))
     {
         crate::support::say(&reply.to_string());
     }
@@ -183,36 +189,39 @@ fn answer(session: &str, waits: bool) -> Option<String> {
 }
 
 #[cfg(unix)]
-fn candidates(directory: &str) -> Vec<ListeningPort> {
-    use std::time::{SystemTime, UNIX_EPOCH};
+fn may_call(directory: &str, session: Option<&str>) -> Option<Vec<ListeningPort>> {
+    use std::time::UNIX_EPOCH;
 
-    use yonda_host::away::worth_a_call;
+    use yonda_host::away::may_be_called;
     use yonda_unix::{calls, ports, presence};
 
-    let Some((presence, project)) = presence::here().zip(ports::project(directory)) else {
-        return Vec::new();
-    };
+    let presence = presence::here()?;
     // The rest takes a moment, and most of the time somebody is there.
     if !presence.is_away() {
-        return Vec::new();
+        return None;
     }
-    let (Some(listening), Ok(kept)) = (ports::listening(), calls::here().kept()) else {
-        return Vec::new();
-    };
+    let kept = calls::here().kept().ok()?;
+    let now = UNIX_EPOCH.elapsed().map_or(0, |since| since.as_secs());
+    let known_as = ports::known_as(directory);
+    may_be_called(known_as.as_deref(), session, presence, &kept, now).then(|| {
+        let project = ports::project(directory);
+        project.map(|project| pages(&project)).unwrap_or_default()
+    })
+}
+
+/// The servers of the project that have a page to look at.
+#[cfg(unix)]
+fn pages(project: &str) -> Vec<ListeningPort> {
+    use yonda_unix::ports;
+
     // Which project is meant is known here, so wherever it is will do. Only a port that leads to
     // another machine is not this one's.
     let elsewhere = ports::policy().excluded_processes;
-    let servers: Vec<_> = listening
+    let listening = ports::listening().unwrap_or_default();
+    listening
         .into_iter()
-        .filter(|server| !elsewhere.contains(&server.process))
-        .collect();
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |since| since.as_secs());
-    worth_a_call(&project, presence, &servers, &kept, now)
-        .into_iter()
-        .filter(|server| ports::has_a_page(server))
-        .cloned()
+        .filter(|server| server.project.as_deref() == Some(project) && !elsewhere.contains(&server.process))
+        .filter(ports::has_a_page)
         .collect()
 }
 
@@ -222,16 +231,16 @@ fn answer(_: &str, _: bool) -> Option<String> {
     None
 }
 #[cfg(not(unix))]
-fn candidates(_: &str) -> Vec<ListeningPort> {
-    Vec::new()
+fn may_call(_: &str, _: Option<&str>) -> Option<Vec<ListeningPort>> {
+    None
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn shop(_: &str) -> Vec<ListeningPort> {
-        vec![ListeningPort {
+    fn shop(_: &str, _: Option<&str>) -> Option<Vec<ListeningPort>> {
+        Some(vec![ListeningPort {
             port: 5173,
             connect_host: "127.0.0.1".to_string(),
             pid: 1,
@@ -239,7 +248,7 @@ mod tests {
             cwd: None,
             project: Some("shop".to_string()),
             worktree: false,
-        }]
+        }])
     }
 
     fn nothing(_: &str, _: bool) -> Option<String> {
@@ -258,7 +267,7 @@ mod tests {
         let reply = reply(
             &json!({ "hook_event_name": "SessionStart" }),
             nothing,
-            |_| unreachable!(),
+            |_, _| unreachable!(),
         )
         .unwrap();
         assert_eq!(reply["hookSpecificOutput"]["hookEventName"], "SessionStart");
@@ -266,11 +275,22 @@ mod tests {
     }
 
     #[test]
-    fn an_agent_about_to_stop_is_reminded_of_the_page_it_could_call_about() {
-        let reply = reply(&stop(json!({})), nothing, shop).unwrap();
-        assert_eq!(reply["decision"], "block");
-        assert!(reply["reason"].as_str().unwrap().contains("http://localhost:5173."));
-        assert!(super::reply(&stop(json!({})), nothing, |_| Vec::new()).is_none());
+    fn an_agent_about_to_stop_is_reminded_with_or_without_a_page_to_show() {
+        let reason = |servers: Option<Vec<ListeningPort>>| {
+            let reply = reply(&stop(json!({})), nothing, |_, session| {
+                assert_eq!(session, Some("a-1"));
+                servers
+            })?;
+            assert_eq!(reply["decision"], "block");
+            reply["reason"].as_str().map(String::from)
+        };
+        assert!(reason(shop("", None)).unwrap().contains("http://localhost:5173."));
+        let without = reason(Some(Vec::new())).unwrap();
+        assert!(
+            without.contains("only they can settle") && !without.contains("--page"),
+            "{without}"
+        );
+        assert_eq!(reason(None), None);
     }
 
     #[test]
@@ -292,7 +312,7 @@ mod tests {
     fn an_answer_is_brought_however_often_the_agent_was_told_before() {
         let brought = |more: Value| {
             let said = |session: &str, waits: bool| (session == "a-1").then(|| format!("Said. {waits}"));
-            reply(&stop(more), said, |_| unreachable!()).unwrap()
+            reply(&stop(more), said, |_, _| unreachable!()).unwrap()
         };
         let reply = brought(json!({ "stop_hook_active": true }));
         assert_eq!(
@@ -316,9 +336,16 @@ mod tests {
 
     #[test]
     fn what_it_does_not_know_it_lets_pass() {
-        assert!(reply(&json!({ "hook_event_name": "PreToolUse" }), nothing, |_| unreachable!()).is_none());
-        assert!(reply(&json!({}), nothing, |_| unreachable!()).is_none());
-        assert!(reply(&json!({ "hook_event_name": "Stop" }), nothing, |_| unreachable!()).is_none());
+        assert!(
+            reply(
+                &json!({ "hook_event_name": "PreToolUse" }),
+                nothing,
+                |_, _| unreachable!()
+            )
+            .is_none()
+        );
+        assert!(reply(&json!({}), nothing, |_, _| unreachable!()).is_none());
+        assert!(reply(&json!({ "hook_event_name": "Stop" }), nothing, |_, _| unreachable!()).is_none());
     }
 
     #[test]

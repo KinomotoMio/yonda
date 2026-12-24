@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 pub use yonda_host::calls::{CallState, Standing};
-pub use yonda_protocol::call::{Answer, Call, Caller, Page, Pointed, Seen, Verdict};
+pub use yonda_protocol::call::{Answer, Call, Caller, Mark, Page, Pointed, Reply, Seen, Verdict, Version, Wants};
 
 use crate::YondaError;
 
@@ -15,12 +15,44 @@ pub struct Page {
     pub path: String,
 }
 
+#[uniffi::remote(Enum)]
+pub enum Wants {
+    Hands,
+    Nothing,
+    Answer,
+}
+
+#[uniffi::remote(Record)]
+pub struct Mark {
+    pub selector: String,
+    pub note: Option<String>,
+}
+
+#[uniffi::remote(Record)]
+pub struct Version {
+    pub name: String,
+    pub page: Page,
+    pub project: Option<String>,
+    pub served_from: Option<String>,
+}
+
 #[uniffi::remote(Record)]
 pub struct Call {
     pub number: u32,
     pub at: u64,
     pub question: String,
-    pub page: Page,
+    pub wants: Wants,
+    #[uniffi(default = None)]
+    pub about: Option<String>,
+    #[uniffi(default = [])]
+    pub options: Vec<String>,
+    pub page: Option<Page>,
+    #[uniffi(default = [])]
+    pub marks: Vec<Mark>,
+    #[uniffi(default = [])]
+    pub versions: Vec<Version>,
+    #[uniffi(default = None)]
+    pub window: Option<String>,
     pub project: Option<String>,
     pub served_from: Option<String>,
     pub caller: Option<Caller>,
@@ -59,10 +91,25 @@ pub struct Pointed {
 }
 
 #[uniffi::remote(Record)]
+pub struct Reply {
+    pub mark: u32,
+    pub verdict: Verdict,
+    pub words: Option<String>,
+}
+
+#[uniffi::remote(Record)]
 pub struct Answer {
     pub at: u64,
     pub verdict: Verdict,
     pub words: Option<String>,
+    #[uniffi(default = None)]
+    pub chosen: Option<String>,
+    #[uniffi(default = false)]
+    pub cannot: bool,
+    #[uniffi(default = [])]
+    pub replies: Vec<Reply>,
+    #[uniffi(default = [])]
+    pub missing: Vec<u32>,
     pub seen: Option<Seen>,
     pub pointed: Option<Pointed>,
     pub picture: Option<String>,
@@ -89,6 +136,9 @@ pub enum Standing {
 pub struct CallProgress {
     pub call: Call,
     pub state: CallState,
+    /// The person said not now. It still waits, and they are to be told of it again then, in
+    /// seconds since 1970.
+    pub later: Option<u64>,
 }
 
 /// The calls kept on this machine for this user.
@@ -122,6 +172,7 @@ impl CallDesk {
                 .into_iter()
                 .map(|kept| CallProgress {
                     state: yonda_host::calls::state(&kept),
+                    later: kept.later,
                     call: kept.call,
                 })
                 .collect())
@@ -138,6 +189,33 @@ impl CallDesk {
         }
         let _ = call;
         Standing::Same
+    }
+
+    /// The same of each of its versions, in their order.
+    pub fn standings(&self, call: Call) -> Vec<Standing> {
+        #[cfg(unix)]
+        if !call.versions.is_empty()
+            && let Some(ports) = yonda_unix::ports::listening()
+        {
+            return yonda_host::calls::standings(&call, &ports);
+        }
+        call.versions.iter().map(|_| Standing::Same).collect()
+    }
+
+    /// The person says not now: the call stays, and they are to be told of it again after so
+    /// many seconds, or as long as is usual. Returns when that is, in seconds since 1970.
+    pub fn put_off(&self, number: u32, seconds: Option<u64>) -> Result<u64, YondaError> {
+        #[cfg(unix)]
+        {
+            self.calls
+                .put_off(number, crate::now(), seconds)
+                .map_err(YondaError::new)
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = (number, seconds);
+            Err(YondaError::new("calls are not available on this platform yet"))
+        }
     }
 
     /// Hands the person's answer to the agent, with a picture (PNG) of what they saw.

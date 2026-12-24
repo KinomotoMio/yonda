@@ -119,6 +119,21 @@ pub fn run_answer(_: u32) {
     fail("calls are not available on this platform yet", 1)
 }
 
+/// `yonda host later <number> [<seconds>]`: somebody on another machine says not now to a call
+/// made on this one, and is to be told of it again after so long.
+#[cfg(unix)]
+pub fn run_later(number: u32, seconds: Option<u64>) {
+    let now = std::time::UNIX_EPOCH.elapsed().map_or(0, |since| since.as_secs());
+    if let Err(error) = yonda_unix::calls::here().put_off(number, now, seconds) {
+        fail(&error, 1);
+    }
+}
+
+#[cfg(not(unix))]
+pub fn run_later(_: u32, _: Option<u64>) {
+    fail("calls are not available on this platform yet", 1)
+}
+
 /// `yonda host report`: the record of the latest stream this machine sent, asked of the
 /// host program here.
 #[cfg(unix)]

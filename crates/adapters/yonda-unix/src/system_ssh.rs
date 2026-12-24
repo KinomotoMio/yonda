@@ -107,10 +107,22 @@ impl SystemSshMirror {
     /// Hands the person's answer to a call made on the host, with a picture (PNG) of what
     /// they saw, over the connection there is. `Err` says why it is not there.
     pub fn answer(&self, number: u32, answer: &Answer, picture: Option<&[u8]>) -> Result<(), String> {
-        let command = host_command(self.options.remote_yonda.as_deref(), &format!("host answer {number}"));
         let mut input = encode(answer).into_bytes();
         input.push(b'\n');
         input.extend_from_slice(picture.unwrap_or_default());
+        self.ask(&format!("host answer {number}"), input)
+    }
+
+    /// Tells the host that the person said not now, for so many seconds or as long as is
+    /// usual. A host of version 0.2.0 does not know that, and it is an error.
+    pub fn put_off(&self, number: u32, seconds: Option<u64>) -> Result<(), String> {
+        let seconds = seconds.map(|seconds| format!(" {seconds}")).unwrap_or_default();
+        self.ask(&format!("host later {number}{seconds}"), Vec::new())
+    }
+
+    /// Has the host run a `yonda` command over the connection there is.
+    fn ask(&self, arguments: &str, input: Vec<u8>) -> Result<(), String> {
+        let command = host_command(self.options.remote_yonda.as_deref(), arguments);
         let result = SshControl::run_with(&self.control.session_arguments(&command), input);
         if result.status == 0 {
             return Ok(());
@@ -195,6 +207,9 @@ impl SystemSshMirror {
                 }
                 if let Some(calls) = session.changed_calls() {
                     on_event(MirrorEvent::Calling { calls });
+                }
+                if let Some(notices) = session.changed_notices() {
+                    on_event(MirrorEvent::Noticing { notices });
                 }
             }
 

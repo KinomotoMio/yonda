@@ -98,7 +98,9 @@ public final class HostServers {
         state = .connecting
         running = nil
         // They still wait, and their pages are out of reach.
-        calls = calls.map { HostCall(call: $0.call, state: $0.state, standing: .gone, localPort: nil) }
+        calls = calls.map { HostCall(
+                call: $0.call, state: $0.state, later: $0.later, standing: $0.call.page == nil ? .same : .gone, localPort: nil,
+                versions: $0.versions.map { _ in VersionPlace(standing: .gone, localPort: nil) }) }
     }
 
     fileprivate func ended(problem: String?) {

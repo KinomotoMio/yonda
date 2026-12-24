@@ -76,7 +76,7 @@ struct Home: View {
 
     /// The ports of the pages somebody asks about, which are shown for that already.
     private func called(on host: String?) -> Set<UInt16> {
-        Set((calls?.waiting ?? []).filter { $0.host == host }.map(\.call.page.port))
+        Set((calls?.waiting ?? []).filter { $0.host == host }.map(\.port))
     }
 
     private var wanted: [URL] {

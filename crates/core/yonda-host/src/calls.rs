@@ -1,21 +1,36 @@
-//! Calling a person: an agent on this machine has something to try and a question about it.
-//! Decided here: what makes a call worth making, when one stops waiting, what its answer
-//! counts for, and whether the page it is about is still the one being served.
+//! Calling a person: an agent on this machine needs them. Decided here: what a call has to
+//! say, when one stops waiting, what its answer counts for, and whether a page it is about is
+//! still the one being served.
 //!
 //! A call does not need a host program to be running, nor the person to be there. It is
 //! kept, by the platform's [`CallStore`], until the person answers and the agent has read it.
 
+mod asking;
+
 use std::io;
 
+pub use asking::{Ask, mark, version};
 use yonda_protocol::ListeningPort;
-use yonda_protocol::call::{Answer, Call, Caller, Closed, Kept, Page, Verdict};
-pub use yonda_protocol::call::{CallState, Standing, standing, state};
+use yonda_protocol::call::{Answer, Call, Caller, Closed, Kept, Page, Verdict, Wants};
+pub use yonda_protocol::call::{CallState, Standing, standing, standings, state};
 
 /// How long a call is kept after it was made, in seconds: a week, whatever came of it.
 pub const KEPT_FOR: u64 = 7 * 24 * 60 * 60;
 
 /// A question longer than this, in characters, is not read at a glance.
 pub const LONGEST_QUESTION: usize = 280;
+
+/// How long a call is left alone after the person said not now, unless they say how long, in
+/// seconds.
+pub const AGAIN_AFTER: u64 = 60 * 60;
+
+/// Of the calls without a page that no longer wait, how many are shown on another machine.
+/// Those with one are kept apart by their port.
+const LATEST_OVER: usize = 5;
+
+/// An agent that stops so soon after it told the person something, in seconds, has nothing to
+/// add to it.
+const JUST_NOW: u64 = 60;
 
 /// What an agent says it is working on is cut to this many characters: it is there to be
 /// recognised, not read.
@@ -41,9 +56,11 @@ pub trait CallStore: Send + Sync {
     /// Keeps the answer, and the picture (PNG) with it. `false` when there is an answer already.
     fn answer(&self, number: u32, answer: &Answer, picture: Option<&[u8]>) -> io::Result<bool>;
     fn close(&self, number: u32, closed: &Closed) -> io::Result<()>;
+    /// Notes when the person is to be told again, in seconds since 1970.
+    fn put_off(&self, number: u32, until: u64) -> io::Result<()>;
     /// Notes that an agent has been given the answer.
     fn take(&self, number: u32) -> io::Result<()>;
-    /// Notes that an agent is kept from stopping until there is an answer, or no longer.
+    /// Notes that an agent has stopped on account of the call, or takes that back.
     fn wait(&self, number: u32, waits: bool) -> io::Result<()>;
     fn remove(&self, number: u32) -> io::Result<()>;
 }
@@ -122,37 +139,11 @@ impl Calls {
         Calls { store: Box::new(store) }
     }
 
-    /// Makes a call. `server` is what listens at the page's port, if that is known, and `now`
-    /// is in seconds since 1970. A call still waiting about the same page gives way to it.
-    pub fn make(
-        &self,
-        mut page: Page,
-        question: &str,
-        server: Option<&ListeningPort>,
-        caller: Option<Caller>,
-        now: u64,
-    ) -> Result<Call, String> {
-        let question = question.trim();
-        if question.is_empty() {
-            return Err("ask something the person can answer by trying the page".to_string());
-        }
-        if question.chars().count() > LONGEST_QUESTION {
-            return Err(format!(
-                "the question is longer than {LONGEST_QUESTION} characters; ask one thing, and leave the rest to the conversation"
-            ));
-        }
-        if let Some(server) = server {
-            page.connect_host.clone_from(&server.connect_host);
-        }
-        let mut call = Call {
-            number: 0,
-            at: now,
-            question: question.to_string(),
-            page,
-            project: server.and_then(|server| server.project.clone()),
-            served_from: server.and_then(|server| server.cwd.clone()),
-            caller,
-        };
+    /// Makes a call. `servers` is what listens on this machine, as far as that is known, and
+    /// `now` is in seconds since 1970. A question that waits gives way to one that takes its
+    /// place.
+    pub fn make(&self, ask: Ask, servers: &[ListeningPort], now: u64) -> Result<Call, String> {
+        let mut call = ask.into_call(servers, now)?;
         self.add(&mut call).map_err(|error| error.to_string())?;
         Ok(call)
     }
@@ -167,7 +158,7 @@ impl Calls {
         for kept in before {
             if kept.call.at.saturating_add(KEPT_FOR) < call.at {
                 self.store.remove(kept.call.number)?;
-            } else if state(&kept) == CallState::Waiting && same_page(&kept.call.page, &call.page) {
+            } else if state(&kept) == CallState::Waiting && takes_the_place(call, &kept.call) {
                 self.store
                     .close(kept.call.number, &Closed::Replaced { by: call.number })?;
             }
@@ -186,12 +177,23 @@ impl Calls {
         Ok(all)
     }
 
-    /// What somebody connected from another machine is shown: the calls that wait, and the
-    /// latest one about each port, for what became of it.
+    /// What somebody connected from another machine is shown: the calls that wait, and what
+    /// became of the latest one about each port and of the latest without a page.
     pub fn for_elsewhere(&self) -> io::Result<Vec<Kept>> {
         let mut ports = std::collections::BTreeSet::new();
+        let mut over = 0;
         let mut shown = self.kept()?;
-        shown.retain(|kept| ports.insert(kept.call.page.port) || state(kept) == CallState::Waiting);
+        shown.retain(|kept| {
+            let waits = state(kept) == CallState::Waiting;
+            match &kept.call.page {
+                Some(page) => ports.insert(page.port) || waits,
+                None if waits => true,
+                None => {
+                    over += 1;
+                    over <= LATEST_OVER
+                }
+            }
+        });
         Ok(shown)
     }
 
@@ -201,11 +203,7 @@ impl Calls {
 
     /// Keeps the person's answer. The first answer to a call that waits is the answer.
     pub fn answer(&self, number: u32, answer: &Answer, picture: Option<&[u8]>) -> Result<(), String> {
-        let said = answer.words.as_deref().is_some_and(|words| !words.trim().is_empty());
-        if answer.verdict == Verdict::Said && !said && answer.pointed.is_none() {
-            return Err("there is nothing in this answer".to_string());
-        }
-        self.waiting(number)?;
+        check(&self.waiting(number)?, answer)?;
         match self.store.answer(number, answer, picture) {
             Ok(true) => Ok(()),
             Ok(false) => Err(format!("call {number} has been answered")),
@@ -220,51 +218,121 @@ impl Calls {
             .map_err(|error| error.to_string())
     }
 
+    /// The person says not now: the call stays, and they are told of it again after so many
+    /// seconds, or [`AGAIN_AFTER`]. That is not an answer. Returns when that will be.
+    pub fn put_off(&self, number: u32, now: u64, seconds: Option<u64>) -> Result<u64, String> {
+        self.waiting(number)?;
+        let until = now.saturating_add(seconds.unwrap_or(AGAIN_AFTER));
+        let kept = self.store.put_off(number, until);
+        kept.map(|()| until).map_err(|error| error.to_string())
+    }
+
     /// Notes that an agent has been given the answer.
     pub fn take(&self, number: u32) -> io::Result<()> {
         self.store.take(number)
     }
 
-    /// Notes that an agent is kept from stopping until there is an answer, or no longer.
+    /// Notes that an agent has stopped on account of the call, or takes that back.
     pub fn wait(&self, number: u32, waits: bool) -> io::Result<()> {
         self.store.wait(number, waits)
     }
 
-    fn waiting(&self, number: u32) -> Result<(), String> {
+    /// The call, if it waits.
+    fn waiting(&self, number: u32) -> Result<Call, String> {
         let kept = self.one(number).map_err(|error| error.to_string())?;
-        match kept.as_ref().map(state) {
-            Some(CallState::Waiting) => Ok(()),
-            Some(CallState::Answered | CallState::Taken) => Err(format!("call {number} has been answered")),
-            Some(CallState::Withdrawn) => Err(format!("call {number} was withdrawn")),
-            Some(CallState::Replaced { by }) => Err(format!("call {number} was replaced by call {by}")),
-            None => Err(format!("there is no call {number}")),
+        let kept = kept.ok_or_else(|| format!("there is no call {number}"))?;
+        match state(&kept) {
+            CallState::Waiting => Ok(kept.call),
+            CallState::Answered | CallState::Taken => Err(format!("call {number} has been answered")),
+            CallState::Withdrawn => Err(format!("call {number} was withdrawn")),
+            CallState::Replaced { by } => Err(format!("call {number} was replaced by call {by}")),
         }
     }
 }
 
+/// Whether `answer` is one an agent can act on.
+fn check(call: &Call, answer: &Answer) -> Result<(), String> {
+    let said = answer.words.as_deref().is_some_and(|words| !words.trim().is_empty());
+    let says_something =
+        said || answer.pointed.is_some() || answer.chosen.is_some() || answer.cannot || !answer.replies.is_empty();
+    if answer.verdict == Verdict::Said && !says_something {
+        return Err("there is nothing in this answer".to_string());
+    }
+    // “Delete it, or keep it?” has no yes.
+    if answer.verdict == Verdict::Good && call.wants == Wants::Answer && call.page.is_none() {
+        return Err("this question is answered in words, or with one of its options".to_string());
+    }
+    if let Some(chosen) = &answer.chosen {
+        let mut offered = call
+            .options
+            .iter()
+            .chain(call.versions.iter().map(|version| &version.name));
+        if !offered.any(|offered| offered == chosen) {
+            return Err(format!("“{chosen}” is not one of the choices"));
+        }
+    }
+    let mut marks = answer
+        .replies
+        .iter()
+        .map(|reply| reply.mark)
+        .chain(answer.missing.iter().copied());
+    match marks.find(|mark| *mark == 0 || *mark as usize > call.marks.len()) {
+        Some(mark) => Err(format!("the call marks no place {mark}")),
+        None => Ok(()),
+    }
+}
+
+fn is_made_in(kept: &Kept, session: &str) -> bool {
+    let caller = kept.call.caller.as_ref();
+    caller.and_then(|caller| caller.session.as_deref()) == Some(session)
+}
+
 /// The calls made in `session` that the agent has not heard the end of, the earliest first: an
-/// answer it has not read, or a question that waits. An agent is held up for a question only
-/// once. If it was let go without an answer, the person went on some other way, and is not to
-/// be kept from the agent by a question they passed over.
+/// answer it has not read, or a question that waits. An agent stops on account of a question
+/// only once. If it was let go without an answer, the person went on some other way, and is
+/// not to be kept from the agent by a question they passed over. What they were only told is
+/// heard of again if they have something to say to it.
 pub fn unheard(kept: &[Kept], session: &str) -> Vec<u32> {
-    let is_its_own = |kept: &&Kept| {
-        let caller = kept.call.caller.as_ref();
-        caller.and_then(|caller| caller.session.as_deref()) == Some(session)
-    };
     kept.iter()
         .rev()
-        .filter(is_its_own)
+        .filter(|kept| is_made_in(kept, session))
         .filter(|kept| match state(kept) {
-            CallState::Waiting => !kept.waited,
-            CallState::Answered => true,
+            CallState::Waiting => !kept.waited && kept.call.wants != Wants::Nothing,
+            CallState::Answered => {
+                kept.call.wants != Wants::Nothing
+                    || kept
+                        .answer
+                        .as_ref()
+                        .is_some_and(|answer| answer.verdict == Verdict::Said)
+            }
             CallState::Taken | CallState::Withdrawn | CallState::Replaced { .. } => false,
         })
         .map(|kept| kept.call.number)
         .collect()
 }
 
-fn same_page(a: &Page, b: &Page) -> bool {
-    a.port == b.port && a.path == b.path
+/// Whether the agent in `session` has told the person something so lately that they need not
+/// hear of its stopping as well.
+pub fn has_just_told(kept: &[Kept], session: &str, now: u64) -> bool {
+    kept.iter().any(|kept| {
+        kept.call.wants == Wants::Nothing && is_made_in(kept, session) && now.saturating_sub(kept.call.at) < JUST_NOW
+    })
+}
+
+/// Whether the person need not answer `old` any more once there is `new`: it asks about the
+/// same page or, without one, the same thing again. Being told something settles no question.
+fn takes_the_place(new: &Call, old: &Call) -> bool {
+    if new.wants == Wants::Nothing && old.wants != Wants::Nothing {
+        return false;
+    }
+    match (&new.page, &old.page) {
+        (Some(new), Some(old)) => new.port == old.port && new.path == old.path,
+        (None, None) => {
+            let session = |call: &Call| call.caller.as_ref().and_then(|caller| caller.session.clone());
+            new.question == old.question && session(new) == session(old)
+        }
+        _ => false,
+    }
 }
 
 #[cfg(test)]
@@ -295,6 +363,7 @@ mod tests {
                 closed: None,
                 taken: false,
                 waited: false,
+                later: None,
             };
             all.insert(call.number, kept);
             Ok(true)
@@ -305,6 +374,10 @@ mod tests {
         }
         fn close(&self, number: u32, closed: &Closed) -> io::Result<()> {
             self.0.lock().unwrap().get_mut(&number).unwrap().closed = Some(*closed);
+            Ok(())
+        }
+        fn put_off(&self, number: u32, until: u64) -> io::Result<()> {
+            self.0.lock().unwrap().get_mut(&number).unwrap().later = Some(until);
             Ok(())
         }
         fn take(&self, number: u32) -> io::Result<()> {
@@ -330,9 +403,29 @@ mod tests {
             at: 20,
             verdict,
             words: words.map(String::from),
+            chosen: None,
+            cannot: false,
+            replies: Vec::new(),
+            missing: Vec::new(),
             seen: None,
             pointed: None,
             picture: None,
+        }
+    }
+
+    fn about(at: &str, question: &str, caller: Option<Caller>) -> Ask {
+        Ask {
+            question: question.to_string(),
+            page: Some(page(at).unwrap()),
+            caller,
+            ..Ask::default()
+        }
+    }
+
+    fn need(question: &str) -> Ask {
+        Ask {
+            question: question.to_string(),
+            ..Ask::default()
         }
     }
 
@@ -381,22 +474,22 @@ mod tests {
     #[test]
     fn a_call_needs_a_question_that_can_be_read_at_a_glance() {
         let calls = calls();
-        assert!(calls.make(page("5173").unwrap(), "  ", None, None, 1).is_err());
+        assert!(calls.make(about("5173", "  ", None), &[], 1).is_err());
         let long = "？".repeat(LONGEST_QUESTION + 1);
-        assert!(calls.make(page("5173").unwrap(), &long, None, None, 1).is_err());
+        assert!(calls.make(about("5173", &long, None), &[], 1).is_err());
         assert!(calls.kept().unwrap().is_empty());
-        assert!(calls.make(page("5173").unwrap(), &long[..3], None, None, 1).is_ok());
+        assert!(calls.make(about("5173", &long[..3], None), &[], 1).is_ok());
     }
 
     #[test]
     fn a_call_knows_whose_page_it_is_about() {
         let from = server(5173, "/work/shop/web", "shop");
         let call = calls()
-            .make(page("5173").unwrap(), " Quick enough? ", Some(&from), None, 9)
+            .make(about("5173", " Quick enough? ", None), std::slice::from_ref(&from), 9)
             .unwrap();
 
         assert_eq!((call.number, call.at, call.question.as_str()), (1, 9, "Quick enough?"));
-        assert_eq!(call.page.connect_host, "::1");
+        assert_eq!(call.page.as_ref().unwrap().connect_host, "::1");
         assert_eq!(call.project.as_deref(), Some("shop"));
         assert_eq!(call.served_from.as_deref(), Some("/work/shop/web"));
     }
@@ -423,7 +516,7 @@ mod tests {
         assert_eq!(unknown.task.unwrap().chars().count(), LONGEST_TASK + 1);
 
         let call = calls()
-            .make(page("5173").unwrap(), "Good?", None, Some(codex.clone()), 1)
+            .make(about("5173", "Good?", Some(codex.clone())), &[], 1)
             .unwrap();
         assert_eq!(call.caller, Some(codex));
     }
@@ -436,7 +529,7 @@ mod tests {
                 session: Some(session.to_string()),
                 ..Caller::default()
             });
-            calls.make(page(at).unwrap(), "Good?", None, caller, 1).unwrap().number
+            calls.make(about(at, "Good?", caller), &[], 1).unwrap().number
         };
         let (first, second) = (ask("5173/a", Some("mine")), ask("5173/b", Some("mine")));
         ask("5173/c", Some("another"));
@@ -457,12 +550,7 @@ mod tests {
     #[test]
     fn asking_about_the_same_page_again_replaces_the_question() {
         let calls = calls();
-        let ask = |text: &str| {
-            calls
-                .make(page(text).unwrap(), "Better?", None, None, 10)
-                .unwrap()
-                .number
-        };
+        let ask = |text: &str| calls.make(about(text, "Better?", None), &[], 10).unwrap().number;
         let (first, other, second) = (ask("5173/a"), ask("5173/b"), ask("5173/a"));
 
         assert_eq!(state_of(&calls, first), CallState::Replaced { by: second });
@@ -475,10 +563,7 @@ mod tests {
     #[test]
     fn silence_is_never_an_answer_and_the_first_answer_stands() {
         let calls = calls();
-        let number = calls
-            .make(page("5173").unwrap(), "Good?", None, None, 10)
-            .unwrap()
-            .number;
+        let number = calls.make(about("5173", "Good?", None), &[], 10).unwrap().number;
         assert_eq!(state_of(&calls, number), CallState::Waiting);
         assert!(calls.answer(number, &answer(Verdict::Said, Some(" ")), None).is_err());
         assert_eq!(state_of(&calls, number), CallState::Waiting);
@@ -497,10 +582,7 @@ mod tests {
     #[test]
     fn a_withdrawn_call_cannot_be_answered() {
         let calls = calls();
-        let number = calls
-            .make(page("5173").unwrap(), "Good?", None, None, 10)
-            .unwrap()
-            .number;
+        let number = calls.make(about("5173", "Good?", None), &[], 10).unwrap().number;
         calls.withdraw(number).unwrap();
         let refused = calls.answer(number, &answer(Verdict::Good, None), None).unwrap_err();
         assert!(refused.contains("withdrawn"), "{refused}");
@@ -510,11 +592,12 @@ mod tests {
     #[test]
     fn an_answer_given_while_the_call_was_being_closed_still_counts() {
         let kept = Kept {
-            call: calls().make(page("5173").unwrap(), "Good?", None, None, 10).unwrap(),
+            call: calls().make(about("5173", "Good?", None), &[], 10).unwrap(),
             answer: Some(answer(Verdict::Good, None)),
             closed: Some(Closed::Replaced { by: 2 }),
             taken: false,
             waited: false,
+            later: None,
         };
         assert_eq!(state(&kept), CallState::Answered);
     }
@@ -522,16 +605,10 @@ mod tests {
     #[test]
     fn calls_are_let_go_after_a_week() {
         let calls = calls();
-        let old = calls
-            .make(page("5173").unwrap(), "Good?", None, None, 10)
-            .unwrap()
-            .number;
-        let recent = calls
-            .make(page("3000").unwrap(), "Good?", None, None, KEPT_FOR)
-            .unwrap()
-            .number;
+        let old = calls.make(about("5173", "Good?", None), &[], 10).unwrap().number;
+        let recent = calls.make(about("3000", "Good?", None), &[], KEPT_FOR).unwrap().number;
         let new = calls
-            .make(page("4000").unwrap(), "Good?", None, None, KEPT_FOR + 11)
+            .make(about("4000", "Good?", None), &[], KEPT_FOR + 11)
             .unwrap()
             .number;
 
@@ -543,7 +620,7 @@ mod tests {
     fn a_page_is_the_same_while_the_same_project_serves_it() {
         let then = server(5173, "/work/shop/web", "shop");
         let call = calls()
-            .make(page("5173").unwrap(), "Good?", Some(&then), None, 1)
+            .make(about("5173", "Good?", None), std::slice::from_ref(&then), 1)
             .unwrap();
 
         let mut restarted = then.clone();
@@ -576,7 +653,7 @@ mod tests {
     #[test]
     fn elsewhere_the_calls_that_wait_are_shown_and_what_became_of_the_latest() {
         let calls = calls();
-        let ask = |at: &str| calls.make(page(at).unwrap(), "Good?", None, None, 1).unwrap().number;
+        let ask = |at: &str| calls.make(about(at, "Good?", None), &[], 1).unwrap().number;
         let numbers = || -> Vec<u32> {
             calls
                 .for_elsewhere()
@@ -592,5 +669,120 @@ mod tests {
             calls.answer(number, &answer(Verdict::Good, None), None).unwrap();
         }
         assert_eq!(numbers(), [other, second]);
+    }
+
+    #[test]
+    fn elsewhere_every_question_without_a_page_is_shown_and_what_became_of_the_latest_few() {
+        let calls = calls();
+        let first = calls.make(need("0?"), &[], 1).unwrap().number;
+        for at in 1..=LATEST_OVER + 1 {
+            let number = calls.make(need(&format!("{at}?")), &[], 1).unwrap().number;
+            calls.withdraw(number).unwrap();
+        }
+        let shown = calls.for_elsewhere().unwrap();
+        assert_eq!(shown.len(), LATEST_OVER + 1);
+        assert_eq!(shown.last().unwrap().call.number, first);
+    }
+
+    #[test]
+    fn only_the_same_question_without_a_page_is_replaced_and_no_word_settles_one() {
+        let calls = calls();
+        let ask = |ask: Ask| calls.make(ask, &[], 1).unwrap().number;
+        let (first, other) = (ask(need("Keep it?")), ask(need("Which name?")));
+        let again = ask(need("Keep it?"));
+        assert_eq!(state_of(&calls, first), CallState::Replaced { by: again });
+        assert_eq!(state_of(&calls, other), CallState::Waiting);
+
+        let page = ask(about("5173", "Good?", None));
+        ask(Ask {
+            wants: Wants::Nothing,
+            ..about("5173", "It is served again.", None)
+        });
+        assert_eq!(state_of(&calls, page), CallState::Waiting);
+    }
+
+    #[test]
+    fn an_answer_is_one_that_fits_the_question() {
+        let calls = calls();
+        let options = || vec!["Keep".to_string(), "Delete".to_string()];
+        let number = calls
+            .make(
+                Ask {
+                    options: options(),
+                    ..need("The old data?")
+                },
+                &[],
+                1,
+            )
+            .unwrap()
+            .number;
+        let chose = |chosen: &str| Answer {
+            chosen: Some(chosen.to_string()),
+            ..answer(Verdict::Said, None)
+        };
+        let refused = |answer: &Answer| calls.answer(number, answer, None).unwrap_err();
+        assert!(refused(&chose("Burn")).contains("choices"));
+        assert!(refused(&answer(Verdict::Good, None)).contains("in words"));
+        let marked = Answer {
+            missing: vec![1],
+            ..answer(Verdict::Said, Some("where?"))
+        };
+        assert!(refused(&marked).contains("no place 1"));
+        calls.answer(number, &chose("Keep"), None).unwrap();
+
+        // What is done is done, with or without a page.
+        let hands = Ask {
+            wants: Wants::Hands,
+            ..need("Plug in the phone")
+        };
+        let number = calls.make(hands.clone(), &[], 1).unwrap().number;
+        calls.answer(number, &answer(Verdict::Good, None), None).unwrap();
+        let number = calls.make(hands, &[], 1).unwrap().number;
+        let cannot = Answer {
+            cannot: true,
+            ..answer(Verdict::Said, None)
+        };
+        calls.answer(number, &cannot, None).unwrap();
+    }
+
+    #[test]
+    fn not_now_is_no_answer_and_the_call_comes_back() {
+        let calls = calls();
+        let number = calls.make(need("Which name?"), &[], 1).unwrap().number;
+        assert_eq!(calls.put_off(number, 100, None), Ok(100 + AGAIN_AFTER));
+        assert_eq!(state_of(&calls, number), CallState::Waiting);
+        assert_eq!(calls.put_off(number, 100, Some(5)), Ok(105));
+        assert_eq!(calls.one(number).unwrap().unwrap().later, Some(105));
+        calls
+            .answer(number, &answer(Verdict::Said, Some("Yonda")), None)
+            .unwrap();
+        assert!(calls.put_off(number, 100, None).is_err());
+    }
+
+    #[test]
+    fn what_the_person_was_only_told_keeps_no_agent() {
+        let calls = calls();
+        let mine = Caller {
+            session: Some("mine".to_string()),
+            ..Caller::default()
+        };
+        let tell = || Ask {
+            wants: Wants::Nothing,
+            caller: Some(mine.clone()),
+            ..need("The import runs until noon.")
+        };
+        let unheard = || unheard(&calls.kept().unwrap(), "mine");
+        let seen = calls.make(tell(), &[], 100).unwrap().number;
+        assert!(unheard().is_empty());
+        let told = |session, now| has_just_told(&calls.kept().unwrap(), session, now);
+        assert!(told("mine", 110) && !told("another", 110) && !told("mine", 100 + JUST_NOW));
+        calls.answer(seen, &answer(Verdict::Good, None), None).unwrap();
+        assert!(unheard().is_empty());
+
+        let said = calls.make(tell(), &[], 200).unwrap().number;
+        calls
+            .answer(said, &answer(Verdict::Said, Some("Stop it.")), None)
+            .unwrap();
+        assert_eq!(unheard(), [said]);
     }
 }

@@ -85,7 +85,7 @@ struct CallView: View {
 
     /// The part of the site, and whose it is when that is not plain.
     private var subtitle: String {
-        let path = asked.flatMap { $0.call.page.path == "/" ? nil : $0.call.page.path }
+        let path = asked?.call.page.flatMap { $0.path == "/" ? nil : $0.path }
         guard let path, let host = place.host else { return path ?? place.host ?? "" }
         return String(localized: "\(path) on \(host)")
     }

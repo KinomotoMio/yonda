@@ -81,11 +81,14 @@ fn show(host: &str, event: &MirrorEvent) {
         MirrorEvent::Reconnecting { after } => say(&format!("yonda: retrying in {}s", after.as_secs())),
         // Each change to it was printed as it happened.
         MirrorEvent::Serving { .. } => {}
+        // For whoever left. Somebody reading this is there.
+        MirrorEvent::Noticing { .. } => {}
         MirrorEvent::Calling { calls } => {
             for asked in calls.iter().filter(|asked| asked.state == CallState::Waiting) {
                 let place = asked
                     .local_port
-                    .map(|port| format!("  http://localhost:{port}{}", asked.call.page.path));
+                    .zip(asked.call.page.as_ref())
+                    .map(|(port, page)| format!("  http://localhost:{port}{}", page.path));
                 say(&format!("  ? {}{}", asked.call.question, place.unwrap_or_default()));
             }
         }

@@ -331,7 +331,7 @@ connection carries latency-sensitive traffic once it is established.
 | Video of a window | datagrams on a direct QUIC connection over UDP; inside SSH where UDP does not get through | A late picture is worth nothing, so nothing may wait for a lost packet. | works (macOS) |
 | Input and client feedback about frame processing | a stream of the direct connection or SSH | Must arrive in order without queuing behind video. | works (macOS) |
 | Other programs and agents using Yonda | the `yonda` command | `yonda host ports`, `yonda strategies`, `yonda call`, `yonda calls` and `yonda doctor` print JSON with `--json`. | CLI only |
-| An agent asking a person to try a page, and the answer | files the agent's machine keeps for a week, under `~/.yonda/calls`; from another machine, `yonda host watch` tells of them and `yonda host answer` takes the answer | Neither has to be there while the other is. | works, on one machine or two |
+| An agent that needs the person, and their answer | files the agent's machine keeps for a week, under `~/.yonda/calls`; from another machine, `yonda host watch` tells of them and `yonda host answer` takes the answer | Neither has to be there while the other is. | works, on one machine or two |
 | What an open app says of itself: whether it shares windows, what macOS allows it | a file for each process under `~/.yonda/running`, written about once a minute, or every few seconds while something is not allowed, and removed when the app quits | Only the app can ask macOS about itself, and it listens on no socket while nothing is shared. | written by the full app, read by `yonda doctor` |
 | Numeric stream records | a separate SSH connection, even during a stream | Fetch a complete record for [analysis and pacing replay](streaming.md#finding-out-why-a-stream-behaves-as-it-does). | works (command only) |
 | The clipboard | the way input goes, both text and pictures up to 12 MB | It has to be there before the keys that paste it. It is sent when the person pastes, and comes back when they copy in the window; [what a program there copies by itself does not](../crates/core/yonda-host/src/share/copying.rs). | works (macOS) |
@@ -377,9 +377,10 @@ connections and handle capture, playback and input on each platform.
 
 An agent that has Yonda's hook knows of calls without being told by the person. When a
 session starts, `yonda hook` says in a few words that there are calls. When the agent is
-about to stop, the core ([`worth_a_call`](../crates/core/yonda-host/src/away.rs)) decides
-whether to remind it, once: only while the person is away, about a page that the agent's own
-project serves, and not while a call about it waits or soon after one was set aside. Both
+about to stop, the core ([`may_be_called`](../crates/core/yonda-host/src/away.rs)) decides
+whether to remind it, once, that it can call about what only the person can settle: only
+while they are away, and not while a call of its own or of its project waits or soon after one
+was set aside. A page the project serves is named to it, and is no condition. Both
 agents it is for, Claude Code and Codex, hand a hook the same event and understand the same
 reply. It never keeps an agent from stopping because something went wrong in it.
 
@@ -392,10 +393,15 @@ the conversation as busy. Which of the two an agent is shows in the event: Claud
 the commands it left running. An agent is held up for a call once. If the hook is ended
 without an answer, the person has gone on some other way.
 
-1. An agent runs `yonda call <page> "<question>" --task "<what it was asked to do>"`. The
-   command checks that something listens at the page's port and hands the call to the core
-   ([`Calls`](../crates/core/yonda-host/src/calls.rs)). Any earlier question still
-   waiting about the same page gives way to it. Which agent it is, and which conversation of
+1. An agent runs `yonda call "<what it needs>" --task "<what it was asked to do>"`. That
+   sentence is all a call has to have. It may bring background, answers to choose from, a page
+   (then the command checks that something listens at its port), elements of it to look at,
+   versions of it to choose from, or the name of an application. It may want an answer, the
+   person's hands, or nothing at all. The core holds it to what is read at a glance
+   ([`Ask`](../crates/core/yonda-host/src/calls/asking.rs)) and makes the call
+   ([`Calls`](../crates/core/yonda-host/src/calls.rs)). An earlier question still waiting
+   gives way to one about the same page and, without a page, to the same one asked again in the
+   same conversation. Which agent it is, and which conversation of
    its own, the core tells by the variables Codex and Claude Code set for their commands. The
    person reads the agent and the task above the question.
 2. The call is written under `~/.yonda/calls`, in a directory of its own that only the
@@ -412,14 +418,32 @@ without an answer, the person has gone on some other way.
 6. While the person points, a view over the page takes the pointer, so pointing at a
    button does not press it. A script in a world of its own says what is at a point. It
    changes nothing in the page.
-7. The answer and a picture of the page are written beside the call. The command prints
-   them and notes that they were read. Calls are removed a week after they were made.
+7. The answer and a picture of the page are written beside the call. The core refuses an
+   answer that says nothing, a choice that was not offered, and a plain yes to a question
+   without a page: “Delete it, or keep it?” has none. The command prints the answer
+   and notes that it was read. Calls are removed a week after they were made.
+
+*Not now* is not an answer. The call goes on waiting, and `later` beside it says when the
+person is to be told of it again: after an hour, unless they say how long. What they were
+only told keeps no agent from stopping; if they have something to say to it, the agent hears
+that when it next stops.
+
+The app does not show calls without a page yet, nor what else a call brings beside its page.
 
 The person may be at another machine. While it is connected, the `yonda host watch` that
-tells it of the ports here tells it of the calls too: those that wait, and the latest about
-each port. A page somebody is called to is offered whatever the mirroring policy makes of
+tells it of the ports here tells it of the calls too: those that wait, the latest about
+each port, and the latest few without a page. A page somebody is called to is offered whatever the mirroring policy makes of
 its server. The answer goes back over the same connection to `yonda host answer`, which
-keeps it as if it had been given here. Whoever answers first, here or there, has answered.
+keeps it as if it had been given here; *not now* goes to `yonda host later`. Whoever answers first, here or there, has answered.
+
+Version 0.2.0 needs every call it reads to have a page, and knows three verdicts; over
+anything else it loses the whole message, or takes a file for no call. So calls without a page
+travel as `asks`, beside `calls` in the same message, no verdict is added, and what else an
+answer says is in fields of its own. An older app is told of the calls it can show, with their
+question and page, and hears nothing of the others. `yonda host later` is unknown to an older
+host. A [test](../crates/core/yonda-protocol/tests/version_0_2_0.rs) holds what is written
+here against the shapes that version reads, and the reverse. A newer version's addition to a
+list costs this one only that entry.
 
 An answer is what the person said, not proof of who said it: any program of the same user
 can write these files, the agent included. A system that acts on an approval has to
@@ -543,7 +567,7 @@ capture still needs a manual check with permission to record the screen.
 - **Session state.** Restarting the host disconnects viewers, clears the three
   in-memory stream records and discards runtime strategy changes. Viewers
   must reconnect manually.
-- **Calls.** For http pages, and in the full app. The web view is WebKit: it has none of the browser's sign-ins, and a page may look
+- **Calls.** Pages are http ones, and calls are answered in the full app. The web view is WebKit: it has none of the browser's sign-ins, and a page may look
   different in another engine. macOS refuses notifications to an app without a developer's
   signature unless the app itself is in an Applications folder; a link there is not
   enough. The app then says why, and shows calls in its

@@ -11,6 +11,7 @@ private final class TestMirrors: Sendable {
         let stopped = Mutex(false)
         let answers = Mutex<[(number: UInt32, answer: Answer, picture: Data?)]>([])
         func answer(number: UInt32, answer: Answer, picture: Data?) { answers.withLock { $0.append((number, answer, picture)) } }
+        func putOff(number: UInt32, seconds: UInt64?) {}
         func stop() { stopped.withLock { $0 = true } }
     }
     let made = Mutex<[(observer: any ServerObserver, mirror: Mirror)]>([])
@@ -117,7 +118,7 @@ private func until(_ done: () -> Bool) async throws {
         observer.connected(hostname: "studio")
 
         let call = Call(
-            number: 1, at: 5, question: "Quick enough?", page: Page(port: 5173, connectHost: "::1", path: "/a"), project: "shop", servedFrom: nil, caller: nil)
+            number: 1, at: 5, question: "Quick enough?", wants: .answer, page: Page(port: 5173, connectHost: "::1", path: "/a"), project: "shop", servedFrom: nil, caller: nil)
         func said(_ state: CallState) -> [HostCall] { [HostCall(call: call, state: state, standing: .same, localPort: 15173)] }
         observer.calling(calls: said(.waiting))
         try await until { notices.announced.count == 1 }

@@ -1,6 +1,6 @@
 //! The host side of Yonda: the machine that stays put. Five things, each its own module:
 //!
-//! - [`calls`]: an agent here asking a person to come and try something, and the answer;
+//! - [`calls`]: an agent here that needs a person, and what they answer;
 //! - [`ports`]: which of its dev servers to offer a client, and when to say so;
 //! - [`share`]: its windows, shown to a client and acted on from there;
 //! - [`pacing`]: how much video to send, by exchangeable strategies;

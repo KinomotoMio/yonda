@@ -5,7 +5,8 @@
 //! ```text
 //! calls/3/call.json      what was asked        calls/3/closed.json   withdrawn, or replaced
 //! calls/3/answer.json    what was answered     calls/3/picture.png   what the person saw
-//! calls/3/taken          the agent has read it   calls/3/waited    an agent is held up for it
+//! calls/3/taken          the agent has read it   calls/3/waited    an agent stopped for it
+//! calls/3/later          when to tell the person of it again, in seconds since 1970
 //! ```
 //!
 //! A file is written beside its place and then moved there, so a reader never finds half
@@ -28,6 +29,7 @@ const CLOSED: &str = "closed.json";
 const PICTURE: &str = "picture.png";
 const TAKEN: &str = "taken";
 const WAITED: &str = "waited";
+const LATER: &str = "later";
 
 /// The calls kept on this machine for this user.
 pub fn here() -> Calls {
@@ -89,6 +91,7 @@ impl CallStore for CallDirectory {
             closed: text(&directory.join(CLOSED))?.and_then(|text| decode(&text)),
             taken: directory.join(TAKEN).exists(),
             waited: directory.join(WAITED).exists(),
+            later: text(&directory.join(LATER))?.and_then(|text| text.trim().parse().ok()),
         }))
     }
 
@@ -120,6 +123,10 @@ impl CallStore for CallDirectory {
 
     fn close(&self, number: u32, closed: &Closed) -> io::Result<()> {
         put(&self.of(number), CLOSED, encode(closed).as_bytes())
+    }
+
+    fn put_off(&self, number: u32, until: u64) -> io::Result<()> {
+        put(&self.of(number), LATER, until.to_string().as_bytes())
     }
 
     fn take(&self, number: u32) -> io::Result<()> {
@@ -177,7 +184,7 @@ pub(crate) fn put(directory: &Path, name: &str, contents: &[u8]) -> io::Result<(
 mod tests {
     use std::os::unix::fs::PermissionsExt;
 
-    use yonda_host::calls::{CallState, page, state};
+    use yonda_host::calls::{Ask, CallState, page, state};
     use yonda_protocol::call::Verdict;
 
     use super::*;
@@ -203,9 +210,21 @@ mod tests {
             at: 2,
             verdict: Verdict::Good,
             words: None,
+            chosen: None,
+            cannot: false,
+            replies: Vec::new(),
+            missing: Vec::new(),
             seen: None,
             pointed: None,
             picture: None,
+        }
+    }
+
+    fn about(at: &str) -> Ask {
+        Ask {
+            question: "Good?".to_string(),
+            page: Some(page(at).unwrap()),
+            ..Ask::default()
         }
     }
 
@@ -213,9 +232,7 @@ mod tests {
     fn an_answer_reaches_a_program_that_was_not_there_when_it_was_given() {
         let scratch = Scratch::new("answer");
         assert!(under(&scratch.0).kept().unwrap().is_empty());
-        let call = under(&scratch.0)
-            .make(page("5173/a").unwrap(), "Good?", None, None, 1)
-            .unwrap();
+        let call = under(&scratch.0).make(about("5173/a"), &[], 1).unwrap();
         under(&scratch.0)
             .answer(call.number, &good(), Some(b"a picture"))
             .unwrap();
@@ -230,10 +247,7 @@ mod tests {
     #[test]
     fn that_an_agent_was_held_up_is_known_to_the_next_program_until_it_is_not() {
         let scratch = Scratch::new("waited");
-        let number = under(&scratch.0)
-            .make(page("5173").unwrap(), "Good?", None, None, 1)
-            .unwrap()
-            .number;
+        let number = under(&scratch.0).make(about("5173"), &[], 1).unwrap().number;
         let waited = || under(&scratch.0).one(number).unwrap().unwrap().waited;
         under(&scratch.0).wait(number, true).unwrap();
         assert!(waited());
@@ -244,13 +258,22 @@ mod tests {
     }
 
     #[test]
+    fn when_to_tell_the_person_again_is_known_to_the_next_program() {
+        let scratch = Scratch::new("later");
+        let number = under(&scratch.0).make(about("5173"), &[], 1).unwrap().number;
+        let later = || under(&scratch.0).one(number).unwrap().unwrap().later;
+        assert_eq!(later(), None);
+        for (seconds, until) in [(10, 110), (20, 120)] {
+            under(&scratch.0).put_off(number, 100, Some(seconds)).unwrap();
+            assert_eq!(later(), Some(until));
+        }
+    }
+
+    #[test]
     fn what_is_kept_is_for_this_user_only() {
         let scratch = Scratch::new("mode");
         let calls = under(&scratch.0);
-        let number = calls
-            .make(page("5173").unwrap(), "Good?", None, None, 1)
-            .unwrap()
-            .number;
+        let number = calls.make(about("5173"), &[], 1).unwrap().number;
         calls.answer(number, &good(), Some(b"a picture")).unwrap();
         let directory = scratch.0.join("calls").join(number.to_string());
 
@@ -270,8 +293,10 @@ mod tests {
             .map(|at| {
                 let state = scratch.0.clone();
                 std::thread::spawn(move || {
-                    let page = page(&format!("{}", 3000 + at)).unwrap();
-                    under(&state).make(page, "Good?", None, None, 1).unwrap().number
+                    under(&state)
+                        .make(about(&format!("{}", 3000 + at)), &[], 1)
+                        .unwrap()
+                        .number
                 })
             })
             .collect();
@@ -286,10 +311,7 @@ mod tests {
     fn what_cannot_be_understood_is_passed_over() {
         let scratch = Scratch::new("strange");
         let calls = under(&scratch.0);
-        let number = calls
-            .make(page("5173").unwrap(), "Good?", None, None, 1)
-            .unwrap()
-            .number;
+        let number = calls.make(about("5173"), &[], 1).unwrap().number;
         for strange in ["notes", "77"] {
             fs::create_dir_all(scratch.0.join("calls").join(strange)).unwrap();
         }
@@ -305,9 +327,7 @@ mod tests {
         let scratch = Scratch::new("refused");
         fs::create_dir_all(&scratch.0).unwrap();
         fs::set_permissions(&scratch.0, fs::Permissions::from_mode(0o500)).unwrap();
-        let refused = under(&scratch.0)
-            .make(page("5173").unwrap(), "Good?", None, None, 1)
-            .unwrap_err();
+        let refused = under(&scratch.0).make(about("5173"), &[], 1).unwrap_err();
         fs::set_permissions(&scratch.0, fs::Permissions::from_mode(0o700)).unwrap();
 
         assert!(refused.contains("sandbox") && refused.contains("calls"), "{refused}");
