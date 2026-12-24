@@ -399,6 +399,17 @@ import YondaSupport
         #expect(host.all[0].connection.recorded.opened == [5])
     }
 
+    @Test func anApplicationThatNamesItsWindowAfterItselfIsNamedOnce() {
+        let session = Session(arguments: Arguments(["--host", "studio"]))
+        func said(_ title: String, _ kind: WindowKind = .window) -> [String?] {
+            let window = WindowInfo(id: 4, title: title, app: "Notes", width: 64, height: 48, kind: kind)
+            return [session.title(of: window), session.subtitle(of: window), window.appBeside]
+        }
+        #expect(said("Shopping") == ["Shopping", "Notes on studio", "Notes"])
+        #expect(said("Notes") == ["Notes", "studio", nil])
+        #expect(said("Studio Display", .display) == ["studio", "Studio Display", nil])
+    }
+
     @Test func whoGoesOnToSomethingElseIsNotTakenBack() async throws {
         for goesOn in [{ $0.show(server: 5173) }, { $0.leave() }, { $0.turnedToPageHere() }] as [(Session) -> Void] {
             host.made.withLock { $0 = [] }

@@ -60,7 +60,7 @@ struct HostWindows: View {
                         let entries = WindowEntries(
                             window: window, managing: session.managing, open: isStale ? nil : { session.open(window.id) }, openApart: isApart || isStale ? nil : { turnOut(window) })
                         Tile(
-                            title: window.title, detail: window.kind == .window ? window.app : nil,
+                            title: window.title, detail: window.appBeside,
                             underWay: session.managing.act(on: window)?.words, hasMore: entries.entries.count > 1, isApart: isApart,
                             action: {
                                 if NSApp.currentEvent?.modifierFlags.contains(.command) == true { turnOut(window) } else { session.open(window.id) }

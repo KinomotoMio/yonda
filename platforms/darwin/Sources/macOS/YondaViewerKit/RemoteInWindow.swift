@@ -129,11 +129,17 @@ struct RemoteInWindow: View {
     }
 }
 
+extension WindowInfo {
+    /// The application, where its name is not in the place of the title already.
+    var appBeside: String? { kind == .display || app == title.trimmingCharacters(in: .whitespaces) ? nil : app }
+}
+
 extension Session {
     /// The whole screen is that Mac; which of its displays it is comes second.
     func title(of window: WindowInfo) -> String { window.kind == .display ? hostLabel : window.title }
     func subtitle(of window: WindowInfo) -> String {
-        window.kind == .display ? window.title : String(localized: "\(window.app) on \(hostLabel)")
+        if window.kind == .display { return window.title }
+        return window.appBeside.map { String(localized: "\($0) on \(hostLabel)") } ?? hostLabel
     }
 }
 
