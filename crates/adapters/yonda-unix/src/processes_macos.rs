@@ -48,6 +48,28 @@ pub fn executable(pid: pid_t) -> Executable {
     }
 }
 
+/// The processes that led to this one, the nearest first.
+pub fn ancestors() -> Vec<pid_t> {
+    let mut all = Vec::new();
+    let mut pid = std::process::id() as pid_t;
+    while let Some(parent) = parent(pid).filter(|parent| *parent > 1 && !all.contains(parent)) {
+        all.push(parent);
+        pid = parent;
+    }
+    all
+}
+
+/// Asked in the one way that is also answered for somebody else's: between a shell and its
+/// terminal there is `login`, which is the system's.
+fn parent(pid: pid_t) -> Option<pid_t> {
+    // SAFETY: plain numbers and arrays of them, for which zero is a value.
+    let mut info: libc::proc_bsdshortinfo = unsafe { std::mem::zeroed() };
+    let size = size_of::<libc::proc_bsdshortinfo>() as c_int;
+    // SAFETY: the buffer is valid for `size` bytes.
+    let length = unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDT_SHORTBSDINFO, 0, (&raw mut info).cast(), size) };
+    (length == size).then_some(info.pbsi_ppid as pid_t)
+}
+
 /// Whether the process is this user's. Another who is logged in has their own Yonda.
 pub fn is_own(pid: pid_t) -> bool {
     // SAFETY: takes nothing and returns a number.
@@ -108,6 +130,17 @@ mod tests {
             started <= now && now - started < 24 * 60 * 60,
             "{started}, and now {now}"
         );
+    }
+
+    #[test]
+    fn what_led_here_begins_with_the_parent_and_goes_past_what_is_not_ones_own() {
+        assert_eq!(
+            ancestors().first(),
+            Some(&(std::os::unix::process::parent_id() as pid_t))
+        );
+        // Every process of the system's own comes from the first.
+        let other = all_pids().into_iter().find(|pid| *pid > 1 && !is_own(*pid)).unwrap();
+        assert!(parent(other).is_some());
     }
 
     /// What the copy below runs: it stays until its input ends.

@@ -44,6 +44,7 @@ pub fn resolver() -> ProjectResolver {
 pub fn watcher(include_all: bool) -> Option<PortWatcher> {
     let mut watcher = PortWatcher::new(source()?, (!include_all).then(policy), resolver(), system::hostname());
     watcher.calls = Some(crate::calls::here());
+    watcher.notices = Some(crate::notices::here());
     Some(watcher)
 }
 

@@ -87,6 +87,7 @@ the two differ, or when something named in the last column is not where the tabl
 | `ProjectResolver::new` | entry | `crates/core/yonda-host/src/ports/project.rs` | What is at a path: nothing, a directory, or a file and its text. Finds the repository and, in a linked worktree, the branch. | `resolver` in `crates/adapters/yonda-unix/src/ports.rs` |
 | `PortWatcher::new` | entry | `crates/core/yonda-host/src/ports/watcher.rs` | The three above, and the machine's name. | `watcher` in `crates/adapters/yonda-unix/src/ports.rs`, with `hostname` in `crates/adapters/yonda-unix/src/system.rs` |
 | `CallStore` | platform | `crates/core/yonda-host/src/calls.rs` | Keeping calls and their answers, whichever programs are running. | `CallDirectory` in `crates/adapters/yonda-unix/src/calls.rs` (a directory for each call, only for this user) |
+| `NoticeStore` | platform | `crates/core/yonda-host/src/notices.rs` | Keeping, for each conversation, that its agent stopped or waits. | `NoticeDirectory` in `crates/adapters/yonda-unix/src/notices.rs` (a file for each, only for this user) |
 | `Presence::new` | entry | `crates/core/yonda-host/src/away.rs` | Whether somebody is at the machine: the screen locked, the agent started from another machine, how long since the last input. | `here` in `crates/adapters/yonda-unix/src/presence.rs` |
 | `WindowProvider` | platform | `crates/core/yonda-host/src/share/mod.rs` | Listing windows, capturing and encoding one, injecting input. | `ScreenWindowProvider` in `platforms/darwin/Sources/macOS/YondaHostKit/ScreenWindowProvider.swift`, through `ProviderBridge` in `crates/apps/yonda-ffi/src/lib.rs` |
 | `FrameSink` | entry | `crates/core/yonda-host/src/share/mod.rs` | Each encoded frame, handed to the session. | called by `ScreenWindowProvider` in `platforms/darwin/Sources/macOS/YondaHostKit/ScreenWindowProvider.swift` |
@@ -332,6 +333,7 @@ connection carries latency-sensitive traffic once it is established.
 | Input and client feedback about frame processing | a stream of the direct connection or SSH | Must arrive in order without queuing behind video. | works (macOS) |
 | Other programs and agents using Yonda | the `yonda` command | `yonda host ports`, `yonda strategies`, `yonda call`, `yonda calls` and `yonda doctor` print JSON with `--json`. | CLI only |
 | An agent that needs the person, and their answer | files the agent's machine keeps for a week, under `~/.yonda/calls`; from another machine, `yonda host watch` tells of them and `yonda host answer` takes the answer | Neither has to be there while the other is. | works, on one machine or two |
+| That an agent stopped, or asks or waits for a permission in its conversation | a file for each conversation under `~/.yonda/notices`, for half a day at most; to another machine, `yonda host watch` tells of them | It is told late or not at all without harm, and only the latest matters. | kept and passed on; the app does not show them yet |
 | What an open app says of itself: whether it shares windows, what macOS allows it | a file for each process under `~/.yonda/running`, written about once a minute, or every few seconds while something is not allowed, and removed when the app quits | Only the app can ask macOS about itself, and it listens on no socket while nothing is shared. | written by the full app, read by `yonda doctor` |
 | Numeric stream records | a separate SSH connection, even during a stream | Fetch a complete record for [analysis and pacing replay](streaming.md#finding-out-why-a-stream-behaves-as-it-does). | works (command only) |
 | The clipboard | the way input goes, both text and pictures up to 12 MB | It has to be there before the keys that paste it. It is sent when the person pastes, and comes back when they copy in the window; [what a program there copies by itself does not](../crates/core/yonda-host/src/share/copying.rs). | works (macOS) |
@@ -449,6 +451,28 @@ An answer is what the person said, not proof of who said it: any program of the 
 can write these files, the agent included. A system that acts on an approval has to
 establish by its own means who gave it.
 
+## A notice, that an agent stopped or waits
+
+An agent's own prompts stay as they are. A notice only passes on, to a person who is not
+looking, that an agent stopped, asks something with options, or waits for a permission. It
+expects nothing, and nothing in Yonda answers, allows or denies on the person's behalf.
+
+[`Notices`](../crates/core/yonda-host/src/notices.rs) keeps at most one for each
+conversation. A newer one takes its place, and it is taken back when the conversation goes
+on, as far as the agent's hooks say so, or after half a day. When an agent is reminded to
+call, what it said before that is held, and told when it stops again: what it says after a
+reminder is no news. No notice is made of an agent that another one started, which shows in
+the variables its hook is given, or of one started to run without a person.
+
+A notice names the application the agent runs in. The hook finds it among the processes that
+led to it ([`around_this`](../crates/adapters/yonda-unix/src/app.rs)). In a terminal
+multiplexer there is none to find. Whether the person sees for themselves what a notice tells
+the core decides from the application in front and whether they are away.
+
+On this machine an app reads the same files. To another one the `yonda host watch` that
+tells of ports and calls tells of these, in a message of its own that version 0.2.0 skips.
+They are as private as that connection: the agent's last words are in them.
+
 ## Settings
 
 Set these variables in the environment of the relevant process before launch.
@@ -463,7 +487,7 @@ resolves state paths in `system.rs`. The Swift app reads `YONDA_DEBUG` in
 | `YONDA_REPAIR` | host | Selects `ltr` recovery using a long-term reference frame, the default, or `keyframe` recovery. |
 | `YONDA_DIRECT=off` | either side | Keeps video, input and feedback inside SSH. |
 | `YONDA_TRACE=<file>` | host; on a client, set to anything | Host traces go to the named file. Client diagnostics go to standard error and can include SSH proxy configuration. |
-| `YONDA_HOME` | host and client | Where Yonda keeps its sockets, its calls and what the open app says of itself, instead of `~/.yonda`. |
+| `YONDA_HOME` | host and client | Where Yonda keeps its sockets, its calls and notices and what the open app says of itself, instead of `~/.yonda`. |
 | `YONDA_DEBUG` | the app | Logs input events including key codes and pointer actions, and when pictures arrive. Keep this output private. |
 
 `yonda strategies` lists the choices, parameters and defaults. By default the host

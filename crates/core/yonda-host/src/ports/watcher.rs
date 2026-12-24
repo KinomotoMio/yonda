@@ -3,9 +3,11 @@ use std::time::{Duration, Instant};
 use yonda_protocol::{HostMessage, ListeningPort};
 
 use yonda_protocol::call::Kept;
+use yonda_protocol::notice::Notice;
 
 use super::{MirrorPolicy, PortSource, ProjectResolver};
 use crate::calls::{CallState, Calls, state};
+use crate::notices::Notices;
 
 /// The host side of port mirroring: reports the ports worth mirroring, and again whenever
 /// they change. Knows nothing about where its messages go, or how ports are found.
@@ -22,6 +24,8 @@ pub struct PortWatcher {
     pub idle_limit: Duration,
     /// Where agents on this machine leave their calls, to be passed on too.
     pub calls: Option<Calls>,
+    /// Where it is noted that an agent on this machine stopped or waits, likewise.
+    pub notices: Option<Notices>,
 }
 
 impl PortWatcher {
@@ -41,6 +45,7 @@ impl PortWatcher {
             interval: Duration::from_secs(1),
             idle_limit: Duration::from_secs(10),
             calls: None,
+            notices: None,
         }
     }
 
@@ -68,14 +73,21 @@ impl PortWatcher {
         calls.and_then(Result::ok).unwrap_or_default()
     }
 
-    /// Emits a `hello`, then a `snapshot` on every change, and the `calls` likewise. Returns when `emit` returns false,
-    /// meaning the consumer is gone.
+    fn current_notices(&self) -> Vec<Notice> {
+        let now = std::time::UNIX_EPOCH.elapsed().map_or(0, |since| since.as_secs());
+        let notices = self.notices.as_ref().map(|notices| notices.standing(now));
+        notices.and_then(Result::ok).unwrap_or_default()
+    }
+
+    /// Emits a `hello`, then a `snapshot` on every change, and the `calls` and `notices`
+    /// likewise. Returns when `emit` returns false, meaning the consumer is gone.
     pub fn run(&mut self, mut emit: impl FnMut(&HostMessage) -> bool) {
         if !emit(&HostMessage::hello(self.hostname.clone())) {
             return;
         }
         let mut last: Option<Vec<ListeningPort>> = None;
         let mut last_calls = Vec::new();
+        let mut last_notices = Vec::new();
         let mut last_write = Instant::now();
         loop {
             let calls = self.current_calls();
@@ -98,6 +110,15 @@ impl PortWatcher {
                     return;
                 }
                 last_calls = calls;
+                last_write = Instant::now();
+            }
+            // After the calls, so that who hears of an agent by a call knows it.
+            let notices = self.current_notices();
+            if notices != last_notices {
+                if !emit(&HostMessage::notices(notices.clone())) {
+                    return;
+                }
+                last_notices = notices;
                 last_write = Instant::now();
             }
             std::thread::sleep(self.interval);
@@ -196,5 +217,19 @@ mod tests {
     fn stops_as_soon_as_nobody_is_listening() {
         let mut watcher = watcher(vec![vec![]], None);
         assert_eq!(collect(&mut watcher, 1).len(), 1);
+    }
+
+    #[test]
+    fn notices_that_stand_are_told_after_the_ports_and_only_when_they_change() {
+        use crate::notices::tests::{Memory, news};
+        use yonda_protocol::notice::NoticeAbout;
+
+        let notices = Notices::new(Memory::default());
+        let now = std::time::UNIX_EPOCH.elapsed().unwrap();
+        notices.post(news("a", NoticeAbout::Stopped, "Done."), now).unwrap();
+        let mut watcher = watcher(vec![vec![]], None);
+        watcher.notices = Some(notices);
+        let kinds: Vec<Kind> = collect(&mut watcher, 4).iter().map(|message| message.kind).collect();
+        assert_eq!(kinds, [Kind::Hello, Kind::Snapshot, Kind::Notices, Kind::Ping]);
     }
 }

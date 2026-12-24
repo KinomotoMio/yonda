@@ -1,7 +1,7 @@
 //! Whether an agent that is about to stop is reminded that it can call the person. Decided
 //! here: when somebody counts as away, and when a call would be one too many.
 //!
-//! That it stopped, a notice tells. The reminder is for what an agent would
+//! That it stopped, a [notice](crate::notices) tells. The reminder is for what an agent would
 //! otherwise leave in the conversation, for somebody who is not there to read it: something
 //! only they can settle, with or without a page to look at.
 

@@ -125,6 +125,8 @@ public final class HostServers {
         func connected(hostname: String?) { onMain { $0.connected(hostname: hostname) } }
         func serving(servers: [DevServer]) { onMain { $0.serving(servers) } }
         func calling(calls: [HostCall]) { onMain { $0.calling(calls) } }
+        /// Not shown yet.
+        func noticing(notices: [Notice]) {}
         func interrupted() { onMain { $0.interrupted() } }
         func ended(problem: String?) { onMain { $0.ended(problem: problem) } }
     }

@@ -39,7 +39,7 @@ const LONGEST_TASK: usize = 60;
 /// The variable each agent sets for the commands it runs, with the name of the conversation
 /// in it. Codex comes first: it is what another agent hands work to, and may have been started
 /// with that one's variables.
-const AGENTS: [(&str, &str); 2] = [("CODEX_THREAD_ID", "Codex"), ("CLAUDE_CODE_SESSION_ID", "Claude Code")];
+pub(crate) const AGENTS: [(&str, &str); 2] = [("CODEX_THREAD_ID", "Codex"), ("CLAUDE_CODE_SESSION_ID", "Claude Code")];
 
 /// Where calls are kept on this machine, so that they outlive the programs that make and
 /// answer them.

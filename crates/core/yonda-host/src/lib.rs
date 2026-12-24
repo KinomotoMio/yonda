@@ -1,6 +1,7 @@
-//! The host side of Yonda: the machine that stays put. Five things, each its own module:
+//! The host side of Yonda: the machine that stays put. Six things, each its own module:
 //!
 //! - [`calls`]: an agent here that needs a person, and what they answer;
+//! - [`notices`]: that an agent here stopped or waits, for a person who is not looking;
 //! - [`ports`]: which of its dev servers to offer a client, and when to say so;
 //! - [`share`]: its windows, shown to a client and acted on from there;
 //! - [`pacing`]: how much video to send, by exchangeable strategies;
@@ -15,6 +16,7 @@
 pub mod away;
 pub mod calls;
 pub mod demo;
+pub mod notices;
 pub mod pacing;
 pub mod ports;
 pub mod record;

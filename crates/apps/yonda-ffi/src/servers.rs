@@ -6,6 +6,7 @@ use std::sync::Arc;
 pub use yonda_client::{DevServer, HostCall, VersionPlace};
 use yonda_host::calls::{CallState, Standing};
 use yonda_protocol::call::{Answer, Call};
+use yonda_protocol::notice::Notice;
 
 use crate::YondaError;
 
@@ -44,6 +45,8 @@ pub trait ServerObserver: Send + Sync {
     fn serving(&self, servers: Vec<DevServer>);
     /// What agents there ask the person, after any of it changed.
     fn calling(&self, calls: Vec<HostCall>);
+    /// Which agents there stopped or wait, after any of it changed.
+    fn noticing(&self, notices: Vec<Notice>);
     /// The connection was lost and is being made again. Nothing is mirrored meanwhile.
     fn interrupted(&self);
     /// It is over. `problem` says why, unless this side stopped it.
@@ -108,6 +111,7 @@ impl ServerMirror {
                         MirrorEvent::Connected { hostname } => told.connected(hostname),
                         MirrorEvent::Serving { servers } => told.serving(servers),
                         MirrorEvent::Calling { calls } => told.calling(calls),
+                        MirrorEvent::Noticing { notices } => told.noticing(notices),
                         MirrorEvent::Disconnected { .. } => told.interrupted(),
                         _ => {}
                     },

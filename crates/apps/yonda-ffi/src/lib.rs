@@ -22,6 +22,7 @@ pub use yonda_protocol::attach::Clipboard;
 
 pub mod calls;
 pub mod condition;
+pub mod notices;
 pub mod picture;
 pub mod servers;
 pub mod viewer;

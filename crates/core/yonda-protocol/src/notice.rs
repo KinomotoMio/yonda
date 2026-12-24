@@ -57,3 +57,14 @@ pub struct Notice {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub app: Option<AgentApp>,
 }
+
+/// A notice as its machine keeps it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Posted {
+    pub notice: Notice,
+    /// Not told yet: the agent was given something to go on with, and what it said before that
+    /// is what the person is to hear when it stops again.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub held: bool,
+}

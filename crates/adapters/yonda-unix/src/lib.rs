@@ -12,6 +12,7 @@
 //! | `ports::PortSource` | [`ports`] (macOS so far) |
 //! | a home directory, a host name, where system ports begin | [`system`] |
 //! | `calls::CallStore` | [`calls`] |
+//! | `notices::NoticeStore` | [`notices`] |
 //! | whether somebody is at the machine | [`presence`] (macOS so far) |
 //! | `PortForwarder` | [`ssh_control`], kept alive by [`system_ssh`] |
 //! | the two-way stream a window channel runs over | [`connect`] (client), [`attach`] (host) |
@@ -19,7 +20,8 @@
 //! | settings, and where the trace goes | [`settings`] |
 //!
 //! [`signals`], [`clipboard`] and [`app`] are for the programs: being asked to stop, handing a
-//! person a path to paste, and opening the app that tells them about a call. [`limited`] runs
+//! person a path to paste, and opening the app that tells them about a call or finding the one
+//! an agent runs in. [`limited`] runs
 //! a program that may never finish. [`condition`] is what the open app says of itself,
 //! and [`doctor`] what a person or an agent is told when something does not work.
 #![cfg(unix)]
@@ -33,6 +35,7 @@ pub mod connect;
 pub mod doctor;
 pub mod drop;
 pub mod limited;
+pub mod notices;
 pub mod ports;
 #[cfg(target_os = "macos")]
 mod ports_macos;
