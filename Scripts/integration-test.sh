@@ -144,11 +144,15 @@ if [ "$(uname)" = Darwin ]; then
     "$TMP/guarded-yonda" version > /dev/null
     if grep -q loaded "$TMP/guard" 2>/dev/null; then
       step "stop: a server ends with the shell that starts it again and again, and the mirror goes"
+      GUARDED=yes
       # In a session of its own, as a command typed into a terminal is in a group of its own.
-      (cd Tests/Fixtures/site && exec python3 -c 'import os, sys; os.setsid(); os.execv("/bin/sh", ["sh", "-c", *sys.argv[1:]])' \
-        'while true; do python3 -m http.server "$1" --bind 127.0.0.1 >/dev/null 2>&1; sleep 0.3; done' sh "$KEPT") &
-      KEPT_PID=$!
-      echo "$KEPT_PID" > "$TMP/group"
+      keep_serving() {
+        (cd Tests/Fixtures/site && exec python3 -c 'import os, sys; os.setsid(); os.execv("/bin/sh", ["sh", "-c", *sys.argv[1:]])' \
+          'while true; do python3 -m http.server "$1" --bind 127.0.0.1 >/dev/null 2>&1; sleep 0.3; done' sh "$KEPT") &
+        KEPT_PID=$!
+        echo "$KEPT_PID" > "$TMP/group"
+      }
+      keep_serving
       wait_until 15 grep -q "+ http://localhost:$((KEPT + OFFSET))" "$TMP/up.log" || die "the server to stop was not mirrored"
       OUT="$(stop_kept "$TMP/guarded-yonda")" || die "the server was not stopped: $OUT"
       [ "$OUT" = "Stopped the server on port $KEPT." ] || die "unexpected message: $OUT"
@@ -467,9 +471,20 @@ if "$REMOTE_BIN" help | grep -q "host attach"; then
 
     if [ -n "${YONDA_TEST_SWIFT_PACKAGE:-}" ]; then
       step "viewer: exercise the native session over SSH without the direct path"
+      # One for the app to stop, with a yonda that ends nothing else.
+      if [ -n "${GUARDED:-}" ]; then
+        keep_serving
+        export YONDA_TEST_KEPT_PORT="$KEPT" YONDA_TEST_GUARDED="$TMP/guarded-yonda"
+      fi
       # With its own state directory: `yonda up` holds this host's connection in the other.
       YONDA_HOME="$STATE.app" YONDA_TEST_SERVER_PORT="$PORT" YONDA_TEST_HOST_HOME="$TMP/home" YONDA_DIRECT=off YONDA_TEST_SSH_CONFIG="$TMP/ssh_config" YONDA_TEST_TARGET=yonda-it YONDA_TEST_REMOTE="$REMOTE_BIN" \
         swift test --package-path "$YONDA_TEST_SWIFT_PACKAGE" --skip-build --no-parallel --filter SessionLoopbackTests
+      if [ -n "${GUARDED:-}" ]; then
+        ! grep refused "$TMP/guard" || die "the app would have ended what does not belong to the server"
+        ! kill -0 "$KEPT_PID" 2>/dev/null || die "the shell that started the server is still there"
+        wait "$KEPT_PID" 2>/dev/null || true
+        KEPT_PID=""
+      fi
     fi
 
     step "app: nothing is sent while nobody sees the picture, and it is there at once afterwards"

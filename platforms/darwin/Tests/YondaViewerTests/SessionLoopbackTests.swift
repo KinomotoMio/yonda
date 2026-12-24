@@ -47,6 +47,61 @@ struct SessionLoopbackTests {
         }
     }
 
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["YONDA_TEST_KEPT_PORT"] != nil))
+    func stopAServerOfTheHost() async throws {
+        let env = ProcessInfo.processInfo.environment
+        let ssh = try #require(env["YONDA_TEST_SSH_CONFIG"])
+        let helper = try #require(env["YONDA_TEST_GUARDED"])
+        let target = try #require(env["YONDA_TEST_TARGET"])
+        let port = try #require(env["YONDA_TEST_KEPT_PORT"].flatMap(UInt16.init))
+        let session = Session(arguments: Arguments(["--host", target, "--ssh-arg", "-F", "--ssh-arg", ssh, "--remote-yonda", helper]))
+        defer { session.disconnect(andWait: true) }
+        func served() -> DevServer? { session.servers.running?.first { $0.port == port } }
+        session.connect()
+        try await awaitEvent("the server", session) { served() != nil }
+        let (server, deeds) = (try #require(served()), session.managing)
+        deeds.askToStop(server)
+        #expect(deeds.question == .stop(server, forced: false))
+        deeds.confirm(try #require(deeds.question))
+        #expect(deeds.isStopping(server))
+        try await awaitEvent("the server to stop, said \(deeds.said?.words ?? "nothing")", session) { session.servers.running != nil && served() == nil }
+        try await awaitEvent("an answer", session) { !deeds.isStopping(server) }
+        #expect(deeds.said == nil)
+        #expect(session.servers.running?.isEmpty == false, "the other one runs on")
+    }
+
+    @Test func closeAWindowOfTheHost() async throws {
+        let env = ProcessInfo.processInfo.environment
+        let ssh = try #require(env["YONDA_TEST_SSH_CONFIG"])
+        let helper = try #require(env["YONDA_TEST_REMOTE"])
+        let target = try #require(env["YONDA_TEST_TARGET"])
+        let session = Session(
+            arguments: Arguments(["--host", target, "--ssh-arg", "-F", "--ssh-arg", ssh, "--remote-yonda", helper]),
+            servers: HostServers(), clipboard: SharedClipboard(pasteboard: .withUniqueName()), player: TestPlayer())
+        defer { session.disconnect() }
+        let deeds = session.managing
+        session.connect()
+        func window(_ title: String) -> WindowInfo? { session.windows.first { $0.title == title } }
+        try await awaitEvent("the windows", session) { window("With an agent") != nil }
+        #expect(deeds.acts(on: try #require(window("Test pattern"))).isEmpty)
+        for (title, words) in [("Asks first", "Asks first asks something first."), ("Stays", "This window is still open.")] {
+            let window = try #require(window(title))
+            deeds.close(window)
+            try await awaitEvent("an answer about \(title)", session) { deeds.act(on: window) == nil }
+            #expect(deeds.said?.words == words)
+        }
+        let agents = try #require(window("With an agent"))
+        session.open(agents.id)
+        try await awaitEvent("its picture", session) { session.openWindow == agents.id && session.video.layer?.contents != nil }
+        deeds.close(agents)
+        try await awaitEvent("the question", session) { deeds.question != nil }
+        #expect(deeds.question == .close(agents, agents: ["Codex"]))
+        deeds.confirm(try #require(deeds.question))
+        try await awaitEvent("the window to close", session) { session.openWindow == nil && window("With an agent") == nil }
+        #expect(session.problem == nil && deeds.said == nil && deeds.act(on: agents) == nil)
+        #expect(session.phase == .connected)
+    }
+
     /// An agent on the host runs the command and waits. The person answers over here.
     @Test func answerACallMadeOnTheHost() async throws {
         let env = ProcessInfo.processInfo.environment
