@@ -9,10 +9,15 @@ struct Bringing: Equatable {
 
     /// As much as is copied without a way to stop it or to see how far it is.
     static let most = 200_000_000
+    /// Each is copied by itself, which takes a moment however small it is.
+    static let mostFiles = 100
 
     /// Why files cannot be brought, if they cannot. One that is gone is for the copying to
     /// find out.
     static func refusal(of files: [URL]) -> String? {
+        if files.count > mostFiles {
+            return String(localized: "Those are too many files to copy at once. Choose up to \(mostFiles).")
+        }
         let found = files.compactMap {
             try? $0.resolvingSymlinksInPath().resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
         }

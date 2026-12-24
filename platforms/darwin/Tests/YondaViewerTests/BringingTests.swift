@@ -245,12 +245,15 @@ import YondaSupport
         copying.arrives()
     }
 
-    @Test func foldersAndWhatIsTooLargeAreRefused() throws {
+    @Test func foldersAndWhatIsTooMuchAreRefused() throws {
         session.bring(files: [try file("a"), folder])
         #expect(session.problem == "Folders cannot be copied yet. Choose files.")
         let link = folder.appending(path: "link")
         try FileManager.default.createSymbolicLink(at: link, withDestinationURL: folder)
         #expect(Bringing.refusal(of: [link]) != nil)
+        let many = (0...100).map { folder.appending(path: "\($0)") }
+        #expect(Bringing.refusal(of: many.dropLast()) == nil)
+        #expect(Bringing.refusal(of: many) == "Those are too many files to copy at once. Choose up to 100.")
         let half = Bringing.most / 2
         #expect(Bringing.refusal(of: [try file("b", bytes: half), try file("c", bytes: half)]) == nil)
         session.bring(files: [try file("b", bytes: half), try file("c", bytes: half + 1)])
