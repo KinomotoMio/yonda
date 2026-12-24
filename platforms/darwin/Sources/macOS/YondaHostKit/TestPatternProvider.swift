@@ -147,6 +147,8 @@ public final class TestPatternProvider: WindowProvider, @unchecked Sendable {
         return PictureFormat(width: UInt32(Self.width), height: UInt32(Self.height), codec: "h264")
     }
 
+    public func comeForward(capture: UInt64) {}
+
     public func stop(capture: UInt64) {
         queue.sync {
             guard let state = captures.removeValue(forKey: capture) else { return }

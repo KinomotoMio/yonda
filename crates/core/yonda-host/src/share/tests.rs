@@ -23,6 +23,8 @@ struct FakeProvider {
     /// Why there is no sound to be had.
     no_sound: Mutex<Option<String>>,
     locked: Mutex<Option<bool>>,
+    /// How often a window was to come to the front.
+    forward: AtomicU64,
 }
 
 fn holding(text: &str) -> Clipboard {
@@ -90,6 +92,10 @@ impl WindowProvider for FakeProvider {
             height: 1200,
             codec: "test".into(),
         })
+    }
+
+    fn come_forward(&self, _: u64) {
+        self.forward.fetch_add(1, Ordering::SeqCst);
     }
 
     fn stop(&self, capture: u64) {
@@ -201,6 +207,11 @@ impl Client {
         VideoFrame::decode(payload).expect("a video frame")
     }
 
+    fn open_after_closing(&mut self, window: u32) {
+        assert!(matches!(self.control(), ServerMessage::Closed { .. }));
+        self.open(window);
+    }
+
     fn open(&mut self, window: u32) -> (u64, Arc<dyn FrameSink>) {
         self.send(ClientMessage::Open {
             window,
@@ -249,6 +260,37 @@ fn a_capture_is_given_a_rate_and_reports_of_frames_shown_are_answered() {
     client.send(ClientMessage::Shown { timestamp_us: 99 });
     client.send(ClientMessage::List);
     assert!(matches!(client.control(), ServerMessage::Windows { .. }));
+}
+
+#[test]
+fn a_window_comes_forward_when_it_is_opened_and_not_when_it_is_opened_again() {
+    let mut client = Client::connect();
+    let forward = |client: &mut Client| {
+        // Answered once whatever was said before is done.
+        client.send(ClientMessage::List);
+        while !matches!(client.control(), ServerMessage::Windows { .. }) {}
+        client.provider.forward.load(Ordering::SeqCst)
+    };
+    client.open(2);
+    assert_eq!(forward(&mut client), 1);
+    client.open(2);
+    assert_eq!(forward(&mut client), 1, "as for another size");
+    client.open(1);
+    assert_eq!(forward(&mut client), 2, "another window");
+    client.send(ClientMessage::Close);
+    client.open_after_closing(1);
+    assert_eq!(forward(&mut client), 3, "it was closed since");
+    let (_, sink) = client.provider.sink();
+    sink.ended("gone".to_string());
+    client.open_after_closing(1);
+    assert_eq!(forward(&mut client), 4, "it ended by itself since");
+    client.send(ClientMessage::Open {
+        window: 9,
+        options: CaptureOptions::default(),
+    });
+    assert_eq!(forward(&mut client), 4, "there is no such window");
+    client.open(1);
+    assert_eq!(forward(&mut client), 5, "nothing was open");
 }
 
 #[test]

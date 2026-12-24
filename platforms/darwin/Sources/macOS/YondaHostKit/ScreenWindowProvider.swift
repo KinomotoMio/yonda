@@ -142,10 +142,14 @@ public final class ScreenWindowProvider: WindowProvider, @unchecked Sendable {
             throw YondaError.Failed(message: Self.explain(error))
         }
         lock.withLock { captures[capture] = state }
-        // Showing a window to a client is choosing to work in it: put it in front now, so
-        // that moving the pointer over it and scrolling reach it before the first click does.
-        inputQueue.async { state.injector.bringToFront() }
         return PictureFormat(width: UInt32(width), height: UInt32(height), codec: "h264")
+    }
+
+    /// Showing a window to a client is choosing to work in it: put it in front before the first
+    /// click does, so that moving the pointer over it reaches it.
+    public func comeForward(capture: UInt64) {
+        guard let state = lock.withLock({ captures[capture] }) else { return }
+        inputQueue.async { state.injector.bringToFront() }
     }
 
     public func stop(capture: UInt64) {

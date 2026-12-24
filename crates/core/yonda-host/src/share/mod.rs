@@ -88,6 +88,13 @@ pub trait WindowProvider: Send + Sync {
         options: CaptureOptions,
         sink: Arc<dyn FrameSink>,
     ) -> Result<Picture, String>;
+    /// Bring the window of a capture to the front, so that what is done in it reaches it. Said
+    /// once a client has opened one, and not when it opens the one it has open again, as it
+    /// does for another size: a person at this machine may be in another window by then. Not
+    /// waited for.
+    fn come_forward(&self, capture: u64) {
+        let _ = capture;
+    }
     /// Also called for a capture that ended by itself, for what is still kept for it.
     fn stop(&self, capture: u64);
     fn input(&self, capture: u64, event: InputEvent) -> Result<(), String>;
@@ -198,6 +205,7 @@ impl Outbox {
 /// a little later instead of the past in full.
 struct CaptureSink {
     capture: u64,
+    window: u32,
     current: Arc<AtomicU64>,
     /// Whether the client says nobody can see its picture (see [`Session::rest`]).
     resting: Arc<AtomicBool>,
@@ -867,11 +875,13 @@ impl Session {
                 Err(message) => ServerMessage::Error { message },
             }),
             ClientMessage::Open { window, options } => {
+                let is_open = self.sink().is_some_and(|sink| sink.window == window);
                 self.stop_current();
                 let capture = NEXT_CAPTURE.fetch_add(1, Ordering::SeqCst);
                 let (repair, repaired_by) = self.repair();
                 let sink = Arc::new_cyclic(|me| CaptureSink {
                     capture,
+                    window,
                     current: Arc::clone(current),
                     resting: Arc::clone(&self.resting),
                     outbox: Arc::clone(outbox),
@@ -941,6 +951,9 @@ impl Session {
                         }
                         if let Some(wanted) = *self.hears.lock().unwrap() {
                             sink.hear(wanted);
+                        }
+                        if !is_open {
+                            provider.come_forward(capture);
                         }
                     }
                     Err(message) => outbox.control(ServerMessage::Error { message }),

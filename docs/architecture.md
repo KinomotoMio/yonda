@@ -94,7 +94,7 @@ the two differ, or when something named in the last column is not where the tabl
 | `NoticeStore` | platform | `crates/core/yonda-host/src/notices.rs` | Keeping, for each conversation, that its agent stopped or waits. | `NoticeDirectory` in `crates/adapters/yonda-unix/src/notices.rs` (a file for each, only for this user) |
 | `Connection::heard` | entry | `crates/core/yonda-host/src/connection.rs` | When a connected client gave a sign of life, by which it counts as connected or not. | `while_heard` in `crates/adapters/yonda-unix/src/connected.rs` |
 | `Presence::new` | entry | `crates/core/yonda-host/src/away.rs` | Whether somebody is at the machine: connected to it from another device, being sent a window of it there, the screen locked. | `here` in `crates/adapters/yonda-unix/src/presence.rs` |
-| `WindowProvider` | platform | `crates/core/yonda-host/src/share/mod.rs` | Listing windows, whether the screen is locked, capturing and encoding one and what sounds in it, injecting input. | `ScreenWindowProvider` in `platforms/darwin/Sources/macOS/YondaHostKit/ScreenWindowProvider.swift`, through `ProviderBridge` in `crates/apps/yonda-ffi/src/lib.rs`, which answers for the lock itself, with `is_locked` in `crates/adapters/yonda-unix/src/presence.rs` |
+| `WindowProvider` | platform | `crates/core/yonda-host/src/share/mod.rs` | Listing windows, whether the screen is locked, bringing one to the front, capturing and encoding it and what sounds in it, injecting input. | `ScreenWindowProvider` in `platforms/darwin/Sources/macOS/YondaHostKit/ScreenWindowProvider.swift`, through `ProviderBridge` in `crates/apps/yonda-ffi/src/lib.rs`, which answers for the lock itself, with `is_locked` in `crates/adapters/yonda-unix/src/presence.rs` |
 | `FrameSink` | entry | `crates/core/yonda-host/src/share/mod.rs` | Each encoded frame, and each packet of sound, handed to the session. | called by `ScreenWindowProvider` in `platforms/darwin/Sources/macOS/YondaHostKit/ScreenWindowProvider.swift`, and for sound by `SoundCapture` in `platforms/darwin/Sources/macOS/YondaHostKit/SoundCapture.swift` |
 | `serve` | entry | `crates/core/yonda-host/src/share/mod.rs` | Each client's connection, as a reader and a writer. | `AttachServer` in `crates/adapters/yonda-unix/src/attach.rs` (a socket that `sshd` leads to) |
 | `Offers` | technology | `crates/core/yonda-host/src/share/direct.rs` | A second way to a client, on offer. | `Listener` in `crates/adapters/yonda-direct/src/lib.rs` |
@@ -390,7 +390,8 @@ When a new thing is added, its row is decided first: what it needs from a connec
    if not, it tries again every so often, and everything stays inside SSH meanwhile.
 3. The client asks for the windows, and opens one. The session makes a `Pacer` (the chosen
    strategy, or the default), asks the `WindowProvider` to start capturing at the pacer's
-   rate, and tells the client what is coming.
+   rate, and tells the client what is coming. Then the window comes to the front there, unless
+   the client had it open already and only asked for another size.
 4. The provider captures and encodes, and hands each frame to its `FrameSink`. The session
    asks the pacer whether anything may be sent at all, sends the frame (over the `Link`, or
    as one frame inside SSH), and tells the pacer what was sent.

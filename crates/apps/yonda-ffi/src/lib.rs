@@ -347,6 +347,9 @@ pub trait WindowProvider: Send + Sync {
         options: CaptureOptions,
         sink: Arc<FrameSink>,
     ) -> Result<PictureFormat, YondaError>;
+    /// Bring the window of a capture to the front. Not said when a client opens the one it has
+    /// open again, as it does for another size. To return at once.
+    fn come_forward(&self, capture: u64);
     fn stop(&self, capture: u64);
     fn input(&self, capture: u64, event: InputEvent) -> Result<(), YondaError>;
     /// Make the next frame one a decoder can start from.
@@ -405,6 +408,10 @@ impl host::WindowProvider for ProviderBridge {
             height: picture.height,
             codec: picture.codec,
         })
+    }
+
+    fn come_forward(&self, capture: u64) {
+        self.0.come_forward(capture);
     }
 
     fn stop(&self, capture: u64) {
