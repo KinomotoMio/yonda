@@ -8,23 +8,29 @@ use std::net::{Ipv4Addr, Ipv6Addr};
 use libc::{c_int, pid_t};
 use yonda_protocol::ListeningPort;
 
+use yonda_host::ports::tree::describe;
 use yonda_host::{PortSource, ProjectResolver};
 
 use crate::processes_macos::{all_pids, process_name, until_nul};
+use crate::table_macos::Table;
 
-pub struct LibprocPortSource;
+#[derive(Default)]
+pub struct LibprocPortSource {
+    table: Table,
+}
 
 impl PortSource for LibprocPortSource {
     fn scan(&mut self, resolver: &mut ProjectResolver) -> Vec<ListeningPort> {
         let mut best: BTreeMap<u16, ListeningPort> = BTreeMap::new();
-        for (pid, sockets) in listeners() {
+        let listeners = listeners();
+        for (&pid, sockets) in &listeners {
             let cwd = working_directory(pid);
             let process = process_name(pid);
             let project = cwd.as_deref().and_then(|cwd| resolver.project(cwd));
             for (port, connect_host) in sockets {
                 let candidate = ListeningPort {
-                    port,
-                    connect_host,
+                    port: *port,
+                    connect_host: connect_host.clone(),
                     pid,
                     process: process.clone(),
                     cwd: cwd.clone(),
@@ -33,15 +39,20 @@ impl PortSource for LibprocPortSource {
                     started: None,
                     agent: None,
                 };
-                match best.get(&port) {
+                match best.get(port) {
                     Some(existing) if !prefer(&candidate, existing) => {}
                     _ => {
-                        best.insert(port, candidate);
+                        best.insert(*port, candidate);
                     }
                 }
             }
         }
-        best.into_values().collect()
+        let mut ports: Vec<ListeningPort> = best.into_values().collect();
+        if !ports.is_empty() {
+            let all = self.table.all(&listeners);
+            ports.iter_mut().for_each(|port| describe(port, &all));
+        }
+        ports
     }
 }
 
@@ -182,7 +193,7 @@ mod tests {
     use crate::soon;
 
     fn scan() -> Vec<ListeningPort> {
-        LibprocPortSource.scan(&mut crate::ports::resolver())
+        LibprocPortSource::default().scan(&mut crate::ports::resolver())
     }
 
     fn listen(address: &str) -> (TcpListener, u16) {

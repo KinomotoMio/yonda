@@ -369,6 +369,14 @@ mod tests {
         let of_codex = Conversation::from_variables(|name| (name == "CODEX_THREAD_ID").then(|| "made-up".to_string()));
         assert_eq!(server.conversation, of_codex);
         assert_eq!(server.folder.as_deref(), tree.home.join("shop").to_str());
+        // What a client is told of it, by which it can ask, and the same with every look.
+        let mut source = crate::ports::source().unwrap();
+        for _ in 0..2 {
+            let ports = source.scan(&mut crate::ports::resolver());
+            let port = ports.iter().find(|port| port.port == tree.port).unwrap();
+            assert_eq!((port.pid, port.started), (server.pid, Some(server.started)));
+            assert_eq!(port.agent.as_deref(), Some("Codex"));
+        }
         let all = SystemProcesses::default().all();
         let shell = all.iter().find(|process| process.pid == tree.group()).unwrap();
         // macOS says so of its own programs, which is not that it has none.

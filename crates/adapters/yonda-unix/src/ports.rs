@@ -16,7 +16,7 @@ use crate::system;
 pub fn source() -> Option<Box<dyn PortSource>> {
     #[cfg(target_os = "macos")]
     {
-        Some(Box::new(crate::ports_macos::LibprocPortSource))
+        Some(Box::<crate::ports_macos::LibprocPortSource>::default())
     }
     #[cfg(not(target_os = "macos"))]
     {
