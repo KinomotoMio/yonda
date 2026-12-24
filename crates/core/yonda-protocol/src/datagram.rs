@@ -1,4 +1,4 @@
-//! Video carried in datagrams, for a path that delivers them without holding one up for
+//! Video and sound carried in datagrams, for a path that delivers them without holding one up for
 //! another: a frame is cut into pieces that each fit one datagram, and put together again
 //! from whichever pieces arrive.
 //!
@@ -10,10 +10,14 @@
 //! sender is asked for one. The receiver also says how much of such a frame did arrive,
 //! which is what tells a path that drops a packet here and there from one that drops them
 //! in runs, and so what would mend it.
+//!
+//! A packet of sound fits one datagram, which can carry the packets before it again
+//! ([`split_sound`]). It takes no place among the frames, or they would look lost.
 
 use std::collections::BTreeMap;
 
 use crate::attach::VideoFrame;
+use crate::sound::{PACKET_US, SoundPacket};
 use crate::spare;
 
 /// Sequence number (4), timestamp (8), flags (1), stream (1), index of this piece (2), pieces
@@ -27,6 +31,8 @@ const MENDS: u8 = 4;
 /// The datagram is a spare: its index counts on from the pieces, which a receiver that does
 /// not know of spares takes for one to pass over.
 const SPARE: u8 = 8;
+/// The datagram carries sound (see [`split_sound`]).
+const SOUND: u8 = 16;
 /// Frames still being put together. Pieces of more than this many at once means the oldest
 /// will never be whole.
 const MOST_PARTIAL: usize = 8;
@@ -111,6 +117,56 @@ pub fn padding(cluster: u32, stream: u8, index: u16, bytes: usize) -> Vec<u8> {
     datagram
 }
 
+/// A datagram of sound: the last of `packets`, and before it as many of those just before it
+/// in time as fit in `most` bytes. Their numbers have to follow each other; those before a
+/// gap are left out. `None` if not even the last one fits.
+///
+/// The header is a frame's: the sequence number and timestamp are the last packet's, the
+/// index says how many there are, and there are no pieces, which a receiver that does not
+/// know of sound takes for a datagram to pass over. Each packet follows with its length (2),
+/// the last one first.
+pub fn split_sound(stream: u8, packets: &[SoundPacket], most: usize) -> Option<Vec<u8>> {
+    let last = packets.last()?;
+    let mut datagram = Vec::with_capacity(most);
+    datagram.extend_from_slice(&last.number.to_be_bytes());
+    datagram.extend_from_slice(&last.timestamp_us.to_be_bytes());
+    datagram.extend_from_slice(&[SOUND, stream]);
+    datagram.extend_from_slice(&[0; 4]);
+    let mut count = 0u16;
+    for packet in packets.iter().rev() {
+        let length = u16::try_from(packet.data.len()).ok();
+        let Some(length) = length.filter(|_| datagram.len() + 2 + packet.data.len() <= most) else {
+            break;
+        };
+        if packet.number.checked_add(u32::from(count)) != Some(last.number) {
+            break;
+        }
+        datagram.extend_from_slice(&length.to_be_bytes());
+        datagram.extend_from_slice(&packet.data);
+        count += 1;
+    }
+    datagram[14..16].copy_from_slice(&count.to_be_bytes());
+    (count > 0).then_some(datagram)
+}
+
+/// The packets in the body of such a datagram, in the order they were captured. None if it
+/// ends too early.
+fn sound(number: u32, timestamp_us: u64, count: usize, mut body: &[u8]) -> Option<Vec<SoundPacket>> {
+    let mut packets = Vec::new();
+    for back in 0..count as u32 {
+        let (length, rest) = body.split_first_chunk::<2>()?;
+        let (data, rest) = rest.split_at_checked(usize::from(u16::from_be_bytes(*length)))?;
+        body = rest;
+        packets.push(SoundPacket {
+            number: number.checked_sub(back)?,
+            timestamp_us: timestamp_us.saturating_sub(u64::from(back) * PACKET_US),
+            data: data.to_vec(),
+        });
+    }
+    packets.reverse();
+    Some(packets)
+}
+
 /// What putting a datagram in place led to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Arrival {
@@ -134,6 +190,8 @@ pub enum Arrival {
     /// A datagram of a probe arrived: the `index`th of `cluster`. When, is for whoever
     /// took it off the connection to say.
     Probe { stream: u8, cluster: u32, index: u16 },
+    /// Sound arrived, in the order it was captured. Some of it may have come before.
+    Sound { stream: u8, packets: Vec<SoundPacket> },
 }
 
 struct Partial {
@@ -208,6 +266,13 @@ impl Assembler {
                 cluster: sequence,
                 index: index as u16,
             }];
+        }
+        if count == 0 && datagram[12] & SOUND != 0 {
+            let packets = sound(sequence, timestamp_us, index, &datagram[HEADER..]).unwrap_or_default();
+            if packets.is_empty() {
+                return Vec::new();
+            }
+            return vec![Arrival::Sound { stream, packets }];
         }
         let spare = datagram[12] & SPARE != 0;
         if count == 0 || spare != (index >= count) || self.last.is_some_and(|last| sequence <= last) {
@@ -339,6 +404,68 @@ mod tests {
         assert!(matches!(assembler.push(&pieces[2])[..], [Arrival::Frame { .. }]));
         // What a receiver from before probes goes by: no pieces, so nothing to do.
         assert_eq!(u16::from_be_bytes([datagram[16], datagram[17]]), 0);
+    }
+
+    fn packet(number: u32, size: usize) -> SoundPacket {
+        SoundPacket {
+            number,
+            timestamp_us: 1_000_000 + u64::from(number) * PACKET_US,
+            data: vec![number as u8; size],
+        }
+    }
+
+    #[test]
+    fn sound_comes_with_the_packet_before_it_and_disturbs_no_frame() {
+        let mut assembler = Assembler::new();
+        let (before, last) = (packet(41, 200), packet(42, 240));
+        let datagram = split_sound(9, &[before.clone(), last.clone()], 1200).unwrap();
+        assert_eq!(datagram.len(), HEADER + 2 + 200 + 2 + 240);
+        // What version 0.2.0 goes by: no pieces, and not a probe.
+        assert_eq!((datagram[12] & PROBE, &datagram[16..18]), (0, &[0, 0][..]));
+        let both = [Arrival::Sound {
+            stream: 9,
+            packets: vec![before.clone(), last.clone()],
+        }];
+        let key = frame(true, 1, 3000);
+        let pieces = split(50, 9, &key, 1200);
+        assert_eq!(assembler.push(&pieces[0]), []);
+        assert_eq!(assembler.push(&datagram), both);
+        assert_eq!(assembler.push(&pieces[1]), []);
+        assert_eq!(assembler.push(&pieces[2]), [Arrival::Frame { stream: 9, frame: key }]);
+        // Its number is lower than the frame's by now, and higher the next time.
+        assert_eq!(assembler.push(&datagram), both);
+        let later = split_sound(9, &[packet(90, 1)], 1200).unwrap();
+        assert!(matches!(assembler.push(&later)[..], [Arrival::Sound { .. }]));
+        let next = frame(false, 2, 10);
+        assert_eq!(
+            all(&mut assembler, &split(51, 9, &next, 1200)),
+            [Arrival::Frame { stream: 9, frame: next }]
+        );
+
+        // The earlier one is left out where both do not fit, or it is not the one before.
+        let alone = split_sound(9, std::slice::from_ref(&last), 1200);
+        assert_eq!(split_sound(9, &[before, last.clone()], 400), alone);
+        assert_eq!(split_sound(9, &[packet(40, 200), last.clone()], 1200), alone);
+        assert_eq!(split_sound(9, &[last], 100), None);
+        assert_eq!(split_sound(9, &[], 1200), None);
+    }
+
+    #[test]
+    fn sound_that_is_cut_off_or_counts_wrong_is_ignored() {
+        let mut assembler = Assembler::new();
+        let datagram = split_sound(9, &[packet(0, 30), packet(1, 30)], 1200).unwrap();
+        for length in 0..datagram.len() {
+            assert_eq!(assembler.push(&datagram[..length]), [], "{length}");
+        }
+        for count in [0u16, 3, u16::MAX] {
+            let mut wrong = datagram.clone();
+            wrong[14..16].copy_from_slice(&count.to_be_bytes());
+            assert_eq!(assembler.push(&wrong), [], "{count}");
+        }
+        // More of them than there are numbers.
+        let mut wrong = datagram;
+        wrong[..4].copy_from_slice(&0u32.to_be_bytes());
+        assert_eq!(assembler.push(&wrong), []);
     }
 
     fn frame(keyframe: bool, number: u64, size: usize) -> VideoFrame {

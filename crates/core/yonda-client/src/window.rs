@@ -327,6 +327,7 @@ impl WindowClient {
                     at_us: self.began.elapsed().as_micros().min(u128::from(u64::MAX)) as u64,
                 });
             }
+            Arrival::Sound { .. } => {}
             Arrival::Missing => {
                 let mut asked = self.asked_for_keyframe.lock().unwrap();
                 if asked.is_none_or(|when| when.elapsed() >= KEYFRAME_PATIENCE) {
@@ -488,6 +489,7 @@ fn read_all(
                     repair,
                     problem,
                 }) => observer.chosen(pacing, transport, repair, problem),
+                Some(ServerMessage::Sound { .. }) => {}
                 None => {}
             },
             Ok(Some(_)) => {}

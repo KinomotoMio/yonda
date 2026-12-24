@@ -214,6 +214,7 @@ of the stream.
 | `mend` | The frame with this timestamp mends: built only on frames the client said it decoded, and sent because the client could not use what came before. |
 | `keyframe_asked` | The client asked for a keyframe: it could not use a frame. |
 | `direct` | Video went over to the direct connection, or back. |
+| `sound` | Sound was sent since the last such line, once a second at most: how many packets of 20 ms, their bytes with headers, and how many went with the packet before again. No pacer is told. |
 | `path` | A twentieth of a second of the direct connection's path: bytes sent, acknowledged and lost, the quickest and slowest acknowledgement, the window and what was in flight. |
 
 While the client says nobody can see the picture nothing is sent, so a record shows no

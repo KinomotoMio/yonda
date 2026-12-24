@@ -148,6 +148,15 @@ pub enum Event {
         index: u16,
         client_us: u64,
     },
+    /// Sound was sent since the line before this one, or lately if there is none: so many
+    /// `packets` of 20 ms in so many `bytes`, headers included, `twice` of them with the
+    /// packet before again. Once a second at most, and only while there is any. What it
+    /// takes is taken from the pictures, and the pacer is not told.
+    Sound {
+        packets: u32,
+        bytes: u32,
+        twice: u32,
+    },
 }
 
 /// A record as text.

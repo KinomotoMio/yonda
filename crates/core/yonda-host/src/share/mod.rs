@@ -917,6 +917,7 @@ impl Session {
                 }
             }
             ClientMessage::Rest { resting } => self.rest(resting),
+            ClientMessage::Hear { .. } => {}
             // Only the first thing said on a direct connection, where it is dealt with.
             ClientMessage::Direct { .. } => {}
             ClientMessage::Arrived {

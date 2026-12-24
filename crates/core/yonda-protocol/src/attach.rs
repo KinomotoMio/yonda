@@ -2,7 +2,7 @@
 //!
 //! Unlike the port stream, both sides talk, and video does not fit in JSON lines. So the
 //! channel carries frames: a 4-byte big-endian length, one byte saying what kind of frame it
-//! is, then the payload. Control frames hold one JSON message; video frames are binary.
+//! is, then the payload. Control frames hold one JSON message; video and sound are binary.
 
 use std::io::{self, Read, Write};
 
@@ -12,6 +12,8 @@ use serde::{Deserialize, Serialize};
 pub const FRAME_CONTROL: u8 = 1;
 /// A frame whose payload is one encoded picture ([`VideoFrame`]).
 pub const FRAME_VIDEO: u8 = 2;
+/// A frame whose payload is 20 ms of sound ([`SoundPacket`](crate::sound::SoundPacket)).
+pub const FRAME_SOUND: u8 = 3;
 
 /// Larger frames are treated as a broken stream, not allocated.
 pub const MAX_FRAME_LENGTH: usize = 32 * 1024 * 1024;
@@ -275,6 +277,14 @@ pub enum ClientMessage {
     Rest {
         resting: bool,
     },
+    /// The client would hear what sounds in the window it has open, in one of these
+    /// `codecs` ([`crate::sound::OPUS`]), or, without any, not any more. Like
+    /// [`ClientMessage::Rest`] it holds for the connection until said again, and is answered
+    /// with [`ServerMessage::Sound`]. Hosts that do not know it say nothing and send none.
+    Hear {
+        #[serde(default)]
+        codecs: Vec<String>,
+    },
 }
 
 fn is_zero(number: &u32) -> bool {
@@ -369,6 +379,17 @@ pub enum ServerMessage {
         /// What a loss is answered with; not said by a host from before there was a choice.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         repair: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        problem: Option<String>,
+    },
+    /// Whether the sound of `stream` follows, and in which `codec`: none if none does. With
+    /// a `problem` it was asked for and cannot be had. Said after each
+    /// [`ServerMessage::Opened`] to a client that ever said [`ClientMessage::Hear`], in
+    /// answer to that while a window is open, and when sound that was coming ends.
+    Sound {
+        stream: u8,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        codec: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         problem: Option<String>,
     },
@@ -613,6 +634,34 @@ mod tests {
             String::from_utf8(steady.encode()).unwrap(),
             r#"{"type":"stats","steady":true,"delayMs":1,"bitrate":2,"sentBitrate":3,"framesPerSecond":4}"#
         );
+    }
+
+    #[test]
+    fn sound_is_asked_for_by_what_can_be_decoded() {
+        let hear = |codecs: &[&str]| ClientMessage::Hear {
+            codecs: codecs.iter().map(|codec| codec.to_string()).collect(),
+        };
+        let text = |message: &ClientMessage| String::from_utf8(message.encode()).unwrap();
+        assert_eq!(text(&hear(&["opus"])), r#"{"type":"hear","codecs":["opus"]}"#);
+        assert_eq!(text(&hear(&[])), r#"{"type":"hear","codecs":[]}"#);
+        assert_eq!(ClientMessage::decode(br#"{"type":"hear"}"#), Some(hear(&[])));
+
+        let sound = |codec: Option<&str>, problem: Option<&str>| ServerMessage::Sound {
+            stream: 4,
+            codec: codec.map(str::to_string),
+            problem: problem.map(str::to_string),
+        };
+        for (message, text) in [
+            (
+                sound(Some("opus"), None),
+                r#"{"type":"sound","stream":4,"codec":"opus"}"#,
+            ),
+            (sound(None, Some("no")), r#"{"type":"sound","stream":4,"problem":"no"}"#),
+            (sound(None, None), r#"{"type":"sound","stream":4}"#),
+        ] {
+            assert_eq!(String::from_utf8(message.encode()).unwrap(), text);
+            assert_eq!(ServerMessage::decode(text.as_bytes()), Some(message));
+        }
     }
 
     #[test]
