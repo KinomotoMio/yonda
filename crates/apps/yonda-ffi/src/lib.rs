@@ -582,6 +582,12 @@ impl WindowConnection {
         self.client.shown(timestamp_us).map_err(YondaError::new)
     }
 
+    /// Tell the host that nobody can see the picture, or that somebody can again: it sends
+    /// none meanwhile. It holds for this connection, whatever window is open.
+    pub fn rest(&self, resting: bool) -> Result<(), YondaError> {
+        self.client.rest(resting).map_err(YondaError::new)
+    }
+
     /// Ends the connection. The observer hears `disconnected(nil)`.
     pub fn disconnect(&self) {
         self.client.disconnect();

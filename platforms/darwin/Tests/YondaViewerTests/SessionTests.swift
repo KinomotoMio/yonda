@@ -15,6 +15,7 @@ private final class TestConnection: WindowConnectionProtocol {
         var closes = 0
         var rejectOpen = false
         var input = [InputEvent]()
+        var rests = [Bool]()
     }
     let calls = Mutex(Calls())
     var recorded: Calls { calls.withLock { $0 } }
@@ -30,6 +31,7 @@ private final class TestConnection: WindowConnectionProtocol {
     func input(event: InputEvent) { calls.withLock { $0.input.append(event) } }
     func shown(timestampUs: UInt64) {}
     func requestKeyframe() {}
+    func rest(resting: Bool) { calls.withLock { $0.rests.append(resting) } }
 }
 
 /// A callback travels through the listener's serial queue and then the main

@@ -233,6 +233,13 @@ impl WindowClient {
         self.send(&ClientMessage::Shown { timestamp_us })
     }
 
+    /// Tell the host that nobody can see the picture, or that somebody can again. It sends
+    /// none meanwhile, also of a window opened later on this connection; one that does not
+    /// know this goes on sending.
+    pub fn rest(&self, resting: bool) -> io::Result<()> {
+        self.send(&ClientMessage::Rest { resting })
+    }
+
     /// Ask for the record of the latest stream the host sent, to this client or to another,
     /// or of the one `back` streams before it. The observer hears `report`; from a host
     /// that keeps no records, nothing.
@@ -345,7 +352,8 @@ impl WindowClient {
 
     fn send(&self, message: &ClientMessage) -> io::Result<()> {
         // What says how the stream is doing, and what the person does to the window, must
-        // not wait behind anything. The rest is rare and must not be lost.
+        // not wait behind anything. Everything else is rare and must not be lost, and what
+        // is said of a window must not overtake the asking for it.
         if matches!(
             message,
             ClientMessage::Input { .. }
@@ -693,6 +701,26 @@ mod tests {
         );
         assert_eq!(host.hears(), ClientMessage::Keyframe { mend: false });
         assert_eq!(host.hears(), ClientMessage::Close);
+    }
+
+    #[test]
+    fn that_nobody_looks_is_said_in_order_with_the_window_it_is_about() {
+        struct Taking(Sender<ClientMessage>);
+        impl Shortcut for Taking {
+            fn send(&self, message: &ClientMessage) -> bool {
+                self.0.send(message.clone()).is_ok()
+            }
+        }
+        let (client, mut host, _events) = connect();
+        let (sender, quickly) = channel();
+        *client.shortcut.lock().unwrap() = Some(Box::new(Taking(sender)));
+        client.open(7, CaptureOptions::default()).unwrap();
+        client.rest(true).unwrap();
+        client.rest(false).unwrap();
+        assert!(matches!(host.hears(), ClientMessage::Open { window: 7, .. }));
+        assert_eq!(host.hears(), ClientMessage::Rest { resting: true });
+        assert_eq!(host.hears(), ClientMessage::Rest { resting: false });
+        assert!(quickly.try_recv().is_err(), "nothing of it goes the other way");
     }
 
     #[test]
