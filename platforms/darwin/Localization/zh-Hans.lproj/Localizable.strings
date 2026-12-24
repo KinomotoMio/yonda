@@ -257,6 +257,7 @@
 "Whether “%@” stopped is not known yet. The list will show it." = "还不知道“%@”停了没有，稍后看列表。";
 "Close" = "关闭";
 "Close Window" = "关闭窗口";
+"Close Window on %@" = "关闭 %@ 上的窗口";
 "Closing…" = "正在关闭…";
 "Close “%@” of %@?" = "关闭 %2$@ 的“%1$@”窗口？";
 "An agent" = "有 Agent";

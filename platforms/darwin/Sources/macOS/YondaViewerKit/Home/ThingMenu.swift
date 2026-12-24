@@ -51,6 +51,8 @@ struct WindowEntries: View {
 
     let window: WindowInfo
     let managing: Deeds
+    /// The Mac it is on, where that is not plain from what is around it.
+    var place: String?
     /// Nil where it is shown already.
     var open: (() -> Void)?
 
@@ -66,7 +68,9 @@ struct WindowEntries: View {
             case .open:
                 Button("Open") { open?() }
                 if entries.count > 1 { Divider() }
-            case .close: Button("Close Window") { managing.close(window) }
+            case .close:
+                let title: LocalizedStringKey = place.map { "Close Window on \($0)" } ?? "Close Window"
+                Button(title) { managing.close(window) }
             case .quit: Button("Quit \(window.app)…") { managing.askToQuit(window) }
             }
         }

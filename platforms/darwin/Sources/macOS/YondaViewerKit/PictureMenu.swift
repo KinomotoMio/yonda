@@ -30,7 +30,7 @@ struct PictureMenu: View {
             PicturePickers().pickerStyle(.inline)
             if let window = session.openWindowInfo, !session.managing.acts(on: window).isEmpty {
                 Divider()
-                WindowEntries(window: window, managing: session.managing)
+                WindowEntries(window: window, managing: session.managing, place: session.hostLabel)
             }
         }
         .menuIndicator(.hidden)
