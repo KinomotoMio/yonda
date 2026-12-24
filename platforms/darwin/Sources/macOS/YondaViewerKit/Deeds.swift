@@ -87,6 +87,8 @@ final class Deeds {
     @ObservationIgnored var act: (WindowInfo, Act, _ sure: Bool) throws -> Void = { _, _, _ in throw NotReached() }
     /// Whether the Mac can be told to stop something right now.
     @ObservationIgnored var isReached: () -> Bool = { true }
+    /// Whether the connection that windows are reached over carries anything right now.
+    @ObservationIgnored var isCarrying: () -> Bool = { true }
     /// Closes the pages of these ports that are open here. A server that ends properly waits
     /// for its connections, and those would be what holds it up.
     @ObservationIgnored var letGo: ([UInt16]) async -> Void = { _ in }
@@ -128,7 +130,7 @@ final class Deeds {
 
     /// What can be done to a window, as its Mac offers it.
     func acts(on window: WindowInfo) -> [Act] {
-        guard window.kind == .window, act(on: window) == nil else { return [] }
+        guard window.kind == .window, act(on: window) == nil, isCarrying() else { return [] }
         return [Act.close, .quit].filter { window.deeds.contains($0.rawValue) }
     }
 
@@ -282,6 +284,8 @@ final class Deeds {
     private func begin(_ act: Act, _ window: WindowInfo, sure: Bool) {
         guard self.act(on: window) == nil else { return }
         takeBack { $0.offer == nil || $0.window == window.id }
+        // It would get there once the connection is back, when nobody expects it any more.
+        guard isCarrying() else { return say(Self.notReached) }
         do {
             try self.act(window, act, sure)
             acting.append(Acting(act: act, window: window))

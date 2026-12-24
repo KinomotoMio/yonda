@@ -28,8 +28,7 @@ struct PictureMenu: View {
     var body: some View {
         Menu("More Actions", systemImage: "ellipsis") {
             PicturePickers().pickerStyle(.inline)
-            // While nothing comes from the other Mac, nothing gets there either.
-            if let window = session.openWindowInfo, session.silentSeconds == nil {
+            if let window = session.openWindowInfo, !session.managing.acts(on: window).isEmpty {
                 Divider()
                 WindowEntries(window: window, managing: session.managing)
             }

@@ -176,6 +176,7 @@ public final class Session {
         managing.name = { [weak self] in self?.hostLabel ?? "" }
         managing.stop = { [servers] in try await servers.stop($0, forced: $1) }
         managing.isReached = { [servers] in servers.state == .connected }
+        managing.isCarrying = { [weak self] in self?.silentSeconds == nil }
         managing.act = { [weak self] window, act, sure in
             guard let connection = self?.connection else { throw Deeds.NotReached() }
             try connection.act(window: window.id, app: Deeds.application(of: window), what: act.rawValue, sure: sure)

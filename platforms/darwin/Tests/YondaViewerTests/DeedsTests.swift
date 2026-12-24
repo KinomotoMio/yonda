@@ -521,6 +521,24 @@ private final class HoldingServer: Sendable {
         session.disconnect()
     }
 
+    @Test func nothingIsSentIntoAConnectionThatDoesNotCarry() async throws {
+        let window = Self.window(4)
+        let (session, connection, listener) = try await connected([window])
+        let deeds = session.managing
+        listener.opened(window: 4, width: 64, height: 48, codec: "h264")
+        await flush(listener)
+        deeds.askToQuit(window)
+        session.updateSilence(steady: true, elapsed: 30)
+        #expect(session.silentSeconds != nil && deeds.acts(on: window).isEmpty)
+        #expect(WindowEntries(window: window, managing: deeds) {}.entries == [.open])
+        // The question was there before.
+        deeds.confirm(try #require(deeds.question))
+        #expect(connection.recorded.acts.isEmpty && deeds.said?.words == "The other Mac cannot be reached right now.")
+        session.updateSilence(steady: true, elapsed: 0)
+        #expect(deeds.acts(on: window) == [.close, .quit])
+        session.disconnect()
+    }
+
     @Test func aQuestionDoesNotTakeThePlaceOfAnother() async throws {
         let (one, two) = (Self.window(4), Self.window(5, "Notes"))
         let (session, _, listener) = try await connected([one, two])
