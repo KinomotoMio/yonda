@@ -506,11 +506,14 @@ name the process that last used a socket, not all that have it open. For that, l
   children once they are a second old, and further from each that has the socket too. Its sockets
   are looked at up to the one that is meant, beginning with the descriptor the others have;
 - a new child of such a process, once, when it is a second old;
-- a process again only if it has let go of the socket, or uses one that it did not have;
+- where the parent does not have the socket or has ended, the other children of the same program,
+  as workers are whose master let go of it. Only the descriptor of the same number is looked at;
+- a process again if it has let go of the socket, or uses one that it did not have;
 - if whoever last used the socket is gone and nobody near is known to have it, every process of
   this user, once.
 
-While nothing changes nothing is asked. What is left of the danger is that one of these single
+While nothing changes nothing is asked about a server of one process. Workers that were handed the
+socket under different numbers by a master that let go of it are not all found. What is left of the danger is that one of these single
 looks, of some microseconds, meets a process that closes a socket another goes on using, as a
 server does that starts a process for each connection. A command such as `yonda host ports` or
 `yonda host stop` remembers nothing from before, and asks anew about all that listens.

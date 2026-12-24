@@ -159,6 +159,7 @@ impl Known {
                 continue;
             }
             holders.push(pid);
+            next.extend(self.fellows(info, socket, processes, now));
             // Workers whose master has ended are still in its group.
             let is_near = |other: &&proc_bsdinfo| {
                 let is_orphaned_too = info.pbi_ppid <= 1 && other.pbi_ppid <= 1 && other.pbi_pgid == info.pbi_pgid;
@@ -168,6 +169,45 @@ impl Known {
             next.extend(processes.values().filter(is_near).map(|other| other.pbi_pid as pid_t));
         }
         holders
+    }
+
+    /// Workers whose master has let go of the socket, or has ended: nothing that has it leads from
+    /// one to the other. They run the same program and were handed it under the same number, and
+    /// that one is all that is looked at in others, which need have nothing to do with it.
+    fn fellows(
+        &mut self,
+        worker: &proc_bsdinfo,
+        socket: &Socket,
+        processes: &BTreeMap<pid_t, proc_bsdinfo>,
+        now: u64,
+    ) -> Vec<pid_t> {
+        let master = processes.get(&(worker.pbi_ppid as pid_t));
+        if master.is_some_and(|master| self.has_open(socket, master)) {
+            return Vec::new();
+        }
+        let Some(&Some(descriptor)) = self.asked.get(&(worker.pbi_pid as pid_t, started_exactly(worker))) else {
+            return Vec::new();
+        };
+        let is_alike = |other: &&proc_bsdinfo| {
+            // Orphans of one group are asked anyway, and about all they have.
+            other.pbi_ppid == worker.pbi_ppid
+                && other.pbi_comm == worker.pbi_comm
+                && (worker.pbi_ppid > 1 || other.pbi_pgid != worker.pbi_pgid)
+                && is_settled(other, now)
+        };
+        let mut fellows = Vec::new();
+        for other in processes.values().filter(is_alike) {
+            let pid = other.pbi_pid as pid_t;
+            let who = (pid, started_exactly(other));
+            if !self.asked.contains_key(&who) && open_sockets(pid).contains(&descriptor) {
+                let has = is_at(pid, descriptor, socket).then_some(descriptor);
+                self.asked.insert(who, has);
+            }
+            if matches!(self.asked.get(&who), Some(Some(_))) {
+                fellows.push(pid);
+            }
+        }
+        fellows
     }
 
     /// Asks libproc only if the process was not asked before, or has let go of it since.
@@ -187,14 +227,16 @@ impl Known {
         // Handed on, it nearly always has the same number, and then no other is looked at.
         let known: Vec<c_int> = self.asked.values().flatten().copied().collect();
         open.sort_by_key(|descriptor| !known.contains(descriptor));
-        let is_it = |descriptor: &c_int| {
-            listens_on(pid, *descriptor)
-                .is_some_and(|(port, host)| port == socket.port && host.contains(':') == socket.host.contains(':'))
-        };
-        let found = open.into_iter().find(is_it);
+        let found = open.into_iter().find(|descriptor| is_at(pid, *descriptor, socket));
         self.asked.insert(who, found);
         found.is_some()
     }
+}
+
+/// Whether the socket is what the process has open under this number.
+fn is_at(pid: pid_t, descriptor: c_int, socket: &Socket) -> bool {
+    listens_on(pid, descriptor)
+        .is_some_and(|(port, host)| port == socket.port && host.contains(':') == socket.host.contains(':'))
 }
 
 /// In microseconds since 1970, as the start of a process is.
@@ -522,15 +564,20 @@ mod tests {
         }
     }
 
-    /// A shell and two programs below it, all with the listener open.
-    fn shared_with_a_shell(listener: &TcpListener) -> Ended {
+    /// A shell that has the listener open when it runs the script.
+    fn shell_with(listener: &TcpListener, script: &str) -> Command {
         let descriptor = listener.as_raw_fd();
         let mut shell = Command::new("/bin/sh");
-        shell.args(["-c", "sleep 60 & sleep 60; true"]).process_group(0);
+        shell.args(["-c", script]).process_group(0);
         shell.stdin(Stdio::null()).stdout(Stdio::null());
         // SAFETY: the call is one that may be made between fork and exec.
         unsafe { shell.pre_exec(move || checked(libc::fcntl(descriptor, libc::F_SETFD, 0)).map(|_| ())) };
-        Ended(shell.spawn().unwrap())
+        shell
+    }
+
+    /// A shell and two programs below it, all with the listener open.
+    fn shared_with_a_shell(listener: &TcpListener) -> Ended {
+        Ended(shell_with(listener, "sleep 60 & sleep 60; true").spawn().unwrap())
     }
 
     fn group(of: pid_t) -> Vec<pid_t> {
@@ -608,6 +655,69 @@ mod tests {
         assert_eq!(times_taken_hold(|| assert_eq!(look(), below)), 0);
         drop(shell);
         assert!(soon(|| on(port).is_empty()));
+    }
+
+    /// The processes that a new look finds, when the socket was last used by the one given.
+    fn found_from(last_used_by: pid_t, port: u16, everyone: &[pid_t]) -> Vec<pid_t> {
+        let sockets = on(port).into_keys().map(|socket| (socket, last_used_by)).collect();
+        let mut listeners = Listeners::default();
+        let found = listeners.held(sockets, &only(everyone));
+        found.into_keys().collect()
+    }
+
+    #[test]
+    fn workers_are_found_from_each_other_when_their_master_has_let_go_of_the_listener() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let script = format!("sleep 60 & sleep 60 & exec {}>&-; wait", listener.as_raw_fd());
+        let shell = Ended(shell_with(&listener, &script).spawn().unwrap());
+        drop(listener);
+        let master = shell.0.id() as pid_t;
+        assert!(soon(|| group(master).len() == 3));
+        assert!(soon(|| group(master).iter().all(|pid| age(*pid) > SETTLED_AFTER)));
+        let everyone = group(master);
+        let mut workers = everyone.clone();
+        workers.retain(|pid| *pid != master);
+        workers.sort();
+        for worker in &workers {
+            assert_eq!(found_from(*worker, port, &everyone), workers);
+        }
+    }
+
+    #[test]
+    fn workers_in_groups_of_their_own_are_found_when_their_master_has_ended() {
+        struct Workers(Vec<pid_t>);
+        impl Drop for Workers {
+            fn drop(&mut self) {
+                // SAFETY: takes two numbers, of programs started here that run for a minute.
+                self.0
+                    .iter()
+                    .for_each(|pid| _ = unsafe { libc::kill(*pid, libc::SIGKILL) });
+            }
+        }
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let script = "set -m; sleep 60 >&2 & echo $!; sleep 60 >&2 & echo $!";
+        let mut shell = shell_with(&listener, script);
+        let said = shell
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .output()
+            .unwrap()
+            .stdout;
+        drop(listener);
+        let said = String::from_utf8(said).unwrap();
+        let mut workers = Workers(said.lines().map(|pid| pid.parse().unwrap()).collect());
+        workers.0.sort();
+        let workers = &workers.0;
+        assert_eq!(workers.len(), 2);
+        let is_alone =
+            |pid: &pid_t| information(*pid).is_some_and(|info| info.pbi_ppid == 1 && info.pbi_pgid == info.pbi_pid);
+        assert!(soon(|| workers.iter().all(is_alone)));
+        assert!(soon(|| workers.iter().all(|pid| age(*pid) > SETTLED_AFTER)));
+        for worker in workers {
+            assert_eq!(found_from(*worker, port, workers), *workers);
+        }
     }
 
     fn age(pid: pid_t) -> Duration {
