@@ -375,6 +375,13 @@ When a new thing is added, its row is decided first: what it needs from a connec
    on the host, or the connection is lost, the session has the keys and buttons still held
    down come up and then stops the capture.
 
+8. A client that says nobody can see its picture (`Rest`) is sent none until it says that
+   somebody can again, also of a window opened meanwhile. The capture goes on at one frame a
+   second, since stopping it would let the host's screen sleep and lock, and starting it
+   again would bring the window to the front there. `Stats` go on too, so the quiet is not
+   taken for a lost connection, and the pacer sees a screen that does not change. Afterwards
+   the stream goes on from a frame that builds on none that was left out.
+
 The core coordinates negotiation, pacing and repair. Adapters establish
 connections and handle capture, playback and input on each platform.
 
@@ -402,7 +409,8 @@ whether to remind it, once, that it can call about what only the person can sett
 while they are away, which means [connected](#who-is-connected) from another device, and not
 while a call of its own or of its project waits or soon after one was set aside. Nor while the
 host program sends a window or a display to a client: that may be the conversation itself. It says
-so with a lock like the one above, under `~/.yonda/streaming`. A page the project serves is
+so with a lock like the one above, under `~/.yonda/streaming`, and lets go of it while the client
+says nobody can see the picture. A page the project serves is
 named to it, and is no condition. Both agents it is for, Claude Code and Codex, hand a hook the same event and understand the same
 reply. It never keeps an agent from stopping because something went wrong in it.
 

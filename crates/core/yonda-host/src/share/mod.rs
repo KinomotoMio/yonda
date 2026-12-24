@@ -21,7 +21,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
-use crate::pacing::{self, Pacer, Probe, Rate, Turn};
+use crate::pacing::{self, Measured, Pacer, Probe, Rate, Turn};
 use crate::record::{Record, Records};
 use crate::repair::{self, Repair, Spares};
 use crate::trace::trace;
@@ -166,6 +166,8 @@ impl Outbox {
 struct CaptureSink {
     capture: u64,
     current: Arc<AtomicU64>,
+    /// Whether the client says nobody can see its picture (see [`Session::rest`]).
+    resting: Arc<AtomicBool>,
     outbox: Arc<Outbox>,
     provider: Arc<dyn WindowProvider>,
     waiting_for_keyframe: AtomicBool,
@@ -185,6 +187,10 @@ struct CaptureSink {
     /// This sink, for the thread that sends a probe to hold on to.
     me: Weak<CaptureSink>,
 }
+
+/// What a capture is asked for while nobody can see it: it goes on, so that the display it
+/// is on stays awake and the picture is a recent one when somebody looks again.
+const RESTING_FRAMES_PER_SECOND: u32 = 1;
 
 /// The size of a probe's datagrams: what leaves in this long at the probe's rate, within
 /// what a datagram holds and what is worth sending. WebRTC's values.
@@ -216,12 +222,18 @@ impl Paced {
         }
     }
 
-    /// Something to tell the client about the stream, once a second.
-    fn stats(&mut self, now: Instant) -> Option<ServerMessage> {
+    /// Something to tell the client about the stream, once a second: once there is
+    /// something, and at rest in any case. A window opened then has sent nothing yet, and
+    /// the client must not take that for a connection that carries nothing.
+    fn stats(&mut self, resting: bool, now: Instant) -> Option<ServerMessage> {
         if now.duration_since(self.told_client) < Duration::from_secs(1) {
             return None;
         }
-        let measured = self.pacer.measured(now)?;
+        let nothing = Measured {
+            delay: Duration::ZERO,
+            sending: 0,
+        };
+        let measured = self.pacer.measured(now).or(resting.then_some(nothing))?;
         self.told_client = now;
         let rate = self.pacer.rate();
         Some(ServerMessage::Stats {
@@ -243,7 +255,24 @@ impl CaptureSink {
             spares.1
         };
         let bitrate = (f64::from(rate.bitrate) * left) as u32;
-        self.provider.set_rate(self.capture, bitrate, rate.frames_per_second);
+        // Rest may begin or end on another thread between looking and asking, and what was
+        // asked last is what stays: then it is asked again.
+        loop {
+            let resting = self.is_resting();
+            let frames_per_second = if resting {
+                RESTING_FRAMES_PER_SECOND
+            } else {
+                rate.frames_per_second
+            };
+            self.provider.set_rate(self.capture, bitrate, frames_per_second);
+            if resting == self.is_resting() {
+                return;
+            }
+        }
+    }
+
+    fn is_resting(&self) -> bool {
+        self.resting.load(Ordering::SeqCst)
     }
 
     /// Sends a frame over the direct connection, with the spares its path calls for.
@@ -295,7 +324,7 @@ impl CaptureSink {
             let change = event(paced.pacer.as_mut(), now);
             let turn = paced.pacer.turn(now);
             probes = paced.pacer.probes(now);
-            (change, turn, paced.stats(now), paced.pacer.stopped())
+            (change, turn, paced.stats(self.is_resting(), now), paced.pacer.stopped())
         };
         if !probes.is_empty() {
             self.probe(probes);
@@ -331,6 +360,9 @@ impl CaptureSink {
     /// Only a direct connection carries datagrams: without one nothing is sent, and the
     /// pacer hears nothing, as it does of a probe that is lost.
     fn probe(&self, probes: Vec<Probe>) {
+        if self.is_resting() {
+            return;
+        }
         let link = self.outbox.direct.lock().unwrap().clone();
         let (Some(link), Some(sink)) = (link, self.me.upgrade()) else {
             return;
@@ -343,7 +375,7 @@ impl CaptureSink {
                 let began = Instant::now();
                 let (mut sent, mut index) = (0usize, 0u16);
                 while sent < probe.bytes as usize || index < probe.packets {
-                    if sink.current.load(Ordering::SeqCst) != sink.capture {
+                    if sink.current.load(Ordering::SeqCst) != sink.capture || sink.is_resting() {
                         return;
                     }
                     let due = began + Duration::from_secs_f64(sent as f64 * 8.0 / rate);
@@ -407,6 +439,9 @@ impl CaptureSink {
     /// Called when a frame is left out, and again every so often for as long as the stream
     /// waits: a picture that is not changing would not send the keyframe by itself.
     fn ask_for_keyframe(&self) {
+        if self.is_resting() {
+            return;
+        }
         let now = Instant::now();
         {
             let mut asked = self.asked_for_keyframe.lock().unwrap();
@@ -423,6 +458,9 @@ impl CaptureSink {
     /// what it decodes, and a keyframe otherwise, or when asking to be mended has brought
     /// nothing.
     fn ask_to_go_on(&self) {
+        if self.is_resting() {
+            return;
+        }
         let mend = self.mends.load(Ordering::SeqCst)
             && self.hears_what_is_decoded.load(Ordering::SeqCst)
             && self.mends_asked.fetch_add(1, Ordering::SeqCst) < MENDS_BEFORE_A_KEYFRAME;
@@ -446,6 +484,12 @@ impl CaptureSink {
 impl FrameSink for CaptureSink {
     fn frame(&self, frame: VideoFrame) {
         if self.current.load(Ordering::SeqCst) != self.capture {
+            return;
+        }
+        // To the pacer this is a screen that does not change: it hears of no frame, and the
+        // connection is not held to have refused one.
+        if self.is_resting() {
+            self.waiting_for_keyframe.store(true, Ordering::SeqCst);
             return;
         }
         // While what was sent is not arriving, more would only wait behind it.
@@ -516,6 +560,8 @@ struct Session {
     /// The capture being sent. 0 means no window is open.
     current: Arc<AtomicU64>,
     current_sink: Mutex<Option<Arc<CaptureSink>>>,
+    /// Whether the client says nobody can see its picture, which holds for the connection.
+    resting: Arc<AtomicBool>,
     /// What the client says can come over two connections. It is acted on one at a time.
     turn: Mutex<()>,
     /// The pacing strategy to use instead of the default one, and where another is chosen.
@@ -526,6 +572,8 @@ struct Session {
     /// Where the record of each stream is kept.
     records: Arc<Records>,
     on_streaming: Option<Arc<dyn Fn(bool) + Send + Sync>>,
+    /// What was last said there.
+    is_streaming: AtomicBool,
     copying: Arc<Copying>,
     /// What the client holds down in the window it has open.
     held: Mutex<Held>,
@@ -653,10 +701,45 @@ impl Session {
         self.streaming(false);
     }
 
+    /// Says whether the client is being sent a picture, when that changes.
     fn streaming(&self, is_streaming: bool) {
+        if self.is_streaming.swap(is_streaming, Ordering::SeqCst) == is_streaming {
+            return;
+        }
         if let Some(on_streaming) = &self.on_streaming {
             on_streaming(is_streaming);
         }
+    }
+
+    /// Nobody can see what the client is sent, or somebody can again. The capture goes on:
+    /// stopping it would let this machine's display sleep and lock, and starting it again
+    /// would bring its window to the front here.
+    fn rest(&self, resting: bool) {
+        if self.resting.load(Ordering::SeqCst) == resting {
+            return;
+        }
+        let sink = self.sink();
+        // Before frames are let through again, so that none is that builds on one left out.
+        if let Some(sink) = sink.as_ref().filter(|_| !resting) {
+            sink.waiting_for_keyframe.store(true, Ordering::SeqCst);
+        }
+        self.resting.store(resting, Ordering::SeqCst);
+        let Some(sink) = sink else { return };
+        self.streaming(!resting);
+        let rate = sink.pacing.lock().unwrap().as_ref().map(|paced| paced.pacer.rate());
+        if let Some(rate) = rate {
+            sink.aim_for(rate);
+        }
+        if !resting {
+            // Asked for as after a frame that was left out, so that it is asked for again if
+            // the answer is left out too, and now, however lately one was asked for before.
+            *sink.asked_for_keyframe.lock().unwrap() = None;
+            sink.ask_for_keyframe();
+        }
+    }
+
+    fn is_resting(&self) -> bool {
+        self.resting.load(Ordering::SeqCst)
     }
 
     /// The sink of the capture being sent, if there is one.
@@ -691,7 +774,9 @@ impl Session {
     fn start_afresh(&self) {
         if let Some(sink) = self.sink() {
             sink.waiting_for_keyframe.store(true, Ordering::SeqCst);
-            self.provider.request_keyframe(sink.capture);
+            if !self.is_resting() {
+                self.provider.request_keyframe(sink.capture);
+            }
         }
     }
 
@@ -710,6 +795,7 @@ impl Session {
                 let sink = Arc::new_cyclic(|me| CaptureSink {
                     capture,
                     current: Arc::clone(current),
+                    resting: Arc::clone(&self.resting),
                     outbox: Arc::clone(outbox),
                     provider: Arc::clone(provider),
                     waiting_for_keyframe: AtomicBool::new(true),
@@ -767,12 +853,14 @@ impl Session {
                             stream: Some(capture as u8),
                         });
                         current.store(capture, Ordering::SeqCst);
-                        self.streaming(true);
+                        self.streaming(!self.is_resting());
                         // Once the stream is the current one: a pacer may answer with
                         // probes, which are sent only for the stream that is.
                         let connected = outbox.direct.lock().unwrap().is_some();
                         sink.direct(connected);
-                        provider.request_keyframe(capture);
+                        if !self.is_resting() {
+                            provider.request_keyframe(capture);
+                        }
                     }
                     Err(message) => outbox.control(ServerMessage::Error { message }),
                 }
@@ -812,7 +900,8 @@ impl Session {
             }
             ClientMessage::Keyframe { mend } => {
                 let capture = current.load(Ordering::SeqCst);
-                if capture != 0 {
+                // At rest there is nothing to go on with, and waking begins with one.
+                if capture != 0 && !self.is_resting() {
                     self.note(Event::KeyframeAsked {});
                     // Frames lost on the way can be mended; a decoder that could make
                     // nothing of what it was given needs a keyframe and no less.
@@ -827,8 +916,7 @@ impl Session {
                     sink.settle(|pacer, now| pacer.shown(timestamp_us, now));
                 }
             }
-            // Allowed for in the protocol: the picture goes on.
-            ClientMessage::Rest { .. } => {}
+            ClientMessage::Rest { resting } => self.rest(resting),
             // Only the first thing said on a direct connection, where it is dealt with.
             ClientMessage::Direct { .. } => {}
             ClientMessage::Arrived {
@@ -991,7 +1079,8 @@ pub struct Serving {
     /// for what the others' streams did, which is how a record is fetched while its stream
     /// still runs.
     pub records: Arc<Records>,
-    /// Told when this client begins to be sent a window, and when that is over.
+    /// Told when this client begins to be sent a window, and when that is over or nobody can
+    /// see it there.
     pub on_streaming: Option<Arc<dyn Fn(bool) + Send + Sync>>,
 }
 
@@ -1026,11 +1115,13 @@ pub fn serve(
         outbox: Arc::clone(&outbox),
         current: Arc::new(AtomicU64::new(0)),
         current_sink: Mutex::new(None),
+        resting: Arc::default(),
         turn: Mutex::new(()),
         pacing: serving.pacing,
         offers: listener.clone(),
         records: serving.records,
         on_streaming: serving.on_streaming,
+        is_streaming: AtomicBool::new(false),
         copying: Arc::default(),
         held: Mutex::default(),
     });

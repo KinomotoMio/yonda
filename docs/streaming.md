@@ -216,6 +216,9 @@ of the stream.
 | `direct` | Video went over to the direct connection, or back. |
 | `path` | A twentieth of a second of the direct connection's path: bytes sent, acknowledged and lost, the quickest and slowest acknowledgement, the window and what was in flight. |
 
+While the client says nobody can see the picture nothing is sent, so a record shows no
+frames for that time, only `turn`s, as it does while a screen does not change.
+
 `path` counts as lost what the transport gave up on. On a path that delivers packets out
 of order that is more than did not arrive: between two phone hotspots the transport gave
 up on 2.8% of 52 MB while every one of 1811 frames arrived whole. What did not arrive is

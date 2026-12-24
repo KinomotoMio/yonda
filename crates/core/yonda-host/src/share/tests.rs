@@ -1234,11 +1234,13 @@ fn a_window_that_takes_long_to_open_is_waited_for_by_nobody_else() {
         }),
         current: Arc::default(),
         current_sink: Mutex::new(None),
+        resting: Arc::default(),
         turn: Mutex::new(()),
         pacing: Chosen::new(None),
         offers: None,
         records: Arc::default(),
         on_streaming: None,
+        is_streaming: AtomicBool::new(false),
         copying: Arc::default(),
         held: Mutex::default(),
     };
@@ -1256,4 +1258,157 @@ fn a_window_that_takes_long_to_open_is_waited_for_by_nobody_else() {
     });
     assert!(session.sink().is_some());
     assert_eq!(stops(&provider), 0);
+}
+
+impl Client {
+    /// Until what was said before has been dealt with, passing over statistics, which come
+    /// by themselves.
+    fn settled(&mut self) {
+        self.send(ClientMessage::List);
+        loop {
+            match self.control() {
+                ServerMessage::Windows { .. } => return,
+                ServerMessage::Stats { .. } => {}
+                other => panic!("unexpected {other:?}"),
+            }
+        }
+    }
+
+    fn rest(&mut self, resting: bool) {
+        self.send(ClientMessage::Rest { resting });
+        self.settled();
+    }
+
+    fn asked(&self, what: &str) -> usize {
+        self.provider.log().iter().filter(|line| *line == what).count()
+    }
+
+    fn frames_per_second(&self) -> u32 {
+        self.provider.rates.lock().unwrap().last().unwrap().1
+    }
+
+    /// The next frame, passing over statistics.
+    fn next_video(&mut self) -> VideoFrame {
+        loop {
+            let (kind, payload) = self.next();
+            if kind == FRAME_VIDEO {
+                return VideoFrame::decode(payload).expect("a video frame");
+            }
+            let message = ServerMessage::decode(&payload);
+            assert!(matches!(message, Some(ServerMessage::Stats { .. })), "{message:?}");
+        }
+    }
+}
+
+#[test]
+fn a_client_that_nobody_looks_at_is_sent_nothing_until_somebody_does() {
+    let (mut client, told) = telling();
+    let (_, sink) = client.open(2);
+    sink.frame(frame(true, 1));
+    assert_eq!(client.next_video().timestamp_us, 1);
+    client.send(ClientMessage::Shown { timestamp_us: 1 });
+
+    client.rest(true);
+    assert_eq!(client.frames_per_second(), 1);
+    assert_eq!(*told.lock().unwrap(), [true, false]);
+    let asked = client.asked("keyframe");
+    sink.frame(frame(false, 2));
+    sink.frame(frame(true, 3));
+    client.send(ClientMessage::Keyframe { mend: false });
+    client.send(ClientMessage::Keyframe { mend: true });
+    // Said twice, it is said once.
+    client.rest(true);
+    assert_eq!(client.asked("keyframe"), asked);
+    assert_eq!(*told.lock().unwrap(), [true, false]);
+    // The capture itself goes on, and so does what says the connection carries.
+    assert_eq!(stops(&client.provider), 0);
+    for _ in 0..2 {
+        assert!(matches!(client.control(), ServerMessage::Stats { steady: true, .. }));
+    }
+
+    let rates = client.provider.rates.lock().unwrap().len();
+    client.rest(false);
+    assert_eq!(client.provider.rates.lock().unwrap()[rates..], [(2_000_000, 30)]);
+    assert_eq!(client.asked("keyframe"), asked + 1);
+    assert_eq!(*told.lock().unwrap(), [true, false, true]);
+    // It goes on from a frame that builds on none that was left out.
+    sink.frame(frame(false, 4));
+    sink.frame(frame(true, 5));
+    sink.frame(frame(false, 6));
+    assert_eq!(client.next_video().timestamp_us, 5);
+    assert_eq!(client.next_video().timestamp_us, 6);
+    client.rest(false);
+    assert_eq!(client.asked("keyframe"), asked + 1);
+
+    client.rest(true);
+    client.send(ClientMessage::Close);
+    while !matches!(client.control(), ServerMessage::Closed { .. }) {}
+    assert_eq!(*told.lock().unwrap(), [true, false, true, false]);
+}
+
+#[test]
+fn a_pacer_that_changes_its_mind_does_not_end_the_rest() {
+    let serving = Serving {
+        pacing: Chosen::new(None),
+        ..Serving::default()
+    };
+    let mut client = Client::served_with(serving.clone());
+    client.open(2);
+    client.rest(true);
+    let before = client.provider.rates.lock().unwrap().len();
+    // Another strategy is chosen, which a running stream follows with a rate of its own.
+    let mut other = Client::served_with(serving);
+    other.send(ClientMessage::Choose {
+        pacing: Some("gcc:start=1000000".to_string()),
+        transport: None,
+        repair: None,
+    });
+    assert!(matches!(other.control(), ServerMessage::Chosen { problem: None, .. }));
+    let provider = Arc::clone(&client.provider);
+    eventually("the choice is not followed", || {
+        provider.rates.lock().unwrap().len() > before
+    });
+    assert_eq!(client.provider.rates.lock().unwrap()[before..], [(1_000_000, 1)]);
+    client.rest(false);
+    assert_eq!(client.provider.rates.lock().unwrap().last(), Some(&(1_000_000, 30)));
+}
+
+#[test]
+fn a_window_opened_while_nobody_looks_waits_for_somebody() {
+    let (mut client, told) = telling();
+    client.rest(true);
+    assert!(told.lock().unwrap().is_empty(), "there is no window yet");
+    let (_, sink) = client.open(2);
+    client.settled();
+    assert_eq!(client.asked("keyframe"), 0);
+    assert_eq!(client.frames_per_second(), 1);
+    assert!(told.lock().unwrap().is_empty());
+    for _ in 0..2 {
+        assert!(matches!(client.control(), ServerMessage::Stats { steady: true, .. }));
+    }
+    sink.frame(frame(true, 1));
+    client.rest(false);
+    assert_eq!(client.asked("keyframe"), 1);
+    assert_eq!(client.frames_per_second(), 30);
+    assert_eq!(*told.lock().unwrap(), [true]);
+    sink.frame(frame(true, 2));
+    assert_eq!(client.next_video().timestamp_us, 2);
+}
+
+#[test]
+fn the_first_picture_after_a_rest_is_asked_for_until_it_comes() {
+    let mut client = Client::connect();
+    let (_, sink) = client.open(2);
+    client.rest(true);
+    client.rest(false);
+    let asked = client.asked("keyframe");
+    // What was asked for does not come, and a picture that does not change sends nothing.
+    let provider = Arc::clone(&client.provider);
+    let keyframes = move || provider.log().iter().filter(|line| *line == "keyframe").count();
+    eventually("it is not asked for again", || keyframes() > asked);
+    sink.frame(frame(true, 1));
+    assert_eq!(client.next_video().timestamp_us, 1);
+    let asked = client.asked("keyframe");
+    std::thread::sleep(THREE_PULSES);
+    assert_eq!(client.asked("keyframe"), asked, "it has come");
 }
