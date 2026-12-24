@@ -16,7 +16,8 @@ final class Deeds {
         case stop(DevServer, forced: Bool)
         /// `agents` are at work in the application of the window, and maybe in it.
         case close(WindowInfo, agents: [String])
-        case quit(WindowInfo)
+        /// `agents` as above, or nil while nobody has looked for them.
+        case quit(WindowInfo, agents: [String]?)
     }
 
     /// What came of something, and what can be done about it.
@@ -140,7 +141,7 @@ final class Deeds {
     }
 
     func askToQuit(_ window: WindowInfo) {
-        if acts(on: window).contains(.quit) { ask(.quit(window)) }
+        if acts(on: window).contains(.quit) { ask(.quit(window, agents: nil)) }
     }
 
     /// The person says yes to this question, whatever has become of the thing meanwhile: the
@@ -150,7 +151,7 @@ final class Deeds {
         switch question {
         case .stop(let server, let forced): begin(stopping: server, forced: forced)
         case .close(let window, _): begin(.close, window, sure: true)
-        case .quit(let window): begin(.quit, window, sure: true)
+        case .quit(let window, let agents): begin(.quit, window, sure: agents != nil)
         }
     }
 
@@ -295,9 +296,9 @@ final class Deeds {
             acted.append(one)
             after(lag) { $0.acted.removeAll { $0 == one } }
             return shown.map(one.concerns) ?? false
-        case .agent where one.act == .close:
+        case .agent:
             let agents = (message ?? "").split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-            ask(.close(one.window, agents: agents))
+            ask(one.act == .close ? .close(one.window, agents: agents) : .quit(one.window, agents: agents))
         case .asks:
             // The question is in the picture, or on the display that is shown.
             let isInView = shown.map { $0.id == window || $0.kind == .display } ?? false
@@ -305,7 +306,7 @@ final class Deeds {
         case .elsewhere where one.act == .close && shown?.id != window:
             say(String(localized: "It is on another desktop there. Open it, then close it."), .open(one.window), window: window)
         case .unknown: say(one.unknown, window: window)
-        case .stays, .elsewhere, .agent:
+        case .stays, .elsewhere:
             let words = one.act == .close ? String(localized: "“\(one.window.title)” is still open.") : String(localized: "\(app) is still running.")
             say([words, came == .stays ? message : nil].compactMap(\.self).joined(separator: " "), window: window)
             // The other Mac has waited for a few seconds only, and some take longer.
@@ -363,7 +364,7 @@ extension Deeds.Question {
         switch self {
         case .stop(let server, _): String(localized: "Stop “\(server.project ?? server.process)” on \(name)?")
         case .close(let window, _): String(localized: "Close this window of \(window.app)?")
-        case .quit(let window): String(localized: "Quit \(window.app) on \(name)?")
+        case .quit(let window, _): String(localized: "Quit \(window.app) on \(name)?")
         }
     }
 
@@ -383,6 +384,10 @@ extension Deeds.Question {
             return agents.count > 1
                 ? String(localized: "\(names) are at work in \(window.app) and may be in this window.")
                 : String(localized: "\(names.isEmpty ? String(localized: "An agent") : names) is at work in \(window.app) and may be in this window.")
+        case .quit(let window, let agents?):
+            return agents.count > 1
+                ? String(localized: "\(agents.listed) are at work in \(window.app). Quitting it ends them too.")
+                : String(localized: "\(agents.first ?? String(localized: "An agent")) is at work in \(window.app). Quitting it ends that too.")
         case .quit: return String(localized: "Its windows close, and what runs in them ends.")
         }
     }

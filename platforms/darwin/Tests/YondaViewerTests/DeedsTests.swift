@@ -310,7 +310,7 @@ private final class HoldingServer: Sendable {
         deeds.askToQuit(one)
         #expect(connection.recorded.acts.isEmpty)
         deeds.confirm(try #require(deeds.question))
-        #expect(connection.recorded.acts == [.init(window: 4, app: "test.Editor", what: "quit", sure: true)])
+        #expect(connection.recorded.acts == [.init(window: 4, app: "test.Editor", what: "quit", sure: false)])
         #expect(deeds.act(on: two) == .quit && deeds.act(on: other) == nil)
         listener.acted(window: 4, what: "quit", came: .stays, message: "The application has no Quit in its menu.")
         await flush(listener)
@@ -318,6 +318,26 @@ private final class HoldingServer: Sendable {
         #expect(deeds.act(on: two) == nil)
         session.disconnect()
         #expect(deeds.said == nil || deeds.said?.offer == nil)
+    }
+
+    @Test func quittingWhereAnAgentIsAtWorkAsksOnceMoreAndNamesIt() async throws {
+        let window = Self.window(4, "Terminal")
+        let (session, connection, listener) = try await connected([window])
+        let deeds = session.managing
+        deeds.askToQuit(window)
+        #expect(deeds.question?.words(on: "studio") == "Its windows close, and what runs in them ends.")
+        deeds.confirm(try #require(deeds.question))
+        listener.acted(window: 4, what: "quit", came: .agent, message: "Claude Code, Codex")
+        await flush(listener)
+        let question = try #require(deeds.question)
+        #expect(question.title(on: "studio") == "Quit Terminal on studio?" && question.yes == "Quit")
+        #expect(question.words(on: "studio") == "Claude Code and Codex are at work in Terminal. Quitting it ends them too.")
+        #expect(deeds.said == nil && connection.recorded.acts.count == 1)
+        deeds.confirm(question)
+        #expect(connection.recorded.acts.last?.sure == true)
+        // One that does not say which.
+        #expect(Deeds.Question.quit(window, agents: []).words(on: "studio") == "An agent is at work in Terminal. Quitting it ends that too.")
+        session.disconnect()
     }
 
     @Test func whatIsAskedThereIsShownOrIsInViewAlready() async throws {
@@ -414,7 +434,7 @@ private final class HoldingServer: Sendable {
         let window = Self.window(4)
         let (session, _, listener) = try await connected([window])
         let deeds = session.managing
-        deeds.confirm(.quit(window))
+        deeds.confirm(.quit(window, agents: nil))
         listener.disconnected(failure: ConnectionFailure(kind: .transport, message: "gone"))
         await flush(listener)
         #expect(deeds.said?.words == "Whether Editor quit is not known yet. The list will show it.")
@@ -449,7 +469,7 @@ private final class HoldingServer: Sendable {
         deeds.askToQuit(two)
         listener.acted(window: 4, what: "close", came: .agent, message: "Codex")
         await flush(listener)
-        #expect(deeds.question == .quit(two))
+        #expect(deeds.question == .quit(two, agents: nil))
         deeds.answer()
         try await until { deeds.question == .close(one, agents: ["Codex"]) }
         // With the connection the window is out of reach.
