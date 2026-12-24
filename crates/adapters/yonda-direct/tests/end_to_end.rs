@@ -10,7 +10,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use yonda_client::window::{ConnectionFailure, Connector, Shortcut, WindowClient, WindowObserver};
+use yonda_client::window::{ConnectionFailure, Connector, Shortcut, Turn, WindowClient, WindowObserver};
 use yonda_direct::{Direct, Listener};
 use yonda_host::demo::DemoProvider;
 use yonda_host::share::{Serving, serve};
@@ -41,6 +41,9 @@ impl WindowObserver for Watcher {
             .send(String::from_utf8_lossy(&frame.data).into_owned());
     }
     fn closed(&self, _reason: String) {}
+    fn hears(&self, can: bool, _problem: Option<String>) {
+        let _ = self.frames.lock().unwrap().send(format!("hears {can}"));
+    }
     fn failed(&self, _message: String) {}
     fn disconnected(&self, _failure: Option<ConnectionFailure>) {}
 }
@@ -85,6 +88,37 @@ fn until(frames: &Receiver<String>, what: &str, wanted: impl Fn(&str) -> bool) -
             return frame;
         }
     }
+}
+
+/// Plays for a moment, as a player would, and says what was played.
+fn play(client: &WindowClient, moment: Duration) -> Vec<String> {
+    let mut played = Vec::new();
+    let mut due = Instant::now();
+    let until = due + moment;
+    while due < until {
+        let long = match client.next_sound() {
+            Turn::Packet { data, .. } => {
+                played.push(String::from_utf8(data).unwrap());
+                20
+            }
+            Turn::Conceal => 20,
+            Turn::Rest => 5,
+        };
+        // By the clock: a sleep takes longer than it was asked to on a machine that is busy.
+        due += Duration::from_millis(long);
+        std::thread::sleep(due.saturating_duration_since(Instant::now()));
+    }
+    played
+}
+
+/// Numbers that go up, most of them by one.
+fn assert_sounds_whole(played: &[String]) {
+    let number = |text: &String| text.split(' ').nth(2).and_then(|number| number.parse::<u32>().ok());
+    let numbers: Vec<u32> = played.iter().map(|text| number(text).expect("demo sound")).collect();
+    assert!(numbers.len() > 20, "{played:?}");
+    assert!(numbers.windows(2).all(|pair| pair[0] < pair[1]), "{numbers:?}");
+    let next = numbers.windows(2).filter(|pair| pair[1] == pair[0] + 1).count();
+    assert!(next * 2 >= numbers.len(), "{numbers:?}");
 }
 
 #[test]
@@ -194,6 +228,14 @@ fn video_and_input_take_the_direct_connection_fall_back_when_it_goes_and_return_
         frame.contains("typed [direct]")
     });
 
+    // What sounds there is heard, beside pictures that keep coming.
+    client.hear(true).unwrap();
+    until(&frames, "says that sound comes", |frame| frame == "hears true");
+    assert_sounds_whole(&play(&client, Duration::from_secs(1)));
+    until(&frames, "keeps the picture coming", |frame| {
+        frame.starts_with("demo window 1 ")
+    });
+
     // Another window: its frames and the message announcing it travel apart, and the app
     // still hears of the window first and sees nothing of the old one after.
     client
@@ -207,7 +249,7 @@ fn video_and_input_take_the_direct_connection_fall_back_when_it_goes_and_return_
         .unwrap();
     until(&frames, "says the other window is open", |frame| frame == "opened 2");
     for _ in 0..20 {
-        let frame = until(&frames, "comes after", |_| true);
+        let frame = until(&frames, "comes after", |frame| frame != "hears true");
         assert!(frame.starts_with("demo window 2 "), "{frame}");
     }
 
@@ -234,6 +276,8 @@ fn video_and_input_take_the_direct_connection_fall_back_when_it_goes_and_return_
         settled,
         "nothing more came in datagrams"
     );
+    play(&client, Duration::from_millis(500));
+    assert_sounds_whole(&play(&client, Duration::from_secs(1)));
     client
         .input(InputEvent::Text {
             text: " and back".into(),

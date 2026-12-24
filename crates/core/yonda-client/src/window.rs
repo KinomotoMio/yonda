@@ -11,10 +11,14 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use yonda_protocol::attach::{
-    CaptureOptions, ClientMessage, Clipboard, FRAME_CONTROL, FRAME_VIDEO, InputEvent, ServerMessage, VideoFrame,
-    WindowInfo, read_frame, write_frame,
+    CaptureOptions, ClientMessage, Clipboard, FRAME_CONTROL, FRAME_SOUND, FRAME_VIDEO, InputEvent, ServerMessage,
+    VideoFrame, WindowInfo, read_frame, write_frame,
 };
 use yonda_protocol::datagram::Arrival;
+pub use yonda_protocol::playout::Turn;
+use yonda_protocol::sound::{OPUS, SoundPacket};
+
+use crate::hearing::Hearing;
 
 /// The evidence available when a window channel ends unexpectedly.
 /// The display message is kept separately so callers never need to parse it.
@@ -112,6 +116,16 @@ pub trait WindowObserver: Send + Sync {
     fn report(&self, record: Option<String>) {
         let _ = record;
     }
+    /// Whether the sound of the open window comes, for a client that said what it would hear
+    /// ([`WindowClient::hear`]): after each window is open, when it said so, and when it
+    /// ends. With a `problem` it was wanted and cannot be had. A host from before sound never
+    /// says this.
+    fn hears(&self, can: bool, problem: Option<String>) {
+        let _ = (can, problem);
+    }
+    /// There is something to play after there was nothing: [`WindowClient::next_sound`] is to
+    /// be asked again. May come from another thread than the rest.
+    fn audible(&self) {}
 }
 
 /// A second way to the host, beside the connection it was reached on: one where nothing
@@ -160,6 +174,7 @@ pub struct WindowClient {
     writer: Mutex<Option<Box<dyn Write + Send>>>,
     shortcut: Mutex<Option<Box<dyn Shortcut>>>,
     streams: Mutex<Streams>,
+    hearing: Mutex<Hearing>,
     asked_for_keyframe: Mutex<Option<Instant>>,
     /// Where this side's clock starts: what the host is told of arrivals counts from here.
     began: Instant,
@@ -183,6 +198,7 @@ impl WindowClient {
             writer: Mutex::new(Some(Box::new(writer))),
             shortcut: Mutex::new(None),
             streams: Mutex::default(),
+            hearing: Mutex::default(),
             asked_for_keyframe: Mutex::new(None),
             began: Instant::now(),
         });
@@ -240,6 +256,34 @@ impl WindowClient {
         self.send(&ClientMessage::Rest { resting })
     }
 
+    /// Tell the host whether to send what sounds in the window that is open, also in ones
+    /// opened later on this connection. The observer hears `hears`; from a host that does not
+    /// know this, nothing.
+    pub fn hear(&self, on: bool) -> io::Result<()> {
+        let codecs = on.then(|| OPUS.to_string()).into_iter().collect();
+        self.send(&ClientMessage::Hear { codecs })
+    }
+
+    /// The next 20 ms of sound, to be asked for when what came of the last is about to have
+    /// been played, and a few milliseconds after a `Rest`. The observer hears `audible` when
+    /// it is worth beginning to ask.
+    ///
+    /// Seam (entry): what plays sound asks for it at its own speed.
+    pub fn next_sound(&self) -> Turn {
+        self.hearing.lock().unwrap().next(self.now_us())
+    }
+
+    fn now_us(&self) -> u64 {
+        self.began.elapsed().as_micros().min(u128::from(u64::MAX)) as u64
+    }
+
+    fn sound_arrived(&self, stream: u8, packets: Vec<SoundPacket>, observer: &dyn WindowObserver) {
+        let is_first = self.hearing.lock().unwrap().arrived(stream, packets, self.now_us());
+        if is_first {
+            observer.audible();
+        }
+    }
+
     /// Ask for the record of the latest stream the host sent, to this client or to another,
     /// or of the one `back` streams before it. The observer hears `report`; from a host
     /// that keeps no records, nothing.
@@ -274,7 +318,7 @@ impl WindowClient {
     /// `decoded`: it is handed on to be decoded, which a frame that builds on one that
     /// never arrived is not.
     fn tell_arrived(&self, timestamp_us: u64, decoded: bool) {
-        let at_us = self.began.elapsed().as_micros() as u64;
+        let at_us = self.now_us();
         let _ = self.send(&ClientMessage::Arrived {
             timestamp_us,
             at_us,
@@ -324,10 +368,10 @@ impl WindowClient {
                 let _ = self.send(&ClientMessage::Probed {
                     cluster,
                     index,
-                    at_us: self.began.elapsed().as_micros().min(u128::from(u64::MAX)) as u64,
+                    at_us: self.now_us(),
                 });
             }
-            Arrival::Sound { .. } => {}
+            Arrival::Sound { stream, packets } => self.sound_arrived(stream, packets, observer),
             Arrival::Missing => {
                 let mut asked = self.asked_for_keyframe.lock().unwrap();
                 if asked.is_none_or(|when| when.elapsed() >= KEYFRAME_PATIENCE) {
@@ -342,6 +386,7 @@ impl WindowClient {
 
     /// The app is being told that `stream` is what it is watching now.
     fn announce(&self, stream: Option<u8>, observer: &dyn WindowObserver) {
+        self.hearing.lock().unwrap().follow(stream);
         let mut streams = self.streams.lock().unwrap();
         streams.current = stream;
         for (held, frame) in std::mem::take(&mut streams.held) {
@@ -433,6 +478,11 @@ fn read_all(
                     observer.frame(frame);
                 }
             }
+            Ok(Some((FRAME_SOUND, payload))) => {
+                if let Some((stream, packet)) = SoundPacket::decode(payload) {
+                    client.sound_arrived(stream, vec![packet], observer.as_ref());
+                }
+            }
             Ok(Some((FRAME_CONTROL, payload))) => match ServerMessage::decode(&payload) {
                 Some(ServerMessage::Hello { hostname, .. }) => {
                     greeted = true;
@@ -489,7 +539,12 @@ fn read_all(
                     repair,
                     problem,
                 }) => observer.chosen(pacing, transport, repair, problem),
-                Some(ServerMessage::Sound { .. }) => {}
+                Some(ServerMessage::Sound { stream, codec, problem }) => {
+                    let comes = codec.as_deref() == Some(OPUS);
+                    if client.hearing.lock().unwrap().told(stream, comes) {
+                        observer.hears(comes, problem);
+                    }
+                }
                 None => {}
             },
             Ok(Some(_)) => {}
@@ -562,6 +617,12 @@ mod tests {
         }
         fn report(&self, record: Option<String>) {
             self.note(format!("report {record:?}"));
+        }
+        fn hears(&self, can: bool, problem: Option<String>) {
+            self.note(format!("hears {can} {problem:?}"));
+        }
+        fn audible(&self) {
+            self.note("audible".to_string());
         }
     }
 
@@ -719,10 +780,69 @@ mod tests {
         client.open(7, CaptureOptions::default()).unwrap();
         client.rest(true).unwrap();
         client.rest(false).unwrap();
+        client.hear(true).unwrap();
+        client.hear(false).unwrap();
         assert!(matches!(host.hears(), ClientMessage::Open { window: 7, .. }));
         assert_eq!(host.hears(), ClientMessage::Rest { resting: true });
         assert_eq!(host.hears(), ClientMessage::Rest { resting: false });
+        let codecs = vec!["opus".to_string()];
+        assert_eq!(host.hears(), ClientMessage::Hear { codecs });
+        assert_eq!(host.hears(), ClientMessage::Hear { codecs: Vec::new() });
         assert!(quickly.try_recv().is_err(), "nothing of it goes the other way");
+    }
+
+    #[test]
+    fn sound_is_played_whichever_way_it_comes_and_only_that_of_the_open_window() {
+        let (client, mut host, events) = connect();
+        let packet = |number: u32| SoundPacket {
+            number,
+            timestamp_us: 0,
+            data: vec![number as u8],
+        };
+        let sound = |stream, codec: Option<&str>, problem: Option<&str>| ServerMessage::Sound {
+            stream,
+            codec: codec.map(str::to_string),
+            problem: problem.map(str::to_string),
+        };
+        host.says(ServerMessage::Opened {
+            window: 7,
+            width: 1,
+            height: 1,
+            codec: "h264".into(),
+            stream: Some(4),
+        });
+        host.says(sound(4, Some("opus"), None));
+        assert_eq!(next(&events), "opened 7 1x1 h264");
+        assert_eq!(next(&events), "hears true None");
+        assert_eq!(client.next_sound(), Turn::Rest);
+
+        write_frame(&mut host.0, FRAME_SOUND, &packet(9).encode(3)).unwrap();
+        write_frame(&mut host.0, FRAME_SOUND, &[0; 3]).unwrap();
+        write_frame(&mut host.0, FRAME_SOUND, &packet(1).encode(4)).unwrap();
+        assert_eq!(next(&events), "audible");
+        let (recorder, others) = Recorder::new();
+        let arrival = |stream, number| Arrival::Sound {
+            stream,
+            packets: vec![packet(number - 1), packet(number)],
+        };
+        client.arrived(arrival(3, 9), recorder.as_ref());
+        client.arrived(arrival(4, 2), recorder.as_ref());
+        assert!(others.try_recv().is_err(), "it is said once until asked");
+        let mut played = Vec::new();
+        for _ in 0..2 {
+            match client.next_sound() {
+                Turn::Packet { data, .. } => played.extend(data),
+                other => panic!("expected a packet, got {other:?}"),
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(played, [1, 2]);
+
+        // What another window's sound came to is of no interest.
+        host.says(sound(3, None, Some("old")));
+        host.says(sound(4, None, Some("gone")));
+        assert_eq!(next(&events), r#"hears false Some("gone")"#);
+        assert_eq!(client.next_sound(), Turn::Rest);
     }
 
     #[test]

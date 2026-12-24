@@ -105,6 +105,7 @@ the two differ, or when something named in the last column is not where the tabl
 | `PicturePreset::options` | entry | `crates/core/yonda-client/src/picture.rs` | Capture limits for a viewer preset, rate and available pixels. | `viewer_capture_options` in `crates/apps/yonda-ffi/src/picture.rs` |
 | `PicturePreset::should_resize` | entry | `crates/core/yonda-client/src/picture.rs` | Whether a change of available space warrants another request. | `viewer_should_resize` in `crates/apps/yonda-ffi/src/picture.rs` |
 | `WindowObserver` | platform | `crates/core/yonda-client/src/window.rs` | Decoding and showing frames, receiving statistics and typed disconnects. | `Listener` in `platforms/darwin/Sources/macOS/YondaViewerKit/Listener.swift`, through `ObserverBridge` in `crates/apps/yonda-ffi/src/lib.rs` |
+| `WindowClient::next_sound` | entry | `crates/core/yonda-client/src/window.rs` | The moment more sound can be played, which is answered with the next 20 ms of it. | nothing yet |
 | `Shortcut` | technology | `crates/core/yonda-client/src/window.rs` | A second way to the host. | `Direct` in `crates/adapters/yonda-direct/src/lib.rs` |
 | `Connector` | technology | `crates/core/yonda-client/src/window.rs` | Taking the host up on its offer of one. | `connector` in `crates/adapters/yonda-direct/src/lib.rs` |
 | `remote_name` | entry | `crates/core/yonda-client/src/drop.rs` | The local time, for the name of a dropped file. | `send` in `crates/adapters/yonda-unix/src/drop.rs`, with `local` in `crates/adapters/yonda-unix/src/system.rs` |
