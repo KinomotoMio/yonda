@@ -300,6 +300,8 @@ mod tests {
             cwd: Some(format!("/{project}")),
             project: Some(project.to_string()),
             worktree: false,
+            started: None,
+            agent: None,
         };
         let call = Ask {
             versions: vec![version("A=5173/x").unwrap(), version("B=5174/x").unwrap()],

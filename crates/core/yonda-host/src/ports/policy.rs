@@ -78,6 +78,8 @@ mod tests {
             cwd: cwd.map(str::to_string),
             project: None,
             worktree: false,
+            started: None,
+            agent: None,
         }
     }
 

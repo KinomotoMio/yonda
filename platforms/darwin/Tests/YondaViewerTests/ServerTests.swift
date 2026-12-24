@@ -12,6 +12,7 @@ private final class TestMirrors: Sendable {
         let answers = Mutex<[(number: UInt32, answer: Answer, picture: Data?)]>([])
         func answer(number: UInt32, answer: Answer, picture: Data?) { answers.withLock { $0.append((number, answer, picture)) } }
         func putOff(number: UInt32, seconds: UInt64?) throws { throw YondaError.Failed(message: "unknown command") }
+        func stopServer(port: UInt16, pid: Int32, started: UInt64, forced: Bool) throws -> Stopped { throw YondaError.Failed(message: "unknown command") }
         func stop() { stopped.withLock { $0 = true } }
     }
     let made = Mutex<[(observer: any ServerObserver, mirror: Mirror)]>([])
@@ -41,7 +42,7 @@ private func until(_ done: () -> Bool) async throws {
 
 @MainActor
 @Suite struct ServerTests {
-    private let shop = DevServer(project: "shop · new-sidebar", process: "node", port: 5173, localPort: 15173)
+    private let shop = DevServer(project: "shop · new-sidebar", process: "node", port: 5173, localPort: 15173, pid: 7)
 
     @Test func aHostThatIsNotSharingStillShowsWhatIsRunning() async throws {
         let mirrors = TestMirrors()
@@ -225,7 +226,7 @@ private func until(_ done: () -> Bool) async throws {
     }
 
     @Test func aWorktreeIsNamedByItsProjectAndItsBranch() {
-        func server(_ project: String?) -> DevServer { DevServer(project: project, process: "node", port: 1, localPort: 1) }
+        func server(_ project: String?) -> DevServer { DevServer(project: project, process: "node", port: 1, localPort: 1, pid: 1) }
         #expect(server("shop · agent/new-sidebar").name == "shop")
         #expect(server("shop · agent/new-sidebar").branch == "agent/new-sidebar")
         #expect(server("shop").branch == nil)

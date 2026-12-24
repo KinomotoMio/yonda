@@ -41,6 +41,17 @@ const LONGEST_TASK: usize = 60;
 /// with that one's variables.
 pub(crate) const AGENTS: [(&str, &str); 2] = [("CODEX_THREAD_ID", "Codex"), ("CLAUDE_CODE_SESSION_ID", "Claude Code")];
 
+/// What the program of each agent is called, the packages its script comes in, and the name of
+/// the agent, as above.
+pub(crate) const PROGRAMS: [(&str, &[&str], &str); 2] = [
+    ("codex", &["/@openai/codex/"], "Codex"),
+    (
+        "claude",
+        &["/@anthropic-ai/claude-code/", "/@anthropic-ai/claude-agent-sdk/"],
+        "Claude Code",
+    ),
+];
+
 /// Where calls are kept on this machine, so that they outlive the programs that make and
 /// answer them.
 ///
@@ -338,14 +349,14 @@ fn takes_the_place(new: &Call, old: &Call) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::collections::BTreeMap;
     use std::sync::Mutex;
 
     use super::*;
 
     #[derive(Default)]
-    struct Memory(Mutex<BTreeMap<u32, Kept>>);
+    pub(crate) struct Memory(Mutex<BTreeMap<u32, Kept>>);
 
     impl CallStore for Memory {
         fn numbers(&self) -> io::Result<Vec<u32>> {
@@ -415,7 +426,7 @@ mod tests {
         }
     }
 
-    fn about(at: &str, question: &str, caller: Option<Caller>) -> Ask {
+    pub(crate) fn about(at: &str, question: &str, caller: Option<Caller>) -> Ask {
         Ask {
             question: question.to_string(),
             page: Some(page(at).unwrap()),
@@ -440,6 +451,8 @@ mod tests {
             cwd: Some(cwd.to_string()),
             project: Some(project.to_string()),
             worktree: false,
+            started: None,
+            agent: None,
         }
     }
 

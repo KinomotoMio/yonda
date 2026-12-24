@@ -11,7 +11,11 @@ use std::process::{Command, ExitStatus, Stdio};
 
 use yonda_client::{Forward, PortForwarder};
 
+use crate::ports::answers_here;
 use crate::system;
+
+/// A connection that is lost without a word is noticed after a quarter of a minute.
+const SIGNS_OF_LIFE: [&str; 4] = ["-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=3"];
 
 /// What a short `ssh` invocation left behind.
 pub struct RunResult {
@@ -71,18 +75,9 @@ impl SshControl {
         let mut arguments = self.extra_args.clone();
         arguments.extend(["-M", "-S"].map(String::from));
         arguments.push(self.control_path_text());
-        arguments.extend(
-            [
-                "-o",
-                "ControlPersist=no",
-                "-o",
-                "ServerAliveInterval=5",
-                "-o",
-                "ServerAliveCountMax=3",
-                "-T",
-            ]
-            .map(String::from),
-        );
+        arguments.extend(["-o", "ControlPersist=no"].map(String::from));
+        arguments.extend(SIGNS_OF_LIFE.map(String::from));
+        arguments.push("-T".to_string());
         arguments.push(self.host.clone());
         arguments.push(remote_command.to_string());
         arguments
@@ -97,6 +92,16 @@ impl SshControl {
         arguments.push("-T".to_string());
         arguments.push(self.host.clone());
         arguments.push(remote_command.to_string());
+        arguments
+    }
+
+    /// The same for a command that is silent until it is done and somebody waits for. Over a
+    /// connection of its own ssh would not notice that it is lost, and wait on: it is to ask, as
+    /// the master does.
+    pub fn waiting_arguments(&self, remote_command: &str) -> Vec<String> {
+        let mut arguments = self.extra_args.clone();
+        arguments.extend(SIGNS_OF_LIFE.map(String::from));
+        arguments.extend_from_slice(&self.session_arguments(remote_command)[self.extra_args.len()..]);
         arguments
     }
 
@@ -223,17 +228,6 @@ impl PortForwarder for SshControl {
     }
 }
 
-/// Whether something on this machine answers at `port`, on either address of `localhost`.
-fn answers_here(port: u16) -> bool {
-    use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream};
-    [
-        SocketAddr::from((Ipv4Addr::LOCALHOST, port)),
-        SocketAddr::from((Ipv6Addr::LOCALHOST, port)),
-    ]
-    .iter()
-    .any(|address| TcpStream::connect_timeout(address, std::time::Duration::from_millis(200)).is_ok())
-}
-
 /// The `-L` argument OpenSSH expects for a forward.
 pub fn forward_spec(forward: &Forward) -> String {
     if forward.connect_host.contains(':') {
@@ -298,27 +292,25 @@ mod tests {
     }
 
     #[test]
+    fn a_command_that_is_waited_for_notices_that_the_connection_is_lost() {
+        let extra = ["-F".to_string(), "/tmp/config".to_string()];
+        let control = SshControl::new("pro", &extra, Path::new("/s"));
+        let path = control.control_path.display();
+        assert_eq!(
+            control.waiting_arguments("true").join(" "),
+            format!(
+                "-F /tmp/config -o ServerAliveInterval=5 -o ServerAliveCountMax=3 \
+                 -o ControlMaster=no -o ControlPath={path} -T pro true"
+            )
+        );
+    }
+
+    #[test]
     fn a_fresh_connection_asks_nothing_whatever_the_person_adds() {
         let extra = ["-o".to_string(), "BatchMode=no".to_string()];
         assert_eq!(
             SshControl::fresh_arguments("pro", &extra, "true").join(" "),
             "-o BatchMode=yes -o ConnectTimeout=10 -o ControlMaster=no -o ClearAllForwardings=yes -o BatchMode=no -S none -T pro true"
         );
-    }
-
-    #[test]
-    fn a_port_is_in_use_whichever_address_answers() {
-        for address in ["127.0.0.1:0", "[::1]:0", "0.0.0.0:0"] {
-            let listener = std::net::TcpListener::bind(address).expect("can listen");
-            let port = listener.local_addr().unwrap().port();
-            assert!(answers_here(port), "{address}");
-            drop(listener);
-            // Another program may be given the port for a moment as soon as it is free.
-            let is_free = (0..50).any(|_| {
-                std::thread::sleep(std::time::Duration::from_millis(10));
-                !answers_here(port)
-            });
-            assert!(is_free, "{address}");
-        }
     }
 }

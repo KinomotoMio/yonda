@@ -1,5 +1,5 @@
 #!/bin/bash
-# End-to-end check of `yonda up`, `yonda drop`, `yonda doctor`, the window channel and a
+# End-to-end check of `yonda up`, `yonda stop`, `yonda drop`, `yonda doctor`, the window channel and a
 # stream's record on a single machine.
 # A throwaway sshd bound to 127.0.0.1, with a one-off key pair, plays the host.
 # Your own SSH setup is not used and no files outside temporary directories are written.
@@ -23,13 +23,15 @@ TMP="$(mktemp -d)"
 # Control sockets need a short path; ssh rejects ones under the default temp directory.
 STATE="$(mktemp -d /tmp/yonda-it.XXXXXX)"
 OFFSET=10000
-UP_PID="" SRV_PID="" SSHD_PID="" HOST_PID="" WATCH_PID=""
+UP_PID="" SRV_PID="" KEPT_PID="" SSHD_PID="" HOST_PID="" WATCH_PID=""
 
 cleanup() {
   for pid in "$UP_PID" "$SRV_PID" "$HOST_PID" "$WATCH_PID" "$SSHD_PID"; do
     # One that is held up has to go on to be ended.
     if [ -n "$pid" ]; then kill "$pid" 2>/dev/null || true; kill -CONT "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; fi
   done
+  # Its own group, all of which the test started.
+  if [ -n "$KEPT_PID" ]; then kill -KILL -- "-$KEPT_PID" 2>/dev/null || true; fi
   pkill -f -- "-S $STATE" 2>/dev/null || true
   rm -rf "$TMP" "$STATE" "$STATE.app"
 }
@@ -126,6 +128,43 @@ serve
 wait_until 15 fetch || die "port was not mirrored again"
 
 if [ "$(uname)" = Darwin ]; then
+  KEPT="$(free_port 20000 29000)"
+  stop_kept() { "$BIN" stop yonda-it "$KEPT" --ssh-arg -F --ssh-arg "$TMP/ssh_config" --remote-yonda "$1" 2>&1; }
+  # An older one does not know how. This one stops only what is in the group of its own.
+  if ! "$REMOTE_BIN" help | grep -q "yonda host stop"; then
+    step "stop: a host with an older yonda is said to have one"
+    if OUT="$(stop_kept "$REMOTE_BIN")"; then die "an older host stopped a server: $OUT"; fi
+    case "$OUT" in *"has an older Yonda, which cannot stop a server. Update it there."*) ;; *) die "unexpected message: $OUT" ;; esac
+  else
+    cc -dynamiclib -o "$TMP/guard.dylib" Tests/Fixtures/guard.c
+    printf '#!/bin/sh\nexport DYLD_INSERT_LIBRARIES="%s" YONDA_TEST_GUARD="%s" YONDA_TEST_GROUP="$(cat "%s")"\nexec "%s" "$@"\n' \
+      "$TMP/guard.dylib" "$TMP/guard" "$TMP/group" "$REMOTE_BIN" > "$TMP/guarded-yonda"
+    chmod +x "$TMP/guarded-yonda"
+    echo 0 > "$TMP/group"
+    "$TMP/guarded-yonda" version > /dev/null
+    if grep -q loaded "$TMP/guard" 2>/dev/null; then
+      step "stop: a server ends with the shell that starts it again and again, and the mirror goes"
+      # In a session of its own, as a command typed into a terminal is in a group of its own.
+      (cd Tests/Fixtures/site && exec python3 -c 'import os, sys; os.setsid(); os.execv("/bin/sh", ["sh", "-c", *sys.argv[1:]])' \
+        'while true; do python3 -m http.server "$1" --bind 127.0.0.1 >/dev/null 2>&1; sleep 0.3; done' sh "$KEPT") &
+      KEPT_PID=$!
+      echo "$KEPT_PID" > "$TMP/group"
+      wait_until 15 grep -q "+ http://localhost:$((KEPT + OFFSET))" "$TMP/up.log" || die "the server to stop was not mirrored"
+      OUT="$(stop_kept "$TMP/guarded-yonda")" || die "the server was not stopped: $OUT"
+      [ "$OUT" = "Stopped the server on port $KEPT." ] || die "unexpected message: $OUT"
+      ! grep refused "$TMP/guard" || die "yonda would have ended what does not belong to the server"
+      wait_until 10 grep -q -- "- localhost:$((KEPT + OFFSET))  closed" "$TMP/up.log" || die "the mirror of a stopped server stayed"
+      ! kill -0 "$KEPT_PID" 2>/dev/null || die "the shell that started the server is still there"
+      wait "$KEPT_PID" 2>/dev/null || true
+      KEPT_PID=""
+      OUT="$(stop_kept "$TMP/guarded-yonda")" || die "a server that is gone is no failure: $OUT"
+      [ "$OUT" = "Nothing is served on port $KEPT." ] || die "unexpected message: $OUT"
+      fetch || die "another server went with it"
+    else
+      step "stop: skipped (this yonda is signed so that it cannot be kept from the processes of others)"
+    fi
+  fi
+
   # An older one does not say who is connected.
   if [ "$REMOTE_BIN" = "$BIN" ]; then
     step "hook: only while somebody is connected does an agent on the host hear of it when it stops"

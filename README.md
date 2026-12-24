@@ -286,6 +286,7 @@ Replace the placeholders before running these commands.
 | `yonda hook` | For an agent's own hooks: tells it of calls, reminds it to make one while you are connected from another device, and notes for you that it stopped or waits. `yonda hook --help` says how to add it. |
 | `yonda doctor [<host>]` | Say what does not work on this Mac, or on the way to the host and there, and what to do about it. For programs there are `--json` and an [exit status](docs/platforms.md#installation-and-diagnostics). |
 | `yonda up <host>` | Mirror project ports on the client. Keep it running to follow new servers and reconnect after interruptions. Press Control-C to stop. |
+| `yonda stop <host> <port>` | Stop the dev server on a port of the host, with whatever would start it again, and say what came of it. One with an agent at work inside is left running. `--force` ends a server that does not stop. |
 | `yonda drop <host> <file>` | Copy a file into `~/.yonda/drops` on the host and put the remote path on the client clipboard. Add `--no-copy` to print it only. |
 | `yonda windows <host>` | List windows and displays available to the viewer. |
 | `yonda window <host> <id>` | Check that frames arrive for a selected window. |
@@ -293,7 +294,7 @@ Replace the placeholders before running these commands.
 | `yonda replay <file>` | Summarize a record locally. Add `--pacing steps` to replay pacing decisions. |
 
 The app mirrors by itself while it is connected. `yonda up` does the same without it,
-and needs the CLI on both Macs. File drop requires only SSH and a shell
+and needs the CLI on both Macs, as `yonda stop` does. File drop requires only SSH and a shell
 on the host. Run `yonda help` for all commands.
 
 ### Which ports are mirrored

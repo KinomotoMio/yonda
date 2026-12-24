@@ -17,6 +17,8 @@ when a client disconnects. Closing a stream stops capture for that stream
 and leaves the original window open. On the client, the viewer manages its
 own window connection. Separately, `yonda up` keeps port forwards alive
 while the command runs. Quitting the viewer does not stop that command.
+A dev server ends from another machine only when somebody
+[asks for it](#stopping-a-server).
 
 See the [product vision](vision.md) for why these lifetimes matter.
 
@@ -86,6 +88,8 @@ the two differ, or when something named in the last column is not where the tabl
 | `MirrorPolicy::new` | entry | `crates/core/yonda-host/src/ports/policy.rs` | The user's home directory, and where the ports the system hands out begin. | `policy` in `crates/adapters/yonda-unix/src/ports.rs`, from `home_directory` and `ephemeral_start` in `crates/adapters/yonda-unix/src/system.rs` |
 | `ProjectResolver::new` | entry | `crates/core/yonda-host/src/ports/project.rs` | What is at a path: nothing, a directory, or a file and its text. Finds the repository and, in a linked worktree, the branch. | `resolver` in `crates/adapters/yonda-unix/src/ports.rs` |
 | `PortWatcher::new` | entry | `crates/core/yonda-host/src/ports/watcher.rs` | The three above, and the machine's name. | `watcher` in `crates/adapters/yonda-unix/src/ports.rs`, with `hostname` in `crates/adapters/yonda-unix/src/system.rs` |
+| `Processes` | platform | `crates/core/yonda-host/src/ports/stopping.rs` | This user's processes: what led to each, what it listens on, which agent it is or was started by. Ending one. And whether anything answers on a port, whoever's it is. | `SystemProcesses` in `crates/adapters/yonda-unix/src/table_macos.rs` |
+| `Stopping::new` | entry | `crates/core/yonda-host/src/ports/stopping.rs` | What `PortWatcher::new` asks for, and the processes. | `stop` in `crates/adapters/yonda-unix/src/ports.rs` |
 | `CallStore` | platform | `crates/core/yonda-host/src/calls.rs` | Keeping calls and their answers, whichever programs are running. | `CallDirectory` in `crates/adapters/yonda-unix/src/calls.rs` (a directory for each call, only for this user) |
 | `NoticeStore` | platform | `crates/core/yonda-host/src/notices.rs` | Keeping, for each conversation, that its agent stopped or waits. | `NoticeDirectory` in `crates/adapters/yonda-unix/src/notices.rs` (a file for each, only for this user) |
 | `Connection::heard` | entry | `crates/core/yonda-host/src/connection.rs` | When a connected client gave a sign of life, by which it counts as connected or not. | `while_heard` in `crates/adapters/yonda-unix/src/connected.rs` |
@@ -125,6 +129,7 @@ several languages. On macOS the Rust and Swift adapters work together.
 |---|---|---|---|
 | Unix integration | `crates/adapters/yonda-unix` | `PortForwarder`, SSH setup, serving, settings and system values | OpenSSH, sockets, libc and the environment |
 | macOS port discovery | `crates/adapters/yonda-unix/src/ports_macos.rs` | `PortSource` | libproc |
+| macOS processes | `crates/adapters/yonda-unix/src/table_macos.rs` | `Processes` | libproc, `sysctl` and signals |
 | Direct connection | `crates/adapters/yonda-direct` | `Offers`, `Link`, `Shortcut` and `Connector` | QUIC over UDP |
 | Native window integration | `platforms/darwin/Sources/macOS/YondaHostKit`, `YondaViewerKit`, `YondaVideo` and `YondaAudio` | `WindowProvider` and `WindowObserver` through the FFI | ScreenCaptureKit, VideoToolbox, AudioToolbox, AVFAudio, CoreGraphics and AppKit |
 
@@ -357,11 +362,12 @@ connection carries latency-sensitive traffic once it is established.
 |---|---|---|---|
 | Reaching the host, and knowing it is the right one | `ssh <host>` | OpenSSH uses the configured destination, host key checks and credentials. | works |
 | Mirroring the host's dev servers | forwards on the SSH connection | A port is a byte stream, and every dev tool works through one. | works, in the app and with `yonda up` |
+| Stopping a server | a command over the SSH connection, `yonda host stop` | Rare, and whoever asked waits to hear what came of it. | works (command only, macOS hosts) |
 | Dropping a file on the host, or pasting one there | the SSH connection, beside the window's channel | Rare, and has to arrive whole, while keys must not wait for it: it gets its name there only once all of it is. Its path follows the way input goes, on the clipboard, and then the keys that paste it. | works, in the app (up to 100 files and 200 MB) and with `yonda drop` |
 | Listing, opening and closing windows, and whether the host is locked; the offer of a direct connection | the SSH connection | Rare, ordered, and has to arrive. | works |
 | Video of a window | datagrams on a direct QUIC connection over UDP; inside SSH where UDP does not get through | A late picture is worth nothing, so nothing may wait for a lost packet. | works (macOS) |
 | Input and client feedback about frame processing | a stream of the direct connection or SSH | Must arrive in order without queuing behind video. | works (macOS) |
-| Other programs and agents using Yonda | the `yonda` command | `yonda host ports`, `yonda strategies`, `yonda call`, `yonda calls` and `yonda doctor` print JSON with `--json`. | CLI only |
+| Other programs and agents using Yonda | the `yonda` command | `yonda host ports`, `yonda host stop`, `yonda strategies`, `yonda call`, `yonda calls` and `yonda doctor` print JSON with `--json`. | CLI only |
 | An agent that needs the person, and their answer | files the agent's machine keeps for a week, under `~/.yonda/calls`; from another machine, `yonda host watch` tells of them and `yonda host answer` takes the answer | Neither has to be there while the other is. | works, on one machine or two |
 | That an agent stopped, or asks or waits for a permission in its conversation | a file for each conversation under `~/.yonda/notices`, for half a day at most; to another machine, `yonda host watch` tells of them | It is told late or not at all without harm, and only the latest matters. | works, on one machine or two |
 | What an open app says of itself: whether it shares windows, what macOS allows it | a file for each process under `~/.yonda/running`, written about once a minute, or every few seconds while something is not allowed, and removed when the app quits | Only the app can ask macOS about itself, and it listens on no socket while nothing is shared. | written by the full app, read by `yonda doctor` |
@@ -444,6 +450,51 @@ and is sent nothing. A client of that version says nothing, and counts while the
 The window channel has the same rule for whether a window is looked at. There the sign is a
 message of its own (`here`), which version 0.2.0 skips like any it does not know. Anything else
 such a client says counts as well, so a person who is back after a silence counts at once.
+
+## Stopping a server
+
+`yonda stop <host> <port>` runs `yonda host stop` there, over the connection there is. It ends
+what `lsof` and `kill` would, with less to get wrong, and gives nobody a new power: whoever can
+connect over SSH can end any process of that user already. Nor does it hold back an agent on the
+host, which can start the server again.
+
+A server is a tree of processes. [The core](../crates/core/yonda-host/src/ports/tree.rs) goes up
+from the one that listens for as long as each was started for this server alone, and ends the
+topmost and all below, that one first: if only the listener ends, npm or a watcher starts it
+again. It goes no further than the process group, and stops below a process with something else to
+look after, an application, what a person types into, such as an editor in a terminal or the
+prompt of Python, and the agent that started the server. Every process of the same program that
+listens on the port for the same project counts as this server, also where nothing leads from one
+to the other any more, as with workers whose master was killed.
+
+[Before anything is touched](../crates/core/yonda-host/src/ports/stopping.rs) it has to be the
+process that was seen, by its number and the time it was started; one that the mirroring policy
+offers for what it is, and not only because a call names its page; not one the command itself runs
+in; not another user's, of whose processes it only knows that the port answers; and not one with
+an agent at work inside, such as a terminal in the browser, or with an editor open there. What
+came of it is then looked at for up to seven seconds in all. If the connection is lost meanwhile
+the host goes on, the command fails after a quarter of a minute, and the next list of ports tells.
+
+A port in that list has `started` only if its server would be stopped, and `agent` if an agent
+started it. Which conversation it was is read from the variables of the process and goes nowhere.
+A host of version 0.2.0 knows neither the fields nor the command, and the client says so.
+
+What to expect:
+
+- A launcher that looks after something else as well, as `concurrently` and `wrangler` do, is left
+  alone. It may start the server again, which is said if it does so within five seconds, or end the
+  rest, which is said too.
+- A script that started the server and nothing else ends with it, whatever else it had in mind: a
+  test that starts one and then works by itself looks the same as a launcher.
+- A launcher that was told to end and does not, as a script with a trap, counts as a server that has
+  not stopped. Once the port is closed `--force` has nothing to find it by; it does while the
+  server is up.
+- A server that ends properly may wait for its open connections, a page in a browser among them.
+  If it takes no new ones meanwhile, it counts as closed, though its process is still there. If it
+  does, it counts as not stopped yet.
+- `--force` leaves a server no time: a database may lose what it has not written.
+- An agent is known by the name of its program or by the variables it sets. One that Yonda does
+  not know, and that has run nothing yet, is not noticed.
 
 ## A call, from an agent to the person
 
@@ -746,6 +797,6 @@ capture still needs a manual check with permission to record the screen.
   enough. The app then says why, and shows calls in its
   menu bar item and window.
 - **Controls.** The app offers the size, frame rate and bitrate of the picture. Strategy
-  selection, record export and port mirroring without the app use the CLI. So do files
-  over 200 MB, or more than 100 of them. Folders cannot be copied.
+  selection, record export, stopping a server and port mirroring without the app use the
+  CLI. So do files over 200 MB, or more than 100 of them. Folders cannot be copied.
   Agents can invoke the CLI directly. There is no MCP server.

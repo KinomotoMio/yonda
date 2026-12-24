@@ -61,7 +61,7 @@ pub fn ancestors() -> Vec<pid_t> {
 
 /// Asked in the one way that is also answered for somebody else's: between a shell and its
 /// terminal there is `login`, which is the system's.
-fn parent(pid: pid_t) -> Option<pid_t> {
+pub fn parent(pid: pid_t) -> Option<pid_t> {
     // SAFETY: plain numbers and arrays of them, for which zero is a value.
     let mut info: libc::proc_bsdshortinfo = unsafe { std::mem::zeroed() };
     let size = size_of::<libc::proc_bsdshortinfo>() as c_int;
@@ -81,7 +81,12 @@ pub fn started_at(pid: pid_t) -> Option<u64> {
     information(pid).map(|info| info.pbi_start_tvsec)
 }
 
-fn information(pid: pid_t) -> Option<libc::proc_bsdinfo> {
+/// The same in microseconds, which is as exactly as the system keeps it.
+pub fn started_exactly(info: &libc::proc_bsdinfo) -> u64 {
+    info.pbi_start_tvsec * 1_000_000 + info.pbi_start_tvusec
+}
+
+pub fn information(pid: pid_t) -> Option<libc::proc_bsdinfo> {
     // SAFETY: plain numbers and arrays of them, for which zero is a value.
     let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
     let size = size_of::<libc::proc_bsdinfo>() as c_int;
@@ -139,8 +144,9 @@ mod tests {
             Some(&(std::os::unix::process::parent_id() as pid_t))
         );
         // Every process of the system's own comes from the first.
-        let other = all_pids().into_iter().find(|pid| *pid > 1 && !is_own(*pid)).unwrap();
-        assert!(parent(other).is_some());
+        // One of them may end while it is looked at.
+        let mut others = all_pids().into_iter().filter(|pid| *pid > 1 && !is_own(*pid));
+        assert!(others.any(|other| parent(other).is_some()));
     }
 
     /// What the copy below runs: it stays until its input ends.

@@ -2,11 +2,12 @@
 //! ports come from, and what the mirroring policy is told about this system and this user.
 
 use std::io::{ErrorKind, Read, Write};
-use std::net::{TcpStream, ToSocketAddrs};
+use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream, ToSocketAddrs};
 use std::time::Duration;
 
 use yonda_host::ports::Entry;
 use yonda_host::{MirrorPolicy, PortSource, PortWatcher, ProjectResolver};
+use yonda_protocol::stop::Stopped;
 
 use crate::system;
 
@@ -15,7 +16,7 @@ use crate::system;
 pub fn source() -> Option<Box<dyn PortSource>> {
     #[cfg(target_os = "macos")]
     {
-        Some(Box::new(crate::ports_macos::LibprocPortSource))
+        Some(Box::<crate::ports_macos::LibprocPortSource>::default())
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -48,6 +49,22 @@ pub fn watcher(include_all: bool) -> Option<PortWatcher> {
     Some(watcher)
 }
 
+/// Stops the server on a port of this machine: the process that was `seen` there, by its number
+/// and the time it was started, or whichever [`watcher`] tells of. Takes seven seconds at most.
+/// `None` where this operating system has no port source yet.
+pub fn stop(port: u16, seen: Option<(i32, u64)>, forced: bool) -> Option<Stopped> {
+    #[cfg(target_os = "macos")]
+    {
+        let processes = Box::new(crate::table_macos::SystemProcesses::default());
+        Some(yonda_host::ports::Stopping::new(source()?, policy(), resolver(), processes).stop(port, seen, forced))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (port, seen, forced);
+        None
+    }
+}
+
 /// The project the directory is in.
 pub fn project(directory: &str) -> Option<String> {
     resolver().project(directory).map(|project| project.name)
@@ -64,6 +81,16 @@ pub fn known_as(directory: &str) -> Option<String> {
             .flatten()
     };
     project(directory).or_else(name)
+}
+
+/// Whether something on this machine answers at `port`, on either address of `localhost`.
+pub(crate) fn answers_here(port: u16) -> bool {
+    [
+        SocketAddr::from((Ipv4Addr::LOCALHOST, port)),
+        SocketAddr::from((Ipv6Addr::LOCALHOST, port)),
+    ]
+    .iter()
+    .any(|address| TcpStream::connect_timeout(address, Duration::from_millis(200)).is_ok())
 }
 
 /// Whether the server has a page to look at. One that takes its time, as when it first has to
@@ -103,4 +130,27 @@ pub fn has_a_page(server: &yonda_protocol::ListeningPort) -> bool {
 /// `None` where this operating system has no port source yet.
 pub fn listening() -> Option<Vec<yonda_protocol::ListeningPort>> {
     Some(source()?.scan(&mut resolver()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::inherited::keep_from_programs;
+
+    #[test]
+    fn a_port_is_in_use_whichever_address_answers() {
+        for address in ["127.0.0.1:0", "[::1]:0", "0.0.0.0:0"] {
+            // Other tests start programs, and list ports, at the same time.
+            let listener = keep_from_programs(std::net::TcpListener::bind(address).expect("can listen"));
+            let port = listener.local_addr().unwrap().port();
+            assert!(answers_here(port), "{address}");
+            drop(listener);
+            // Another program may be given the port for a moment as soon as it is free.
+            let is_free = (0..50).any(|_| {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+                !answers_here(port)
+            });
+            assert!(is_free, "{address}");
+        }
+    }
 }
