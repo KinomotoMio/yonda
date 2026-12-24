@@ -335,6 +335,10 @@ have distinct categories. What a host says before it greets the client, such
 as that it is not sharing its windows, comes before all of these as `Refused`. The [SSH adapter](../crates/adapters/yonda-unix/src/connect.rs)
 maps exit status 126 or 127 to `HelperUnavailable`. This says the remote command
 could not be run. It cannot establish whether the app is installed.
+Beside the category it says [what stood in the way](../crates/core/yonda-client/src/trouble.rs),
+which [one place](../crates/adapters/yonda-unix/src/connect_failure.rs) reads from what `ssh` wrote,
+for `yonda doctor` too. The first connection of the servers ends with the same and the last lines
+of `ssh`. No sentence for a person is made in Rust, except by the command line for its own.
 The category is local to the client and independent of the message shown
 to the user. Existing observers in a fork need to accept the optional
 failure record in place of a reason string and read its `message` field.

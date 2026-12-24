@@ -10,6 +10,7 @@ use std::sync::Arc;
 use yonda_client::ClientSettings;
 use yonda_client::window::{ConnectionFailure, ConnectionFailureKind, WindowClient, WindowObserver};
 
+use crate::connect_failure;
 use crate::ssh_control::SshControl;
 
 /// Connects through the system `ssh`, sharing `yonda up`'s connection when one is open.
@@ -71,7 +72,8 @@ fn ssh_failure(host: &str, status: i32, complaint: &str) -> Option<ConnectionFai
         (_, Some(line)) => line.to_string(),
         (status, None) => format!("ssh exited with status {status}"),
     };
-    Some(ConnectionFailure { kind, message })
+    let trouble = Some(connect_failure::judge(complaint, status));
+    Some(ConnectionFailure { kind, message, trouble })
 }
 
 /// Connects to the host program on this machine, at the socket it listens on (see
@@ -148,6 +150,8 @@ fn address_ssh_connects_to(control: &SshControl, notes: bool) -> Option<std::net
 
 #[cfg(test)]
 mod tests {
+    use yonda_client::Trouble;
+
     use super::*;
 
     #[test]
@@ -170,6 +174,13 @@ mod tests {
         let transport = ssh_failure(host, 255, "warning\n  stopped  \n\n").unwrap();
         assert_eq!(transport.message, "stopped");
         assert_eq!(transport.kind, ConnectionFailureKind::Transport);
+        assert_eq!(transport.trouble, Some(Trouble::Other));
+        assert_eq!(missing.trouble, Some(Trouble::NotInstalled));
+        // All of it is looked at, though only the last line is the message.
+        let through = "ssh: connect to host way port 22: Connection refused\nConnection closed by UNKNOWN port 65535";
+        let way = ssh_failure(host, 255, through).unwrap();
+        assert_eq!(way.message, "Connection closed by UNKNOWN port 65535");
+        assert_eq!(way.trouble, Some(Trouble::WayBlocked));
         assert_eq!(ssh_failure(host, 1, "\n ").unwrap().message, "ssh exited with status 1");
         assert_eq!(
             ssh_failure(host, 1, &missing.message).unwrap().kind,

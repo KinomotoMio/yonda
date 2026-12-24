@@ -23,6 +23,7 @@ use yonda_protocol::sound::{OPUS, SoundPacket};
 use crate::hearing::Hearing;
 
 use crate::session::SIGN_OF_LIFE_EVERY;
+use crate::trouble::Trouble;
 
 /// The evidence available when a window channel ends unexpectedly.
 /// The display message is kept separately so callers never need to parse it.
@@ -41,6 +42,8 @@ pub enum ConnectionFailureKind {
 pub struct ConnectionFailure {
     pub kind: ConnectionFailureKind,
     pub message: String,
+    /// What stood in the way, if whoever carries the connection can tell.
+    pub trouble: Option<Trouble>,
 }
 
 impl ConnectionFailure {
@@ -53,6 +56,7 @@ impl ConnectionFailure {
             return Some(Self {
                 kind: ConnectionFailureKind::Refused,
                 message,
+                trouble: None,
             });
         }
         // A transport can report the cause of a truncated final frame.
@@ -63,10 +67,12 @@ impl ConnectionFailure {
             Some(message) => Self {
                 kind: ConnectionFailureKind::ChannelRead,
                 message,
+                trouble: None,
             },
             None => Self {
                 kind: ConnectionFailureKind::HostClosed,
                 message: "the host closed the connection".to_string(),
+                trouble: None,
             },
         })
     }
@@ -1091,6 +1097,7 @@ mod tests {
                 Some(ConnectionFailure {
                     kind: ConnectionFailureKind::Transport,
                     message: "transport stopped".into(),
+                    trouble: None,
                 })
             },
             None,
@@ -1111,6 +1118,7 @@ mod tests {
         let helper = ConnectionFailure {
             kind: ConnectionFailureKind::HelperUnavailable,
             message: clean.message,
+            trouble: Some(Trouble::NotInstalled),
         };
         assert_eq!(
             ConnectionFailure::at_end(false, Some(helper.clone()), broke(&broken.message)),
@@ -1133,6 +1141,7 @@ mod tests {
         let status = ConnectionFailure {
             kind: ConnectionFailureKind::Transport,
             message: "ssh exited with status 3".into(),
+            trouble: Some(Trouble::Other),
         };
         let _client = WindowClient::over(io::Cursor::new(wire), io::sink(), recorder, || Some(status), None);
         assert!(next(&events).contains("not sharing"));

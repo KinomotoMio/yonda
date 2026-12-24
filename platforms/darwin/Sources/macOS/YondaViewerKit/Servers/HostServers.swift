@@ -13,7 +13,7 @@ public final class HostServers {
         /// At first, or again after the connection was lost.
         case connecting
         case connected
-        case failed(String)
+        case failed(ServerFailure)
     }
 
     private(set) var state = State.off
@@ -78,7 +78,7 @@ public final class HostServers {
         }
         switch result {
         case .success(let mirror): self.mirror = mirror
-        case .failure(let error): ended(problem: message(of: error))
+        case .failure(let error): ended(problem: ServerFailure(trouble: .other, said: message(of: error)))
         }
     }
 
@@ -163,7 +163,7 @@ public final class HostServers {
         notices = []
     }
 
-    fileprivate func ended(problem: String?) {
+    fileprivate func ended(problem: ServerFailure?) {
         mirror = nil
         observer = nil
         forget()
@@ -187,7 +187,7 @@ public final class HostServers {
         func calling(calls: [HostCall]) { onMain { $0.calling(calls) } }
         func noticing(notices: [Notice]) { onMain { $0.noticing(notices) } }
         func interrupted() { onMain { $0.interrupted() } }
-        func ended(problem: String?) { onMain { $0.ended(problem: problem) } }
+        func ended(problem: ServerFailure?) { onMain { $0.ended(problem: problem) } }
     }
 }
 

@@ -15,8 +15,8 @@ struct HostPages: View {
         Running(title: Text(verbatim: session.hostLabel), host: shown.there, servers: pages, shown: shown, open: session.show(server:), openApart: openApart) {
             EmptyView()
         } note: {
-            if case .failed(let problem) = session.servers.state {
-                Text("What is running cannot be listed: \(problem)")
+            if case .failed(let failure) = session.servers.state {
+                Text("What is running cannot be listed: \(failure.said)")
             } else if let running = session.servers.running {
                 if running.isEmpty { Text("A page an agent serves on \(session.hostLabel) appears here.") }
             } else {

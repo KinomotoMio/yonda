@@ -1,6 +1,7 @@
 //! The same value types the Rust caller uses. Describe their fields to UniFFI
 //! here so the client crate has no dependency on a binding generator.
 
+pub use yonda_client::Trouble;
 pub use yonda_client::viewer::{ConnectionPhase, ViewerEvent, ViewerState};
 pub use yonda_client::window::{ConnectionFailure, ConnectionFailureKind};
 
@@ -13,10 +14,34 @@ pub enum ConnectionFailureKind {
     Refused,
 }
 
+/// What stands in the way of reaching a host.
+#[uniffi::remote(Enum)]
+pub enum Trouble {
+    /// The name leads nowhere.
+    NoSuchName,
+    /// It is not known yet that this machine is the host.
+    HostKey,
+    /// The machine that answers is not the one that was there before.
+    HostKeyChanged,
+    /// The host asks for something, such as a password.
+    NeedsAnswer,
+    /// The machine is there, and nothing answers at its door.
+    Refused,
+    /// Nothing answers.
+    Unreachable,
+    /// Nothing answers on a machine that the way leads through.
+    WayBlocked,
+    /// The host has no Yonda that could be run.
+    NotInstalled,
+    Other,
+}
+
 #[uniffi::remote(Record)]
 pub struct ConnectionFailure {
     pub kind: ConnectionFailureKind,
     pub message: String,
+    #[uniffi(default = None)]
+    pub trouble: Option<Trouble>,
 }
 
 #[uniffi::remote(Enum)]

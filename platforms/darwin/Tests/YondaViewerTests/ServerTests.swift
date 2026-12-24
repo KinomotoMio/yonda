@@ -86,8 +86,8 @@ private func until(_ done: () -> Bool) async throws {
         try await until { servers.running == [] }
         #expect(!servers.outage.isOn)
         observer.interrupted()
-        observer.ended(problem: "gone")
-        try await until { servers.state == .failed("gone") }
+        observer.ended(problem: ServerFailure(trouble: .other, said: "gone"))
+        try await until { servers.state == .failed(ServerFailure(trouble: .other, said: "gone")) }
         #expect(servers.running == nil && !servers.outage.isOn)
     }
 

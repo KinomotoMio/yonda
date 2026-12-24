@@ -1,6 +1,7 @@
 //! Keeps a `MirrorSession` to one host alive over the system `ssh`: connects, feeds the
 //! session what the host reports, and reconnects when the connection drops.
 
+use std::collections::VecDeque;
 use std::convert::Infallible;
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, Command, Stdio};
@@ -13,8 +14,9 @@ use yonda_protocol::stop::Stopped;
 use yonda_protocol::{HostMessage, Kind, SIGN_OF_LIFE};
 
 use yonda_client::session::SIGN_OF_LIFE_EVERY;
-use yonda_client::{MirrorEvent, MirrorSession};
+use yonda_client::{MirrorEvent, MirrorSession, Trouble};
 
+use crate::connect_failure;
 use crate::shell::shell_quote;
 use crate::ssh_control::{RunResult, SshControl, exit_code};
 
@@ -39,6 +41,9 @@ pub enum Failure {
     HostNotInstalled,
     ConnectFailed {
         status: i32,
+        trouble: Trouble,
+        /// The last that ssh wrote, in its own words. May be empty.
+        said: String,
     },
     /// Not a failure: [`SystemSshMirror::stop`] was called.
     Stopped,
@@ -57,7 +62,7 @@ impl Failure {
             Failure::AlreadyRunning => format!("another `yonda up {host}` is already running"),
             Failure::SshUnavailable(reason) => format!("could not start ssh: {reason}"),
             Failure::HostNotInstalled => format!("yonda is not installed on {host}"),
-            Failure::ConnectFailed { status } => {
+            Failure::ConnectFailed { status, .. } => {
                 format!("could not connect to {host} (ssh exited with status {status})")
             }
             Failure::Stopped => "stopped".to_string(),
@@ -187,11 +192,17 @@ impl SystemSshMirror {
             drop(running);
             let report = Arc::clone(&on_diagnostic);
             let diagnostics = std::thread::spawn(move || {
+                let mut last = VecDeque::new();
                 for line in lines(errors) {
-                    if !line.is_empty() && !is_forward_noise(&line) {
+                    if !line.trim().is_empty() && !is_forward_noise(&line) {
                         report(&line);
+                        last.push_back(line);
+                        if last.len() > MOST_LINES {
+                            last.pop_front();
+                        }
                     }
                 }
+                Vec::from(last)
             });
 
             let mut session = MirrorSession::new(&self.control, self.options.offset);
@@ -230,16 +241,12 @@ impl SystemSshMirror {
             drop((signs, input));
             let ssh = self.running().ssh.take();
             let status = ssh.map_or(1, |mut ssh| ssh.wait().map(exit_code).unwrap_or(1));
-            let _ = diagnostics.join();
+            let last = diagnostics.join().unwrap_or_default();
             if self.running().stop {
                 return Err(Failure::Stopped);
             }
             if !ever_connected {
-                return Err(if status == 127 {
-                    Failure::HostNotInstalled
-                } else {
-                    Failure::ConnectFailed { status }
-                });
+                return Err(first_failure(status, &last));
             }
             if connected {
                 session.connection_lost().into_iter().for_each(&mut on_event);
@@ -251,6 +258,22 @@ impl SystemSshMirror {
             drop(waiting);
             delay = (delay * 2).min(Duration::from_secs(10));
         }
+    }
+}
+
+/// How many of ssh's lines are kept to judge by. Telling of a changed key takes it a dozen.
+const MOST_LINES: usize = 40;
+
+/// Why there never was a connection, from how ssh ended and what it wrote before.
+fn first_failure(status: i32, last: &[String]) -> Failure {
+    if status == 127 {
+        return Failure::HostNotInstalled;
+    }
+    Failure::ConnectFailed {
+        status,
+        trouble: connect_failure::judge(&last.join("\n"), status),
+        // The very last may only say that it is over.
+        said: last[last.len().saturating_sub(3)..].join("\n"),
     }
 }
 
@@ -427,6 +450,28 @@ mod tests {
         let lost = "client_loop: send disconnect: Broken pipe";
         assert_eq!(came(255, "", lost), Err(lost.to_string()));
         assert_eq!(came(255, "", ""), Err("ssh exited with status 255".to_string()));
+    }
+
+    #[test]
+    fn the_first_failure_says_what_stands_in_the_way_and_what_ssh_said() {
+        let lines = |text: &str| text.lines().map(str::to_string).collect::<Vec<_>>();
+        let way = lines(
+            "a banner\nanother\nssh: connect to host way port 22: No route to host\nConnection closed by UNKNOWN port 65535",
+        );
+        let failure = first_failure(255, &way);
+        let Failure::ConnectFailed { status, trouble, said } = &failure else {
+            panic!("{failure:?}");
+        };
+        assert_eq!((*status, *trouble), (255, Trouble::WayBlocked));
+        assert_eq!(said, &way[1..].join("\n"));
+        // A command line says what it always did.
+        assert_eq!(
+            failure.message("studio"),
+            "could not connect to studio (ssh exited with status 255)"
+        );
+        assert_eq!(first_failure(127, &[]), Failure::HostNotInstalled);
+        let silent = first_failure(1, &[]);
+        assert!(matches!(silent, Failure::ConnectFailed { trouble: Trouble::Other, said, .. } if said.is_empty()));
     }
 
     #[test]

@@ -10,6 +10,7 @@ use yonda_protocol::notice::Notice;
 pub use yonda_protocol::stop::{Came, Stopped};
 
 use crate::YondaError;
+use crate::viewer::Trouble;
 
 #[uniffi::remote(Record)]
 pub struct DevServer {
@@ -79,7 +80,33 @@ pub trait ServerObserver: Send + Sync {
     /// The connection was lost and is being made again. Nothing is mirrored meanwhile.
     fn interrupted(&self);
     /// It is over. `problem` says why, unless this side stopped it.
-    fn ended(&self, problem: Option<String>);
+    fn ended(&self, problem: Option<ServerFailure>);
+}
+
+/// Why the servers of a host cannot be had. The words for a person are the app's to find.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ServerFailure {
+    pub trouble: Trouble,
+    /// What `ssh` said last, or whoever else knows more. Not made for a person.
+    pub said: String,
+}
+
+#[cfg(unix)]
+impl ServerFailure {
+    fn of(failure: &yonda_unix::system_ssh::Failure, host: &str) -> Self {
+        use yonda_unix::system_ssh::Failure;
+        let (trouble, said) = match failure {
+            Failure::ConnectFailed { trouble, said, .. } => (*trouble, said.clone()),
+            Failure::HostNotInstalled => (Trouble::NotInstalled, String::new()),
+            _ => (Trouble::Other, String::new()),
+        };
+        ServerFailure {
+            trouble,
+            said: Some(said)
+                .filter(|said| !said.is_empty())
+                .unwrap_or_else(|| failure.message(host)),
+        }
+    }
 }
 
 /// What is running on this machine that a person would want to look at: what a client of it
@@ -171,7 +198,7 @@ impl ServerMirror {
                 );
                 match ended {
                     Err(Failure::Stopped) => observer.ended(None),
-                    Err(failure) => observer.ended(Some(failure.message(&host))),
+                    Err(failure) => observer.ended(Some(ServerFailure::of(&failure, &host))),
                     Ok(never) => match never {},
                 }
             });

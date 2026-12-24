@@ -44,7 +44,7 @@ pub fn run(host: &str, ssh_args: &[String], remote_yonda: Option<&str>, include_
             &format!("{message}. Install it there, or pass --remote-yonda PATH."),
             127,
         ),
-        Failure::ConnectFailed { status } if status != 0 => fail(&message, status),
+        Failure::ConnectFailed { status, .. } if status != 0 => fail(&message, status),
         _ => fail(&message, 1),
     }
 }

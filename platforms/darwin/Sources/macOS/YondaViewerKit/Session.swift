@@ -70,7 +70,7 @@ public final class Session {
     @ObservationIgnored var serving: ([DevServer]?) -> Void = { _ in }
     public internal(set) var problem: String? {
         get {
-            if case .failed(let reason) = servers.state { return first.problem ?? reason }
+            if case .failed(let failure) = servers.state { return first.problem ?? failure.said }
             return first.problem
         }
         set { first.problem = newValue }
