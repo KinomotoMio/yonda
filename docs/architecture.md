@@ -410,6 +410,10 @@ When a new thing is added, its row is decided first: what it needs from a connec
    on the host, or the connection is lost, the session has the keys and buttons still held
    down come up and then stops the capture. They also come up when the client
    [falls silent](#who-is-connected), and then the capture goes on, since it may come back.
+   On macOS keys go to the window in front, so the provider raises the right one first. It
+   [finds it](../platforms/darwin/Sources/macOS/YondaHostKit/AccessibilityWindows.swift) by its
+   number, with a call of macOS that is not documented. Without that call frame and title have
+   to match together, and of two windows that look the same the first is raised.
 
 8. A client that says nobody can see its picture (`Rest`) is sent none until it says that
    somebody can again, also of a window opened meanwhile. The capture goes on at one frame a

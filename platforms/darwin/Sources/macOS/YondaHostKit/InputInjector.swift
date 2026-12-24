@@ -100,10 +100,7 @@ final class InputInjector {
     private func targetBounds() -> CGRect? {
         switch target {
         case .window(let windowID, _):
-            guard let list = CGWindowListCopyWindowInfo([.optionIncludingWindow], windowID) as? [[CFString: Any]],
-                let bounds = list.first?[kCGWindowBounds]
-            else { return nil }
-            return CGRect(dictionaryRepresentation: bounds as! CFDictionary)
+            return AccessibilityWindows.listed(windowID)?.frame
         case .display(let displayID):
             let bounds = CGDisplayBounds(displayID)
             return bounds.isEmpty ? nil : bounds
@@ -142,7 +139,7 @@ final class InputInjector {
     private func isInFront(process: pid_t) -> Bool {
         let application = AXUIElementCreateApplication(process)
         guard boolean(application, kAXFrontmostAttribute) else { return false }
-        if accessibilityWindow == nil { accessibilityWindow = findAccessibilityWindow(of: application) }
+        if accessibilityWindow == nil { accessibilityWindow = findAccessibilityWindow() }
         guard let window = accessibilityWindow else { return true }
         return boolean(window, kAXMainAttribute) && !boolean(window, kAXMinimizedAttribute)
     }
@@ -172,7 +169,7 @@ final class InputInjector {
     private func raise(process: pid_t) {
         let application = AXUIElementCreateApplication(process)
         // Looked up afresh: a window that was moved or renamed may not have been found before.
-        accessibilityWindow = findAccessibilityWindow(of: application)
+        accessibilityWindow = findAccessibilityWindow()
         if let window = accessibilityWindow {
             // A window in the Dock comes back out; one on another desktop takes the host there.
             if boolean(window, kAXMinimizedAttribute) {
@@ -185,38 +182,14 @@ final class InputInjector {
         NSRunningApplication(processIdentifier: process)?.activate()
     }
 
-    /// This window as accessibility knows it. The window list and the accessibility tree have
-    /// no identifier in common, so it is found by its frame, then by its title.
-    private func findAccessibilityWindow(of application: AXUIElement) -> AXUIElement? {
-        var value: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(application, kAXWindowsAttribute as CFString, &value) == .success,
-            let windows = value as? [AXUIElement], !windows.isEmpty
-        else { return nil }
-        if windows.count == 1 { return windows[0] }
-
-        if let bounds = targetBounds() {
-            let match = windows.first { window in
-                var position = CGPoint.zero, size = CGSize.zero
-                var positionValue: CFTypeRef?, sizeValue: CFTypeRef?
-                guard AXUIElementCopyAttributeValue(window, kAXPositionAttribute as CFString, &positionValue) == .success,
-                    AXUIElementCopyAttributeValue(window, kAXSizeAttribute as CFString, &sizeValue) == .success,
-                    let positionValue, let sizeValue,
-                    AXValueGetValue(positionValue as! AXValue, .cgPoint, &position),
-                    AXValueGetValue(sizeValue as! AXValue, .cgSize, &size)
-                else { return false }
-                return abs(position.x - bounds.minX) < 2 && abs(position.y - bounds.minY) < 2
-                    && abs(size.width - bounds.width) < 2 && abs(size.height - bounds.height) < 2
-            }
-            if let match { return match }
-        }
-
-        guard case .window(let windowID, _) = target else { return nil }
-        let list = CGWindowListCopyWindowInfo([.optionIncludingWindow], windowID) as? [[CFString: Any]]
-        guard let title = list?.first?[kCGWindowName] as? String, !title.isEmpty else { return nil }
-        return windows.first { window in
-            var titleValue: CFTypeRef?
-            return AXUIElementCopyAttributeValue(window, kAXTitleAttribute as CFString, &titleValue) == .success
-                && (titleValue as? String) == title
+    /// This window as accessibility knows it. Of several that look the same the first will do:
+    /// raising the wrong one does no harm.
+    private func findAccessibilityWindow() -> AXUIElement? {
+        guard case .window(let window, let process) = target else { return nil }
+        switch AccessibilityWindows.find(window: window, of: process) {
+        case .window(let found): return found
+        case .unsure(let alike): return alike.first
+        case .notReachable, .notAnswering: return nil
         }
     }
 }
