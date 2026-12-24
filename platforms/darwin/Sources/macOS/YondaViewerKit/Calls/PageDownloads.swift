@@ -39,8 +39,8 @@ final class PageDownloads: NSObject {
     @ObservationIgnored private var ending: Task<Void, Never>?
     /// A download refers to its delegate weakly, and outlives the window its page was in.
     private static var busy: Set<PageDownloads> = []
-    /// Names that are given away before there is a file of that name.
-    private static var taken: Set<URL> = []
+    /// Names that are given away before there is a file of that name, as `folded` has them.
+    private static var taken: Set<String> = []
 
     init(
         folder: URL = .downloadsDirectory, lingering: Duration = PageDownloads.lingering,
@@ -70,26 +70,29 @@ final class PageDownloads: NSObject {
     }
 
     /// `name` in `folder`, or with the first number after it that makes it a new one.
-    static func free(_ name: String, in folder: URL, taken: Set<URL> = []) -> URL {
+    static func free(_ name: String, in folder: URL, taken: Set<String> = []) -> URL {
         // The page chooses the name, and not the folder.
         let last = (name as NSString).lastPathComponent
         let name = ["", ".", "..", "/"].contains(last) ? "Download" : last
         let (stem, kind) = ((name as NSString).deletingPathExtension, (name as NSString).pathExtension)
         var file = folder.appending(path: name, directoryHint: .notDirectory)
         var number = 2
-        while taken.contains(file) || (try? file.checkResourceIsReachable()) == true {
+        while taken.contains(folded(file)) || (try? file.checkResourceIsReachable()) == true {
             file = folder.appending(path: "\(stem) \(number)\(kind.isEmpty ? "" : ".\(kind)")", directoryHint: .notDirectory)
             number += 1
         }
         return file
     }
 
+    /// The same for all names that are one name to the disk: to most, "Q.csv" and "q.csv" are.
+    static func folded(_ file: URL) -> String { file.path.folding(options: .caseInsensitive, locale: nil) }
+
     private func index(of download: WKDownload) -> Int? { incoming.firstIndex { $0.download === download } }
 
     private func ended(_ download: WKDownload, problem: String? = nil) {
         guard let index = index(of: download) else { return }
         let file = incoming.remove(at: index).file
-        if let file { Self.taken.remove(file) }
+        if let file { Self.taken.remove(Self.folded(file)) }
         if incoming.isEmpty { Self.busy.remove(self) }
         if let problem {
             // What has come of it looks like the file, and is not.
@@ -129,7 +132,7 @@ extension PageDownloads: WKDownloadDelegate {
     func download(_ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String) async -> URL? {
         let file = Self.free(suggestedFilename, in: folder, taken: Self.taken)
         guard let index = index(of: download) else { return nil }
-        Self.taken.insert(file)
+        Self.taken.insert(Self.folded(file))
         incoming[index].file = file
         if incoming[index].isSlow { tell() }
         return file

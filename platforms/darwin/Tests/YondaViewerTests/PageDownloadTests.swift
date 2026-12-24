@@ -153,14 +153,38 @@ final class FileServer: Sendable {
         try await until { downloads.note != nil }
         #expect(files.count == 1 && files[0].hasSuffix("evil.csv"))
         window.close()
-        func free(_ name: String, taken: Set<URL> = []) -> String {
+        func free(_ name: String, taken: Set<String> = []) -> String {
             let file = PageDownloads.free(name, in: folder.appending(path: "none"), taken: taken)
             #expect(file.deletingLastPathComponent().lastPathComponent == "none")
             return file.lastPathComponent
         }
         #expect(free("../../a.csv") == "a.csv")
         #expect(free("..") == "Download" && free("") == "Download" && free("/") == "Download")
-        #expect(free("Makefile", taken: [folder.appending(path: "none/Makefile")]) == "Makefile 2")
+        #expect(free("Makefile", taken: [PageDownloads.folded(folder.appending(path: "none/Makefile"))]) == "Makefile 2")
+    }
+
+    /// The disk takes them for one name, and before the first file is there only we know of it.
+    @Test func namesThatDifferOnlyInCaseAreFilesOfTheirOwn() async throws {
+        for _ in 0..<4 {
+            let downloads = downloads()
+            let (page, window) = try await open(downloads)
+            _ = try await page.view.web.evaluateJavaScript(
+                """
+                for (const name of ["Q.csv", "q.csv", "Straße.csv", "STRASSE.csv"]) {
+                    const link = document.createElement("a")
+                    link.download = name
+                    link.href = URL.createObjectURL(new Blob([name]))
+                    document.body.append(link)
+                    link.click()
+                }
+                0
+                """)
+            try await until { downloads.count == 4 && files.count == 4 }
+            let held = try files.map { try String(contentsOf: folder.appending(path: $0), encoding: .utf8) }
+            #expect(Set(held) == ["Q.csv", "q.csv", "Straße.csv", "STRASSE.csv"], "\(files)")
+            for file in files { try FileManager.default.removeItem(at: folder.appending(path: file)) }
+            window.close()
+        }
     }
 
     @Test func aPageOutOfSightSavesNothing() async throws {
