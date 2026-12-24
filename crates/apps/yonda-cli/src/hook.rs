@@ -249,7 +249,7 @@ fn tell(event: &Value, telling: Telling) {
 fn heard(session: &str, waits: bool) -> Heard {
     use yonda_host::calls::{CallState, has_just_told, state, unheard};
     use yonda_protocol::call::Verdict;
-    use yonda_unix::{calls, system};
+    use yonda_unix::{calls, notices, system};
 
     const LOOK_EVERY: std::time::Duration = std::time::Duration::from_secs(1);
 
@@ -302,6 +302,8 @@ fn heard(session: &str, waits: bool) -> Heard {
             for &number in &open {
                 let _ = calls.wait(number, true);
             }
+            // Nor is one of an earlier stop to stand beside the call for as long as it takes.
+            let _ = notices::here().take_back(session);
         }
         if !waits {
             return Heard::Called;

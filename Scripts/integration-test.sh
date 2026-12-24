@@ -138,10 +138,15 @@ if [ "$(uname)" = Darwin ]; then
   step "hook: waits for the answer to the agent's own call and hands it over, unless it is ended"
   held() { YONDA_HOME="$TMP/held" CODEX_THREAD_ID=it "$BIN" "$@"; }
   stops_with_a_call() { printf '{"hook_event_name":"Stop","session_id":"it","stop_hook_active":true,"cwd":"%s"}' "$PWD" | held hook; }
+  # A notice of an earlier stop is not to stand while the hook waits for the call.
+  printf '{"hook_event_name":"PermissionRequest","session_id":"it","tool_name":"Bash"}' | env -u CLAUDE_CODE_SESSION_ID -u CLAUDE_CODE_SESSION_ATTENDED YONDA_HOME="$TMP/held" "$BIN" hook
+  [ -n "$(ls "$TMP/held/notices")" ] || die "the permission was not noted"
   held call "$PORT" "Quick enough?" --task "Make it quick" --no-wait --no-open > /dev/null || die "could not call"
   stops_with_a_call > "$TMP/held.out" &
   HOOK_PID=$!
   wait_until 5 test -e "$TMP/held/calls/1/waited" || die "the hook did not wait"
+  no_notice() { [ -z "$(ls "$TMP/held/notices")" ]; }
+  wait_until 5 no_notice || die "an earlier notice stands while the call waits"
   echo '{"at":1,"verdict":"said","words":"再快一点"}' | held host answer 1 > /dev/null || die "could not answer"
   wait "$HOOK_PID"
   case "$(cat "$TMP/held.out")" in *'"decision":"block"'*"再快一点"*) ;; *) die "the answer was not brought: $(cat "$TMP/held.out")" ;; esac
