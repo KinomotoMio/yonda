@@ -132,7 +132,8 @@ fn in_the_way(trouble: Trouble) -> Finding {
             "ssh gets there, but finds no yonda it can run.",
             "Install Yonda there, or say where it is with --remote-yonda.",
         ),
-        Trouble::Other => problem("ssh_other", "ssh could not connect.", TRY_IN_TERMINAL),
+        // Said by the app only, which holds a connection.
+        Trouble::AlreadyConnected | Trouble::Other => problem("ssh_other", "ssh could not connect.", TRY_IN_TERMINAL),
     }
 }
 

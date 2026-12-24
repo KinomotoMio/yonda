@@ -89,7 +89,7 @@ pub trait ServerObserver: Send + Sync {
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct ServerFailure {
     pub trouble: Trouble,
-    /// What `ssh` said last, or whoever else knows more. Not made for a person.
+    /// What `ssh` said last, or whoever else knows more. Not made for a person, and may be empty.
     pub said: String,
 }
 
@@ -99,7 +99,14 @@ impl ServerFailure {
         use yonda_unix::system_ssh::Failure;
         let (trouble, said) = match failure {
             Failure::ConnectFailed { trouble, said, .. } => (*trouble, said.clone()),
-            Failure::HostNotInstalled => (Trouble::NotInstalled, String::new()),
+            // There is no more to say.
+            Failure::HostNotInstalled => {
+                return ServerFailure {
+                    trouble: Trouble::NotInstalled,
+                    said: String::new(),
+                };
+            }
+            Failure::AlreadyRunning => (Trouble::AlreadyConnected, String::new()),
             _ => (Trouble::Other, String::new()),
         };
         ServerFailure {

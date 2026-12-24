@@ -22,6 +22,8 @@ pub enum Trouble {
     WayBlocked,
     /// The host is reached, and has no Yonda that could be run.
     NotInstalled,
+    /// Another program of this machine holds the connection to the host, and there is one for both.
+    AlreadyConnected,
     Other,
 }
 
@@ -36,6 +38,7 @@ impl Trouble {
             | Trouble::HostKeyChanged
             | Trouble::NeedsAnswer
             | Trouble::NotInstalled
+            | Trouble::AlreadyConnected
             | Trouble::Other => false,
         }
     }
@@ -62,7 +65,14 @@ mod tests {
         for trouble in [NoSuchName, Refused, Unreachable, WayBlocked] {
             assert!(trouble.may_pass(), "{trouble:?}");
         }
-        for trouble in [HostKey, HostKeyChanged, NeedsAnswer, NotInstalled, Other] {
+        for trouble in [
+            HostKey,
+            HostKeyChanged,
+            NeedsAnswer,
+            NotInstalled,
+            AlreadyConnected,
+            Other,
+        ] {
             assert!(!trouble.may_pass(), "{trouble:?}");
         }
     }

@@ -33,6 +33,8 @@ pub enum Trouble {
     WayBlocked,
     /// The host has no Yonda that could be run.
     NotInstalled,
+    /// Another program of this machine holds the connection to the host.
+    AlreadyConnected,
     Other,
 }
 
