@@ -53,6 +53,8 @@ class LivePage: NSObject {
     @ObservationIgnored private var site: URL?
     /// Nothing of `site` has come yet. What is in the view is what was there before.
     @ObservationIgnored private var isAwaited = false
+    /// The page was closed, and an empty one is in its place.
+    @ObservationIgnored private var isLetGo = false
     /// The person has asked for the file that is at `site`.
     @ObservationIgnored private var isWanted = false
     @ObservationIgnored private let world = WKContentWorld.world(name: PageScript.world)
@@ -110,7 +112,7 @@ class LivePage: NSObject {
 
     private func load(_ url: URL) {
         problem = nil
-        (isArriving, isAwaited) = (true, true)
+        (isArriving, isAwaited, isLetGo) = (true, true, false)
         // What an agent has just changed must not come from a cache.
         view.web.load(URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData))
     }
@@ -130,13 +132,26 @@ class LivePage: NSObject {
     /// What served it is gone. When it is back, it may be with something else.
     func left() { site = nil }
 
+    /// Closes the page, so that it holds no connection to what serves it, and returns when that
+    /// is done. It is opened anew when it is shown the next time.
+    func letGo() async {
+        stopRecording()
+        forget()
+        (site, restored, isArriving) = (nil, nil, false)
+        guard let nothing = URL(string: "about:blank"), view.web.url != nil else { return }
+        (isAwaited, isLetGo) = (true, true)
+        view.web.load(URLRequest(url: nothing))
+        // A page that is busy may be slow to go. The server is not to wait for that for long.
+        for _ in 0..<40 where isAwaited { try? await Task.sleep(for: .milliseconds(25)) }
+    }
+
     func reload() {
         forget()
         if !hasPage, let site { open(site) } else { view.web.reloadFromOrigin() }
     }
 
     /// Whether there is anything in the view, and it is what was asked for.
-    private var hasPage: Bool { view.web.url != nil && !isAwaited }
+    private var hasPage: Bool { view.web.url != nil && !isAwaited && !isLetGo }
 
     /// Looks at the page as it is drawn. What it says its colour is can be anything: a page
     /// whose background is a picture or a gradient says it is white.
