@@ -78,6 +78,12 @@ The client plays a packet as soon as it can without running dry
 (`yonda-protocol::playout`): as long after the quickest as the latest of the last 500 took
 longer, up to 100 ms, and 10 ms more. A packet that does not come is made up for, up to five
 in a row. The speed is off by half a percent at most, which keeps the two clocks together.
+On macOS the [player](../platforms/darwin/Sources/macOS/YondaViewerKit/SoundPlayer.swift)
+keeps 30 ms decoded ahead of the output device. A device takes several hundred frames at
+once, so the player goes by how far it must have got since: asked for unevenly, packets
+would seem late that are not. Nor does it catch up in a burst after a hold-up, which would
+ask for what has yet to come. The device is open while something sounds and for five
+seconds after.
 In tests, on made-up paths told the time:
 
 | Path | Made up | Played after it was sent, middle |

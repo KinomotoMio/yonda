@@ -1,5 +1,6 @@
 import CoreVideo
 import Foundation
+import os
 import YondaAudio
 import YondaCore
 import YondaSupport
@@ -30,7 +31,7 @@ final class Probe: WindowObserver, @unchecked Sendable {
         /// Have the host rest for this many seconds halfway through, as the app does when
         /// its window is covered.
         var rest: Double?
-        /// Ask for sound too, and say what tone it is. It is decoded and never played.
+        /// Ask for sound too, and say what tone it is. It is played to nobody.
         var sound = false
     }
 
@@ -53,12 +54,10 @@ final class Probe: WindowObserver, @unchecked Sendable {
     private var woken: Date?
     private var told = false
     private var hasRested = false
-    /// A queue of its own, as a player has, so that decoding a picture does not hold it up.
-    private let listening = DispatchQueue(label: "yonda.viewer.probe.sound")
-    private let soundDecoder = OpusDecoder()
-    private var samples: [Float] = []
-    private var soundPackets = 0, madeUp = 0
-    private var isListening = false
+    /// What the app plays sound with, on no device.
+    private let nobody = NoDevice()
+    private lazy var player = SoundPlayer(output: nobody)
+    private let counts = OSAllocatedUnfairLock(initialState: (packets: 0, madeUp: 0, speeds: 0.0))
     /// The host said whether sound comes; and it was heard, or there is none to be.
     private var wasAnswered = false
     private var isSoundDone = false
@@ -125,36 +124,23 @@ final class Probe: WindowObserver, @unchecked Sendable {
         }
     }
 
-    /// Asks for sound at the speed it would be played at, each time when the last would be
-    /// over. What it is late by is lost, as it is to whoever listens. On `listening`.
-    private func listen(to connection: WindowConnection, at due: DispatchTime) {
-        var due = max(due, .now()), frames: [Float] = []
-        switch connection.nextSound() {
-        case .packet(let data, let speed):
-            frames = soundDecoder?.decode(data) ?? []
-            due = due + 0.02 / speed
-        case .conceal:
-            frames = soundDecoder?.conceal() ?? []
-            madeUp += 1
-            due = due + 0.02
-        case .rest:
-            due = .now() + 0.005
+    /// Half a second as it would have been let out, and what was missing in it.
+    private func heard(_ samples: [Float]) {
+        let (packets, madeUp, speeds) = counts.withLock { $0 }
+        // As it was captured: it may have been played a little faster, to catch up, or slower.
+        let speed = speeds / Double(max(packets - madeUp, 1))
+        let frequency = Tone.frequency(of: samples).map { "\(Int(($0 / speed / 10).rounded()) * 10) Hz" } ?? "no tone"
+        // A wave goes through zero too, but does not stay there.
+        let silent = zip(samples, samples.dropFirst(SoundFormat.channels)).count { $0 == 0 && $1 == 0 } / SoundFormat.channels
+        let missing = Double(silent) / SoundFormat.sampleRate * 1000
+        events.async {
+            self.finishSound("\(frequency), \(madeUp) of \(packets) packets made up, \(Int(missing.rounded(.up))) ms missing")
         }
-        if !frames.isEmpty {
-            soundPackets += 1
-            // A decoder takes a few packets to be where the encoder was.
-            if soundPackets > 5 { samples += frames }
-        }
-        if samples.count >= Int(SoundFormat.sampleRate / 2) * SoundFormat.channels {
-            let frequency = Tone.frequency(of: samples).map { "\(Int($0.rounded())) Hz" } ?? "no tone"
-            let text = "\(frequency), \(madeUp) of \(soundPackets) packets made up"
-            return events.async { self.finishSound(text) }
-        }
-        listening.asyncAfter(deadline: due) { self.listen(to: connection, at: due) }
     }
 
     private func finishSound(_ text: String) {
         guard !isSoundDone else { return }
+        player.stop()
         print("sound: \(text)")
         isSoundDone = true
         finishIfDone()
@@ -255,9 +241,17 @@ final class Probe: WindowObserver, @unchecked Sendable {
 
     func audible() {
         events.async {
-            guard !self.isListening, let connection = self.connection else { return }
-            self.isListening = true
-            self.listening.async { self.listen(to: connection, at: .now()) }
+            guard !self.isSoundDone, let connection = self.connection else { return }
+            self.nobody.heard = { samples in self.heard(samples) }
+            self.player.play {
+                let turn = connection.nextSound()
+                self.counts.withLock {
+                    $0.packets += turn == .rest ? 0 : 1
+                    $0.madeUp += turn == .conceal ? 1 : 0
+                    if case .packet(_, let speed) = turn { $0.speeds += speed }
+                }
+                return turn
+            }
         }
     }
 
@@ -273,6 +267,44 @@ final class Probe: WindowObserver, @unchecked Sendable {
 
     func disconnected(failure: ConnectionFailure?) {
         events.async { self.fail("lost the connection: \(failure?.message ?? "closed")") }
+    }
+}
+
+/// Takes sound as a device does, a piece each hundredth of a second, and lets none of it out.
+private final class NoDevice: SoundOutput, @unchecked Sendable {
+    private static let frames = 512
+    private let queue = DispatchQueue(label: "yonda.viewer.probe.sound", qos: .userInteractive)
+    private var timer: DispatchSourceTimer?
+    /// Gets the half second after the first tenth in which there was something.
+    var heard: (([Float]) -> Void)?
+
+    func start(reading ring: SoundRing, changed: @escaping () -> Void) {
+        let timer = DispatchSource.makeTimerSource(flags: .strict, queue: queue)
+        let began = DispatchTime.now().uptimeNanoseconds
+        var (left, right) = ([Float](repeating: 0, count: Self.frames), [Float](repeating: 0, count: Self.frames))
+        var taken: UInt64 = 0, samples: [Float] = []
+        let skipped = Int(SoundFormat.sampleRate / 10) * SoundFormat.channels
+        let wanted = skipped + Int(SoundFormat.sampleRate / 2) * SoundFormat.channels
+        timer.setEventHandler { [weak self] in
+            let now = DispatchTime.now().uptimeNanoseconds
+            while taken * 1_000_000_000 / UInt64(SoundFormat.sampleRate) <= now - began {
+                ring.read(&left, &right, frames: Self.frames, at: now)
+                taken += UInt64(Self.frames)
+                if samples.isEmpty, !left.contains(where: { $0 != 0 }) { continue }
+                if samples.count < wanted {
+                    samples += zip(left, right).flatMap { [$0, $1] }
+                    if samples.count >= wanted { self?.heard?(Array(samples[skipped..<wanted])) }
+                }
+            }
+        }
+        timer.schedule(deadline: .now(), repeating: .milliseconds(5), leeway: .milliseconds(1))
+        self.timer = timer
+        timer.resume()
+    }
+
+    func stop() {
+        timer?.cancel()
+        timer = nil
     }
 }
 

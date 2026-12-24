@@ -105,7 +105,7 @@ the two differ, or when something named in the last column is not where the tabl
 | `PicturePreset::options` | entry | `crates/core/yonda-client/src/picture.rs` | Capture limits for a viewer preset, rate and available pixels. | `viewer_capture_options` in `crates/apps/yonda-ffi/src/picture.rs` |
 | `PicturePreset::should_resize` | entry | `crates/core/yonda-client/src/picture.rs` | Whether a change of available space warrants another request. | `viewer_should_resize` in `crates/apps/yonda-ffi/src/picture.rs` |
 | `WindowObserver` | platform | `crates/core/yonda-client/src/window.rs` | Decoding and showing frames, receiving statistics and typed disconnects. | `Listener` in `platforms/darwin/Sources/macOS/YondaViewerKit/Listener.swift`, through `ObserverBridge` in `crates/apps/yonda-ffi/src/lib.rs` |
-| `WindowClient::next_sound` | entry | `crates/core/yonda-client/src/window.rs` | The moment more sound can be played, which is answered with the next 20 ms of it. | `next_sound` in `crates/apps/yonda-ffi/src/lib.rs`, called by `Probe` in `platforms/darwin/Sources/macOS/YondaViewerKit/Probe.swift` |
+| `WindowClient::next_sound` | entry | `crates/core/yonda-client/src/window.rs` | The moment more sound can be played, which is answered with the next 20 ms of it. | `next_sound` in `crates/apps/yonda-ffi/src/lib.rs`, called by `SoundPlayer` in `platforms/darwin/Sources/macOS/YondaViewerKit/SoundPlayer.swift` |
 | `Shortcut` | technology | `crates/core/yonda-client/src/window.rs` | A second way to the host. | `Direct` in `crates/adapters/yonda-direct/src/lib.rs` |
 | `Connector` | technology | `crates/core/yonda-client/src/window.rs` | Taking the host up on its offer of one. | `connector` in `crates/adapters/yonda-direct/src/lib.rs` |
 | `remote_name` | entry | `crates/core/yonda-client/src/drop.rs` | The local time, for the name of a dropped file. | `send` in `crates/adapters/yonda-unix/src/drop.rs`, with `local` in `crates/adapters/yonda-unix/src/system.rs` |
@@ -126,7 +126,7 @@ several languages. On macOS the Rust and Swift adapters work together.
 | Unix integration | `crates/adapters/yonda-unix` | `PortForwarder`, SSH setup, serving, settings and system values | OpenSSH, sockets, libc and the environment |
 | macOS port discovery | `crates/adapters/yonda-unix/src/ports_macos.rs` | `PortSource` | libproc |
 | Direct connection | `crates/adapters/yonda-direct` | `Offers`, `Link`, `Shortcut` and `Connector` | QUIC over UDP |
-| Native window integration | `platforms/darwin/Sources/macOS/YondaHostKit`, `YondaViewerKit`, `YondaVideo` and `YondaAudio` | `WindowProvider` and `WindowObserver` through the FFI | ScreenCaptureKit, VideoToolbox, AudioToolbox, CoreGraphics and AppKit |
+| Native window integration | `platforms/darwin/Sources/macOS/YondaHostKit`, `YondaViewerKit`, `YondaVideo` and `YondaAudio` | `WindowProvider` and `WindowObserver` through the FFI | ScreenCaptureKit, VideoToolbox, AudioToolbox, AVFAudio, CoreGraphics and AppKit |
 
 See [platform coverage](platforms.md#what-runs-where) for the limits of each
 implementation. Replaying a record requires no host connection.
@@ -346,7 +346,7 @@ connection carries latency-sensitive traffic once it is established.
 | What an open app says of itself: whether it shares windows, what macOS allows it | a file for each process under `~/.yonda/running`, written about once a minute, or every few seconds while something is not allowed, and removed when the app quits | Only the app can ask macOS about itself, and it listens on no socket while nothing is shared. | written by the full app, read by `yonda doctor` |
 | Numeric stream records | a separate SSH connection, even during a stream | Fetch a complete record for [analysis and pacing replay](streaming.md#finding-out-why-a-stream-behaves-as-it-does). | works (command only) |
 | The clipboard | the way input goes, both text and pictures up to 12 MB | It has to be there before the keys that paste it. It is sent when the person pastes, and comes back when they copy in the window; [what a program there copies by itself does not](../crates/core/yonda-host/src/share/copying.rs). | works (macOS) |
-| Sound of a window | datagrams of the direct connection, with the packet before again where the path loses some; a frame of its own inside SSH otherwise | It has to be there within a tenth of a second or not at all. It does not wait behind pictures, and nothing is sent of silence. | captured and carried, not yet played: only `--probe --sound` listens |
+| Sound of a window | datagrams of the direct connection, with the packet before again where the path loses some; a frame of its own inside SSH otherwise | It has to be there within a tenth of a second or not at all. It does not wait behind pictures, and nothing is sent of silence. | captured, carried and played, but the viewer does not ask for it yet: only `--probe --sound` does |
 
 When a new thing is added, its row is decided first: what it needs from a connection
 (ordered or not, whole or not, how late is too late) and which connection gives it that.
