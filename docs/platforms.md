@@ -238,6 +238,7 @@ platforms/darwin/
   Sources/
     Shared/      YondaCore (generated), YondaSupport and YondaVideo
     macOS/       app entry points, hosting and viewing
+  Drivers/       a plug-in for macOS's audio service, in C. A trial
   Tests/
 ```
 

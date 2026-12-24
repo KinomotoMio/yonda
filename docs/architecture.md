@@ -311,6 +311,11 @@ three Swift products and their bundled helpers, `Scripts/build-apple.sh`
 passes `-` to `codesign` unless `YONDA_SIGN_IDENTITY` is set explicitly.
 Source builds do not look up a certificate or require a notary profile.
 
+The full app carries a [plug-in for macOS's audio service](../platforms/darwin/Drivers/YondaMicrophone/YondaMicrophone.c)
+in its resources, built for the same processors, signed like it and with a version of its
+own. It is a trial and does nothing there. `Scripts/check-microphone.sh`, a part of
+`make check-all`, loads it into a process of its own and tries it without an audio device.
+
 `Scripts/build-apple.sh` defaults to the full app. Its `--bindings-only`
 mode prepares SwiftPM for development and CI. `make release` stages all four products
 separately from the development app, using the version reported by `yonda version`.

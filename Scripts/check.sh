@@ -4,8 +4,9 @@
 #   Scripts/check.sh          formatting, lints, every Rust test (the rules about what may
 #                             live where among them), and the core built for platforms that
 #                             have no adapter yet
-#   Scripts/check.sh --all    also builds the Mac app, checks the native dependencies
-#                             and translations, runs Swift tests and exercises the app end to end (macOS)
+#   Scripts/check.sh --all    also builds the Mac app, checks its microphone plug-in, the
+#                             native dependencies and translations, runs Swift tests and
+#                             exercises the app end to end (macOS)
 set -eu
 cd "$(dirname "$0")/.."
 
@@ -43,6 +44,8 @@ done
 if [ "${1:-}" = "--all" ]; then
     step "the Mac app"
     ./Scripts/build-apple.sh
+    step "the microphone plug-in, in a process of its own"
+    ./Scripts/check-microphone.sh
     step "Swift module boundaries"
     ./Scripts/check-darwin.py
     step "Swift tests"

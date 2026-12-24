@@ -91,6 +91,18 @@ copy_swift() {
   fi
 }
 
+# The microphone for other programs, which `yonda microphone install` takes from the app.
+# Only the audio service loads it, so nothing here links to it.
+driver() {
+  local source="$PACKAGE/Drivers/YondaMicrophone" out="$1/YondaMicrophone.driver" arch archs=()
+  for arch in $(lipo -archs "$PRODUCTS/Yonda"); do archs+=(-arch "$arch"); done
+  mkdir -p "$out/Contents/MacOS"
+  cp "$source/Info.plist" "$out/Contents/"
+  xcrun clang "${archs[@]}" -std=c17 -O2 -Wall -Wextra -Werror -Wno-unused-parameter -fvisibility=hidden \
+    -bundle -framework CoreFoundation -o "$out/Contents/MacOS/YondaMicrophone" "$source/YondaMicrophone.c"
+  sign "$out"
+}
+
 bundle() {
   local name="$1" suffix="$2" app="$stage/$1.app"
   mkdir -p "$app/Contents/MacOS"
@@ -130,6 +142,7 @@ PLIST
     --platform macosx --minimum-deployment-target "$MACOSX_DEPLOYMENT_TARGET" \
     --output-partial-info-plist "$PWD/$stage/icon.plist" --errors --output-format human-readable-text >/dev/null
   cp -R "$PACKAGE"/Localization/*.lproj "$app/Contents/Resources/"
+  if [ "$name" = Yonda ]; then driver "$app/Contents/Resources"; fi
   # Without its reason macOS ends an app that asks for the microphone, so a build that lost
   # it fails here.
   plutil -extract NSMicrophoneUsageDescription raw "$app/Contents/Info.plist" >/dev/null
