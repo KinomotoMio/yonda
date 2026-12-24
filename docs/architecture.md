@@ -429,7 +429,11 @@ A host of version 0.2.0 knows neither the fields nor the command, and the client
 What to expect:
 
 - A launcher that looks after something else as well, as `concurrently` and `wrangler` do, is left
-  alone. It may start the server again, which is then said, or end the rest, which is said too.
+  alone. It may start the server again, which is said if it does so within five seconds, or end the
+  rest, which is said too.
+- A launcher that was told to end and does not, as a script with a trap, counts as a server that has
+  not stopped. Once the port is closed `--force` has nothing to find it by; it does while the
+  server is up.
 - A server that ends properly may wait for its open connections, a page in a browser among them.
   If it takes no new ones meanwhile, it counts as closed, though its process is still there. If it
   does, it counts as not stopped yet.

@@ -191,6 +191,36 @@ fn has_another_child(parent: &Process, child: &Process, server: &Process, port: 
         .any(|other| other.parent == parent.pid && other.pid != child.pid && !shares(other, server, port))
 }
 
+/// Those of the run that led to one that listens and can start it again. One whose server is
+/// still `there` is only waiting for it, as npm does while the last page is let go of.
+pub fn may_start_it_again<'a>(run: &'a [Process], port: u16, there: &[Process]) -> Vec<&'a Process> {
+    let is_there = |process: &Process| there.iter().any(|other| other.is(process));
+    let (servers, others): (Vec<&Process>, Vec<&Process>) =
+        run.iter().partition(|process| process.listens.contains(&port));
+    let has_none_left = |launcher: &Process| {
+        let mut own = servers
+            .iter()
+            .filter(|server| above(server, run).any(|above| above.is(launcher)))
+            .peekable();
+        own.peek().is_some() && !own.any(|server| is_there(server))
+    };
+    let mut left = others;
+    left.retain(|process| is_there(process) && has_none_left(process));
+    left
+}
+
+/// Whether something that led to the run was left alone and is still `there`: it has others to
+/// look after, and may be about to start this one again. What is in a group of its own, as the
+/// person's shell is, does not.
+pub fn is_looked_after(run: &[Process], there: &[Process]) -> bool {
+    run.iter().any(|process| {
+        !run.iter().any(|known| known.pid == process.parent)
+            && there
+                .iter()
+                .any(|parent| parent.pid == process.parent && parent.group == process.group)
+    })
+}
+
 /// Whether an agent is at work inside the run, as in a terminal or a web page for agents that a
 /// server offers. One that an agent started is not meant: there the whole run is of the same
 /// conversation.
@@ -454,6 +484,35 @@ pub(super) mod tests {
         assert!(!inside(12, &all));
         all.push(agent(15, 14));
         assert!(inside(12, &all));
+    }
+
+    #[test]
+    fn what_can_start_it_again_is_told_from_what_waits_for_it() {
+        let all = [
+            shell(5),
+            process(10, 5, "npm"),
+            process(11, 10, "sh"),
+            serving(12, 11, "node"),
+            process(13, 12, "esbuild"),
+        ];
+        let run = run_of(&all[3], PORT, &all);
+        let left = |there: &[Process]| -> Vec<i32> {
+            let left = may_start_it_again(&run, PORT, there);
+            left.iter().map(|process| process.pid).collect()
+        };
+        assert_eq!(left(&all), [0; 0]);
+        assert_eq!(left(&[all[2].clone(), all[4].clone()]), [11]);
+        assert_eq!(left(&[]), [0; 0]);
+        assert!(!is_looked_after(&run, &all));
+
+        let beside = [
+            process(10, 5, "concurrently"),
+            serving(12, 10, "node"),
+            process(13, 10, "tsc"),
+        ];
+        let run = run_of(&beside[1], PORT, &beside);
+        assert!(is_looked_after(&run, &beside));
+        assert!(!is_looked_after(&run, &beside[2..]));
     }
 
     #[test]

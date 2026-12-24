@@ -9,10 +9,10 @@ use std::time::{Duration, Instant};
 use yonda_protocol::ListeningPort;
 use yonda_protocol::stop::{Came, Stopped};
 
-use super::tree::{Process, run_of, works_inside};
+use super::tree::{Process, is_looked_after, may_start_it_again, run_of, works_inside};
 use super::{MirrorPolicy, PortSource, ProjectResolver};
 
-/// How long a server has to end properly.
+/// How long a server has to end properly, and whatever would start it again to do so.
 const PATIENCE: Duration = Duration::from_secs(5);
 
 /// Whatever keeps a server running starts it again within so long, as a rule.
@@ -130,35 +130,31 @@ impl Stopping {
     /// What became of the port after the processes of the `run` were told to end. `holders` are
     /// all that listened there until then.
     fn outcome(&self, server: &Process, port: u16, run: &[Process], holders: &[&Process]) -> Came {
-        let listening = || {
-            let mut all = self.processes.all();
-            all.retain(|process| process.listens.contains(&port));
-            all
-        };
-        let is_of_it = |process: &Process| run.iter().any(|known| known.is(process));
-
         let begun = (self.now)();
-        while listening().iter().any(is_of_it) {
-            if (self.now)() - begun >= PATIENCE {
-                return Came::Still;
-            }
-            (self.sleep)(LOOKS_EVERY);
-        }
-        let closed = (self.now)();
+        let mut closed = None;
         loop {
-            let listening = listening();
-            if listening.iter().any(is_of_it) {
-                return Came::Still;
-            }
+            let there = self.processes.all();
+            let now = (self.now)();
+            let is_late = now - begun >= PATIENCE;
+            let mut listening = there.iter().filter(|process| process.listens.contains(&port));
             // One that listened there before is another server, and not to be spoken of. One that
             // only waited for the port is.
             let is_again =
                 |process: &Process| process.folder == server.folder && !holders.iter().any(|holder| holder.is(process));
-            if listening.iter().any(is_again) {
+            if listening
+                .clone()
+                .any(|process| run.iter().any(|known| known.is(process)))
+            {
+                if is_late || closed.is_some() {
+                    return Came::Still;
+                }
+            } else if listening.any(is_again) {
                 return Came::Again;
-            }
-            if (self.now)() - closed >= WATCHED_FOR {
-                return Came::Closed;
+            } else if now - *closed.get_or_insert(now) >= WATCHED_FOR {
+                let has_ended = may_start_it_again(run, port, &there).is_empty();
+                if is_late || (has_ended && !is_looked_after(run, &there)) {
+                    return if has_ended { Came::Closed } else { Came::Still };
+                }
             }
             (self.sleep)(LOOKS_EVERY);
         }
@@ -432,6 +428,37 @@ mod tests {
         let machine = Shared::with(&[serving(11, 1, "python"), serving(12, 1, "python")]);
         machine.0.borrow_mut().deaf = vec![12];
         assert_eq!(machine.stop(PORT, SEEN, false), came(Came::Still));
+    }
+
+    #[test]
+    fn a_launcher_that_does_not_end_is_no_stopped_server() {
+        let server = |pid: i32| Process {
+            group: 5,
+            ..serving(pid, 10, "node")
+        };
+        let launcher = Process {
+            group: 5,
+            ..process(10, 1, "bash")
+        };
+        // It is quick to start another, or takes its time.
+        for (at, expected) in [(300, Came::Again), (3000, Came::Again), (60_000, Came::Still)] {
+            let machine = Shared::with(&[launcher.clone(), server(11)]);
+            machine.0.borrow_mut().deaf = vec![10];
+            machine.0.borrow_mut().coming = vec![(Duration::from_millis(at), server(12))];
+            assert_eq!(machine.stop(PORT, SEEN, false), came(expected), "{at}");
+            assert!(machine.0.borrow().now <= PATIENCE + LOOKS_EVERY);
+        }
+    }
+
+    #[test]
+    fn a_launcher_that_was_left_alone_is_given_longer_to_start_it_again() {
+        let launcher = [process(10, 1, "sh"), serving(11, 10, "node"), process(12, 10, "sleep")];
+        for (at, expected) in [(3000, Came::Again), (60_000, Came::Closed)] {
+            let machine = Shared::with(&launcher);
+            machine.0.borrow_mut().coming = vec![(Duration::from_millis(at), serving(13, 10, "node"))];
+            assert_eq!(machine.stop(PORT, SEEN, false), came(expected), "{at}");
+            assert_eq!(machine.told(), [11]);
+        }
     }
 
     #[test]

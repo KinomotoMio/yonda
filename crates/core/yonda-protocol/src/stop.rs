@@ -21,7 +21,7 @@ pub enum Came {
     /// It closed, and another process of the same project listens there since: something keeps
     /// it running, or was waiting for the port.
     Again,
-    /// It was asked to end, and still listens.
+    /// It was asked to end and still listens, or what starts it again did not end.
     Still,
     /// Something else is served there than was seen. Nothing was touched.
     Other,

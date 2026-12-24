@@ -68,8 +68,8 @@ fn sentence(stopped: &Stopped, forced: bool) -> String {
         }
         Came::Still if forced => format!("The server on port {port} has not ended, not even by force."),
         Came::Still => format!(
-            "The server on port {port} was asked to stop and has not yet. --force ends it at once; \
-             what it has not saved is lost."
+            "The server on port {port} was asked to stop, and it or what starts it has not yet ended. \
+             While it is served, --force ends all of it at once; what it has not saved is lost."
         ),
         Came::Other => format!("Something else is served on port {port} by now. Nothing was stopped."),
         Came::Gone => format!("Nothing is served on port {port}."),

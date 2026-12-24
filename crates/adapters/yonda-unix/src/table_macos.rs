@@ -409,6 +409,10 @@ mod tests {
         let server = tree.server().unwrap();
         assert_eq!(server.conversation, Conversation::None);
         assert_eq!(tree.stop(&server, false), Came::Again);
+        // One that is told to end, does not, and takes its time.
+        let tree = Tree::grown("trap", r#"trap : TERM; while true; do "$@"; sleep 2; done"#, &[]);
+        let server = tree.server().unwrap();
+        assert_eq!(tree.stop(&server, false), Came::Again);
     }
 
     #[test]
