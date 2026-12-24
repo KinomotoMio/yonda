@@ -123,9 +123,11 @@ bundle() {
 PLIST
   # Drawn in Icon Composer's format, from which the system makes every size and appearance.
   mkdir -p "$app/Contents/Resources"
-  xcrun actool "$PACKAGE/Icon/Yonda.icon" --compile "$app/Contents/Resources" --app-icon Yonda \
+  # A process that stays between builds does the work, in the directory it was first called
+  # from. While another checkout builds that is the other one, so the paths are whole.
+  xcrun actool "$PWD/$PACKAGE/Icon/Yonda.icon" --compile "$PWD/$app/Contents/Resources" --app-icon Yonda \
     --platform macosx --minimum-deployment-target "$MACOSX_DEPLOYMENT_TARGET" \
-    --output-partial-info-plist "$stage/icon.plist" --errors --output-format human-readable-text >/dev/null
+    --output-partial-info-plist "$PWD/$stage/icon.plist" --errors --output-format human-readable-text >/dev/null
   cp -R "$PACKAGE"/Localization/*.lproj "$app/Contents/Resources/"
   sign "$app"
 }
