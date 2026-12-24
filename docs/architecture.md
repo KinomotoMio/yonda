@@ -89,7 +89,7 @@ the two differ, or when something named in the last column is not where the tabl
 | `CallStore` | platform | `crates/core/yonda-host/src/calls.rs` | Keeping calls and their answers, whichever programs are running. | `CallDirectory` in `crates/adapters/yonda-unix/src/calls.rs` (a directory for each call, only for this user) |
 | `NoticeStore` | platform | `crates/core/yonda-host/src/notices.rs` | Keeping, for each conversation, that its agent stopped or waits. | `NoticeDirectory` in `crates/adapters/yonda-unix/src/notices.rs` (a file for each, only for this user) |
 | `Connection::heard` | entry | `crates/core/yonda-host/src/connection.rs` | When a connected client gave a sign of life, by which it counts as connected or not. | `while_heard` in `crates/adapters/yonda-unix/src/connected.rs` |
-| `Presence::new` | entry | `crates/core/yonda-host/src/away.rs` | Whether somebody is at the machine: connected to it from another device, the screen locked. | `here` in `crates/adapters/yonda-unix/src/presence.rs` |
+| `Presence::new` | entry | `crates/core/yonda-host/src/away.rs` | Whether somebody is at the machine: connected to it from another device, being sent a window of it there, the screen locked. | `here` in `crates/adapters/yonda-unix/src/presence.rs` |
 | `WindowProvider` | platform | `crates/core/yonda-host/src/share/mod.rs` | Listing windows, capturing and encoding one, injecting input. | `ScreenWindowProvider` in `platforms/darwin/Sources/macOS/YondaHostKit/ScreenWindowProvider.swift`, through `ProviderBridge` in `crates/apps/yonda-ffi/src/lib.rs` |
 | `FrameSink` | entry | `crates/core/yonda-host/src/share/mod.rs` | Each encoded frame, handed to the session. | called by `ScreenWindowProvider` in `platforms/darwin/Sources/macOS/YondaHostKit/ScreenWindowProvider.swift` |
 | `serve` | entry | `crates/core/yonda-host/src/share/mod.rs` | Each client's connection, as a reader and a writer. | `AttachServer` in `crates/adapters/yonda-unix/src/attach.rs` (a socket that `sshd` leads to) |
@@ -398,8 +398,10 @@ session starts, `yonda hook` says in a few words that there are calls. When the 
 about to stop, the core ([`may_be_called`](../crates/core/yonda-host/src/away.rs)) decides
 whether to remind it, once, that it can call about what only the person can settle: only
 while they are away, which means [connected](#who-is-connected) from another device, and not
-while a call of its own or of its project waits or soon after one was set aside. A page the project serves is named to it, and is no condition. Both
-agents it is for, Claude Code and Codex, hand a hook the same event and understand the same
+while a call of its own or of its project waits or soon after one was set aside. Nor while the
+host program sends a window or a display to a client: that may be the conversation itself. It says
+so with a lock like the one above, under `~/.yonda/streaming`. A page the project serves is
+named to it, and is no condition. Both agents it is for, Claude Code and Codex, hand a hook the same event and understand the same
 reply. It never keeps an agent from stopping because something went wrong in it.
 
 People take hours to answer, and an agent does not wait that long. Claude Code is woken when

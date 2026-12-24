@@ -19,17 +19,20 @@ const LEFT_ALONE_FOR: u64 = 60 * 60;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Presence {
     is_connected: bool,
+    is_streaming: bool,
     is_locked: bool,
 }
 
 impl Presence {
-    /// `is_connected`: a client on another device is, right now. `is_locked`: the screen here
+    /// `is_connected`: a client on another device is, right now. `is_streaming`: one is being
+    /// sent a window or a display of this machine. `is_locked`: the screen here
     /// is, or somebody else's session is on it.
     ///
     /// Seam (entry): a platform says whether somebody is at the machine.
-    pub fn new(is_connected: bool, is_locked: bool) -> Self {
+    pub fn new(is_connected: bool, is_streaming: bool, is_locked: bool) -> Self {
         Presence {
             is_connected,
+            is_streaming,
             is_locked,
         }
     }
@@ -39,6 +42,13 @@ impl Presence {
         self.is_connected
     }
 
+    /// They are away, and as far as is known do not look into this machine from there either.
+    /// Which window they have open may not be the agent's. But if it is, a reminder would come
+    /// up before their eyes, and if not, a notice still tells them that the agent stopped.
+    fn may_miss_the_conversation(self) -> bool {
+        self.is_away() && !self.is_streaming
+    }
+
     /// The person can have what is on the screen here before them.
     pub fn is_at_the_screen(self) -> bool {
         !self.is_locked && !self.is_away()
@@ -46,7 +56,7 @@ impl Presence {
 }
 
 /// Whether an agent that works in `project`, in the conversation `session`, and is about to
-/// stop is reminded that it can call the person: they are away. `now` is in seconds since 1970.
+/// stop is reminded that it can call the person. `now` is in seconds since 1970.
 pub fn may_be_called(
     project: Option<&str>,
     session: Option<&str>,
@@ -67,7 +77,7 @@ pub fn may_be_called(
         }),
         CallState::Withdrawn | CallState::Replaced { .. } => false,
     });
-    presence.is_away() && !is_enough
+    presence.may_miss_the_conversation() && !is_enough
 }
 
 /// Whether what a server says first, asked for `/`, is that it has a page to look at. Not
@@ -96,7 +106,7 @@ mod tests {
     const NOW: u64 = 1_000_000;
 
     fn away() -> Presence {
-        Presence::new(true, false)
+        Presence::new(true, false, false)
     }
 
     /// A call from the project `shop`, made in the conversation `a`.
@@ -121,16 +131,17 @@ mod tests {
 
     #[test]
     fn somebody_is_away_only_while_connected_from_another_device() {
-        assert!(!Presence::new(false, false).is_away());
-        assert!(!Presence::new(false, true).is_away());
-        assert!(Presence::new(true, false).is_away() && Presence::new(true, true).is_away());
+        for is_locked in [false, true] {
+            assert!(!Presence::new(false, false, is_locked).is_away());
+            assert!(Presence::new(true, false, is_locked).is_away());
+        }
     }
 
     #[test]
     fn the_screen_is_before_nobody_who_is_away_or_has_locked_it() {
-        assert!(Presence::new(false, false).is_at_the_screen());
+        assert!(Presence::new(false, false, false).is_at_the_screen());
         for (is_connected, is_locked) in [(true, false), (false, true), (true, true)] {
-            assert!(!Presence::new(is_connected, is_locked).is_at_the_screen());
+            assert!(!Presence::new(is_connected, false, is_locked).is_at_the_screen());
         }
     }
 
@@ -139,9 +150,16 @@ mod tests {
         assert!(may_be_called(Some("shop"), None, away(), &[], NOW));
         assert!(may_be_called(None, None, away(), &[], NOW));
         for is_locked in [false, true] {
-            let here = Presence::new(false, is_locked);
+            let here = Presence::new(false, false, is_locked);
             assert!(!may_be_called(Some("shop"), None, here, &[], NOW));
         }
+    }
+
+    #[test]
+    fn whoever_looks_into_this_machine_from_there_is_not_away_from_the_conversation() {
+        let watching = Presence::new(true, true, false);
+        assert!(watching.is_away());
+        assert!(!may_be_called(Some("shop"), None, watching, &[], NOW));
     }
 
     #[test]

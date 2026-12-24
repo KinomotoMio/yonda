@@ -201,7 +201,8 @@ for a decision, for something only you know or can do, or to try what it made. S
 From then on Claude Code or Codex knows it can call you. While you are with it, it tells you in
 the conversation, as ever. When it is about to stop while you are connected to its Mac from
 another device with Yonda, it is reminded to call you if there is something only you can settle.
-Without such a connection it is not reminded, however long you touch nothing.
+Without such a connection it is not reminded, however long you touch nothing, nor while you have
+a window of that Mac open over there: you may be reading along.
 
 Beside calls, you are notified when an agent stops, with its last words, when Claude Code asks
 you something with options, and when either waits for a permission: on this Mac and from the

@@ -9,7 +9,7 @@ pub fn here() -> Presence {
     let is_locked = macos::is_locked().unwrap_or(false);
     #[cfg(not(target_os = "macos"))]
     let is_locked = false;
-    Presence::new(crate::connected::is_anybody(), is_locked)
+    Presence::new(crate::connected::is_anybody(), crate::attach::is_streaming(), is_locked)
 }
 
 #[cfg(target_os = "macos")]

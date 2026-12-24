@@ -23,9 +23,9 @@ yonda hook — for the hooks of a coding agent: Claude Code and Codex.
   When a session starts, the agent is told in a few sentences that `yonda call` is there.
   When it is about to stop, it is reminded once that it can call you if there is something
   only you can settle. That is only while you are connected to this machine from another device
-  with Yonda. And only if no call from it or its project is waiting for you, and you set none
-  aside in the last hour. An agent that runs by itself, or that another one started, is not
-  reminded.
+  with Yonda, and have no window of this one open there. And only if no call from it or its
+  project is waiting for you, and you set none aside in the last hour. An agent that runs by
+  itself, or that another one started, is not reminded.
   When it stops with a call of its own waiting, and nothing would wake it once you answer, the
   hook waits in its place, for as long as its timeout says, and hands it your answer. Until
   then the conversation shows as busy. Interrupt it to go on there instead. That is Codex;

@@ -361,6 +361,17 @@ if "$REMOTE_BIN" help | grep -q "host attach"; then
     [ -z "$(relays_left)" ] || { sleep 1; [ -z "$(relays_left)" ]; } || die "a relay was left running on the host"
   fi
 
+  if [ "$(uname)" = Darwin ] && [ "$REMOTE_BIN" = "$BIN" ]; then
+    step "hook: an agent hears nothing while a window of the host is open elsewhere"
+    reminds || die "the agent was not reminded while nobody has a window open"
+    "$BIN" window yonda-it 2 --frames 90 "${ssh_opts[@]}" > /dev/null 2>&1 &
+    WATCH_PID=$!
+    wait_until 3 silent || die "the agent was reminded while a window is open elsewhere"
+    wait "$WATCH_PID" || die "could not open a window"
+    WATCH_PID=""
+    wait_until 3 reminds || die "a window that was closed still counts as open"
+  fi
+
   APP="build/Yonda.app/Contents/MacOS/Yonda"
   if [ -x "$APP" ]; then
     step "app: one side decodes the video the other shares, and a click comes back in the picture"

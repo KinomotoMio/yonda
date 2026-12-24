@@ -522,6 +522,7 @@ struct Session {
     offers: Option<Arc<dyn Offers>>,
     /// Where the record of each stream is kept.
     records: Arc<Records>,
+    on_streaming: Option<Arc<dyn Fn(bool) + Send + Sync>>,
     copying: Arc<Copying>,
 }
 
@@ -616,8 +617,15 @@ impl Session {
         let capture = self.current.swap(0, Ordering::SeqCst);
         if capture != 0 {
             self.provider.stop(capture);
+            self.streaming(false);
         }
         capture != 0
+    }
+
+    fn streaming(&self, is_streaming: bool) {
+        if let Some(on_streaming) = &self.on_streaming {
+            on_streaming(is_streaming);
+        }
     }
 
     /// The sink of the capture being sent, if there is one.
@@ -728,6 +736,7 @@ impl Session {
                             stream: Some(capture as u8),
                         });
                         current.store(capture, Ordering::SeqCst);
+                        self.streaming(true);
                         // Once the stream is the current one: a pacer may answer with
                         // probes, which are sent only for the stream that is.
                         let connected = outbox.direct.lock().unwrap().is_some();
@@ -942,6 +951,8 @@ pub struct Serving {
     /// for what the others' streams did, which is how a record is fetched while its stream
     /// still runs.
     pub records: Arc<Records>,
+    /// Told when this client begins to be sent a window, and when that is over.
+    pub on_streaming: Option<Arc<dyn Fn(bool) + Send + Sync>>,
 }
 
 /// Serves one client until it disconnects. `reader` and `writer` are the two directions of
@@ -979,6 +990,7 @@ pub fn serve(
         pacing: serving.pacing,
         offers: listener.clone(),
         records: serving.records,
+        on_streaming: serving.on_streaming,
         copying: Arc::default(),
     });
     // Pacing has to go on when nothing else happens: no frames, because the picture is not

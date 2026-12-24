@@ -18,12 +18,23 @@ use yonda_host::HostSettings;
 use yonda_host::share::{Offers, Serving, WindowProvider, serve};
 use yonda_host::trace;
 
+use crate::marks::{Mark, is_any};
 use crate::system;
 
 /// `$YONDA_HOME/host.sock`, or `~/.yonda/host.sock`: where the host program listens and
 /// `yonda host attach` connects. Reachable only by the same user.
 pub fn default_socket_path() -> PathBuf {
     system::state_directory().join("host.sock")
+}
+
+/// Where the host program says, beside its socket, that a window is being sent.
+fn streaming(directory: &Path) -> PathBuf {
+    directory.join("streaming")
+}
+
+/// Whether a client is being sent a window or a display of this machine right now.
+pub fn is_streaming() -> bool {
+    is_any(&streaming(&system::state_directory()))
 }
 
 /// Accepts clients on a Unix socket and serves each on its own thread.
@@ -108,6 +119,8 @@ impl AttachServer {
             hostname: system::hostname(),
             // One for every client, so that one can ask what another's stream did.
             records: Arc::default(),
+            // Said by each client's session for itself.
+            on_streaming: None,
         };
         Ok(AttachServer {
             listener,
@@ -138,7 +151,13 @@ impl AttachServer {
             drop(clients);
             let provider = Arc::clone(&self.provider);
             let shared = Arc::clone(&self.shared);
-            let serving = self.serving.clone();
+            let mark = Mark::new(streaming(self.shared.path.parent().unwrap_or(Path::new("/"))));
+            let serving = Serving {
+                on_streaming: Some(Arc::new(move |is_streaming| {
+                    let _ = mark.set(is_streaming);
+                })),
+                ..self.serving.clone()
+            };
             std::thread::spawn(move || {
                 serve(provider, reader, stream, serving);
                 shared.clients.lock().unwrap().remove(&number);
@@ -223,7 +242,8 @@ mod tests {
 
     #[test]
     fn stopping_releases_the_path_before_the_old_accept_loop_exits() {
-        let path = std::env::temp_dir().join(format!("yonda-restart-{}.sock", std::process::id()));
+        let directory = std::env::temp_dir().join(format!("yonda-restart-{}", std::process::id()));
+        let path = directory.join("host.sock");
         let provider = Arc::new(Recording::default());
         let old = AttachServer::bind(&path, provider.clone(), &HostSettings::default()).unwrap();
         let stopper = old.stopper();
@@ -237,12 +257,14 @@ mod tests {
         replacement.stopper().stop();
         replacement.run();
         assert!(!path.exists());
+        std::fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]
     fn stopping_the_server_disconnects_clients_and_frees_the_socket() {
-        let path = std::env::temp_dir().join(format!("yonda-test-{}.sock", std::process::id()));
-        let _ = std::fs::remove_file(&path);
+        let directory = std::env::temp_dir().join(format!("yonda-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        let path = directory.join("host.sock");
         let provider = Arc::new(Recording::default());
         let server = AttachServer::bind(&path, provider.clone(), &HostSettings::default()).unwrap();
         let stopper = server.stopper();
@@ -264,6 +286,7 @@ mod tests {
             matches!(ServerMessage::decode(&offer), Some(ServerMessage::Direct { .. })),
             "offered a direct connection"
         );
+        assert!(!is_any(&streaming(&directory)));
         write_frame(
             &mut stream,
             FRAME_CONTROL,
@@ -278,6 +301,13 @@ mod tests {
             matches!(read_frame(&mut stream), Ok(Some((FRAME_CONTROL, _)))),
             "opened"
         );
+        let comes_to = |is_so: bool| {
+            (0..100).any(|_| {
+                std::thread::sleep(Duration::from_millis(10));
+                is_any(&streaming(&directory)) == is_so
+            })
+        };
+        assert!(comes_to(true), "other programs can tell that a window is being sent");
 
         stopper.stop();
         running.join().unwrap();
@@ -285,6 +315,8 @@ mod tests {
         assert!(!matches!(read_frame(&mut stream), Ok(Some(_))), "the client is cut off");
         for _ in 0..100 {
             if provider.log().last().map(String::as_str) == Some("stop") {
+                assert!(comes_to(false));
+                let _ = std::fs::remove_dir_all(&directory);
                 return;
             }
             std::thread::sleep(Duration::from_millis(10));
