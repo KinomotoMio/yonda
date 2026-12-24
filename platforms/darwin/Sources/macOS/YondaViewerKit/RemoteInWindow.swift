@@ -58,10 +58,7 @@ struct RemoteInWindow: View {
         .nothingBehindToolbar()
         .toolbar { toolbar }
         .background { WindowAppearance(isDark: hasPicture ? window?.pictureEdge?.isDark : nil) }
-        .background {
-            // Without something that scrolls the system draws a line below the toolbar.
-            if !hasPicture { ScrollView { Color.clear.frame(height: 1) }.scrollEdgeEffectStyle(.soft, for: .all).scrollDisabled(true).accessibilityHidden(true) }
-        }
+        .noLineBelowToolbar(isNeeded: !hasPicture)
         .background { WindowFinder { window?.nsWindow = $0 } }
         .overlay(alignment: .top) {
             SessionNotes(shown: shown, place: .window(place), isOverPicture: window?.standing == .shown) { openWindow(id: main) }
@@ -82,7 +79,7 @@ struct RemoteInWindow: View {
         switch window.standing {
         case .opening, .shown, .returning: RemotePicture(window: window, showTextBar: showTextBar)
         case .failed(let problem):
-            absence {
+            NoPicture {
                 Label("No Picture", systemImage: "exclamationmark.triangle")
             } description: {
                 Text(verbatim: problem).textSelection(.enabled)
@@ -90,20 +87,8 @@ struct RemoteInWindow: View {
                 Button("Try Again") { session.tryAgain(window) }
             }
         case .gone:
-            absence {
-                Label("This window is no longer open on \(session.hostLabel).", systemImage: "macwindow")
-            } actions: {
-                Button("Close") { session.end(window) }
-            }
+            NoLongerOpen(host: session.hostLabel) { Button("Close") { session.end(window) } }
         }
-    }
-
-    private func absence(
-        @ViewBuilder label: () -> some View, @ViewBuilder description: () -> some View = { EmptyView() }, @ViewBuilder actions: () -> some View
-    ) -> some View {
-        ContentUnavailableView(label: label, description: description) { actions().buttonStyle(.glass) }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .frostedWindow()
     }
 
     private var hasPicture: Bool { window.map { [.shown, .returning].contains($0.standing) } ?? false }
@@ -182,8 +167,45 @@ struct PictureTools: ToolbarContent {
     }
 }
 
+extension View {
+    /// Without something that scrolls the system draws a line below the toolbar.
+    func noLineBelowToolbar(isNeeded: Bool) -> some View {
+        background {
+            if isNeeded { ScrollView { Color.clear.frame(height: 1) }.scrollEdgeEffectStyle(.soft, for: .all).scrollDisabled(true).accessibilityHidden(true) }
+        }
+    }
+}
+
+/// What is in the window of a picture that there is not.
+private struct NoPicture<Name: View, Description: View, Actions: View>: View {
+    @ViewBuilder let label: Name
+    @ViewBuilder let description: Description
+    @ViewBuilder let actions: Actions
+
+    var body: some View {
+        ContentUnavailableView { label } description: { description } actions: { actions.buttonStyle(.glass) }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .frostedWindow()
+    }
+}
+
+/// The connection is back, and the window there is not.
+struct NoLongerOpen<Actions: View>: View {
+    let host: String
+    @ViewBuilder let actions: Actions
+
+    var body: some View {
+        NoPicture {
+            Label("This window is no longer open on \(host).", systemImage: "macwindow")
+        } description: {
+        } actions: {
+            actions
+        }
+    }
+}
+
 /// In the place of how the stream is doing: the picture beside it is the last there was.
-private struct Returning: View {
+struct Returning: View {
     var body: some View {
         HStack(spacing: 8) {
             ProgressView().controlSize(.small)

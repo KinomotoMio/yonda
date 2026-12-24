@@ -37,6 +37,8 @@ final class VideoView: NSView {
     private var lastPosition = (x: 0.0, y: 0.0)
     private var resignWatch: NSObjectProtocol?
     let composition = Composition()
+    /// There is nobody to give anything to, so commands are this Mac's meanwhile.
+    var isIdle = false
     /// The key an input method is being offered, and whether it had no use for it.
     var offered: NSEvent?
     var passes = false
@@ -270,7 +272,7 @@ final class VideoView: NSView {
     /// the keyboard they belong to the host — except ⌘Q, which must stay a way out. The system
     /// never reports the key going up while Command is held, so both are sent here.
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        guard window?.firstResponder === self, event.type == .keyDown, event.modifierFlags.contains(.command),
+        guard !isIdle, window?.firstResponder === self, event.type == .keyDown, event.modifierFlags.contains(.command),
             event.charactersIgnoringModifiers?.lowercased() != "q"
         else { return super.performKeyEquivalent(with: event) }
         if event.charactersIgnoringModifiers?.lowercased() == "v" {

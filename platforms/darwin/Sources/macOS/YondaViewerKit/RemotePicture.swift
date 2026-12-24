@@ -15,6 +15,7 @@ struct RemotePicture: View {
     var body: some View {
         ZStack {
             Surroundings(edge: window.pictureEdge, picture: window.pictureSize)
+                .overlay(.black.opacity(window.isLost ? 0.5 : 0))
                 .ignoresSafeArea()
             ShapedWindow(shape: shape, keepsSize: window.subject != nil)
             picture
@@ -125,7 +126,7 @@ private struct TextBar: View {
                 .buttonStyle(.borderless)
                 .font(.title2)
                 .foregroundStyle(window.typed.isEmpty ? AnyShapeStyle(.tertiary) : AnyShapeStyle(.tint))
-                .disabled(window.typed.isEmpty)
+                .disabled(window.typed.isEmpty || window.isLost)
                 .help("Send this text to the window")
         }
         .padding(.leading, 14)

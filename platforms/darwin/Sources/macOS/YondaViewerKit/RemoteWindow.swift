@@ -65,9 +65,13 @@ final class RemoteWindow {
     var host: String? { if case .window(let place) = place { place.host } else { nil } }
     /// The one a window of its own is for, as it was last listed.
     private(set) var subject: WindowInfo?
-    /// The connection of a window of its own was lost and is to be made again. Its last picture
-    /// stays meanwhile.
-    private(set) var isLost = false
+    /// The one that was in the main window when the connection was lost, until it is there again
+    /// or the person goes on to something else.
+    private var lost: WindowInfo?
+    /// The connection was lost and is to be made again. The last picture stays meanwhile.
+    private(set) var isLost = false {
+        didSet { video.isIdle = isLost }
+    }
     /// It is no longer open there.
     private(set) var isGone = false
     /// Why its stream ended, until the next list tells whether the window is still there.
@@ -125,6 +129,8 @@ final class RemoteWindow {
         if let subject { pictureArea = Self.firstPicture(of: subject) }
         unseen = Unseen(video)
         video.send = { [weak self] event in
+            // Nobody is there to take it, or the window is not yet.
+            guard self?.isLost == false else { return }
             debugLog("input \(event)")
             if event.isDeed { self?.session.touches += 1 }
             try? self?.connection?.input(event: event)
@@ -173,7 +179,9 @@ final class RemoteWindow {
     var openWindowInfo: WindowInfo? { openWindow.flatMap(info(of:)) }
 
     /// The one being shown, or about to be.
-    var shownWindowInfo: WindowInfo? { subject ?? (openWindow ?? opening).flatMap(info(of:)) }
+    var shownWindowInfo: WindowInfo? { subject ?? (openWindow ?? opening).flatMap(info(of:)) ?? lost }
+    /// Whether the main window is about a window there, if only to say what became of it.
+    var isInUse: Bool { selection != nil || isLost || isGone }
 
     private func info(of window: UInt32) -> WindowInfo? {
         subject?.id == window ? subject : session.windows.first { $0.id == window }
@@ -243,7 +251,11 @@ final class RemoteWindow {
     /// The connection has ended. The servers have their own, and stay.
     func disconnected(failure: ConnectionFailure?) {
         let wasConnected = phase == .connected
-        if isFirst { session.windowsLost(showing: selection, failed: failure != nil, wasConnected: wasConnected) }
+        if isFirst {
+            let window = selection == nil && !isLost ? nil : shownWindowInfo
+            session.windowsLost(showing: window, failed: failure != nil, wasConnected: wasConnected)
+            if failure != nil, let window, session.windowsOutage.isOn { (lost, isLost) = (window, true) } else { letGoOfLost() }
+        }
         // The person did not end it. What it showed is still the best there is to see.
         if subject != nil, wasConnected, failure != nil { isLost = true }
         disconnect()
@@ -297,6 +309,7 @@ final class RemoteWindow {
         guard next != viewer, ask(for: window) else { return false }
         viewer = next
         problem = nil
+        if lost?.id != window { letGoOfLost() }
         session.tune()
         return true
     }
@@ -305,7 +318,9 @@ final class RemoteWindow {
         viewer = nextViewerState(state: viewer, event: .opened(window: window))
         closedThere = nil
         if isLost {
-            (isLost, tries) = (false, 0)
+            // What the person holds down by now was not pressed there.
+            video.letGo()
+            (isLost, tries, lost) = (false, 0, nil)
             session.bringBack()
         }
         pictureSize = size
@@ -380,7 +395,7 @@ final class RemoteWindow {
     }
 
     /// Whether it has a stream, or is to have one.
-    var isWanted: Bool { subject == nil ? selection != nil : isLost || [.opening, .shown].contains(standing) }
+    var isWanted: Bool { subject == nil ? selection != nil || isLost : isLost || [.opening, .shown].contains(standing) }
 
     var isComingBack: Bool { isLost && phase != .idle }
 
@@ -411,6 +426,28 @@ final class RemoteWindow {
     private func giveUp() {
         (isLost, tries) = (false, 0)
         clearPicture()
+    }
+
+    // MARK: Again in the main window
+
+    /// It is there again, a display perhaps by another number.
+    func find(_ window: WindowInfo) { if isLost { lost = window } }
+
+    /// Once the list is there it is asked for, unless that failed or another window took its place.
+    func dropUnlessAsked() { if isLost, selection == nil { letGoOfLost() } }
+
+    /// It is not. That is said for as long as the person stays.
+    func isNotThere() {
+        guard isLost else { return }
+        isGone = true
+        giveUp()
+        session.tune()
+    }
+
+    func letGoOfLost() {
+        guard subject == nil, isLost || isGone else { return }
+        if isLost { giveUp() }
+        (isGone, lost) = (false, nil)
     }
 
     /// There was no connection to be had.
@@ -515,6 +552,11 @@ final class RemoteWindow {
 
     /// Stops showing the window. The window itself stays open on the host.
     func closeWindow() {
+        if subject == nil, isLost || isGone {
+            session.forgetInterrupted()
+            // It may have been asked for again.
+            guard selection != nil else { return session.tune() }
+        }
         viewer = nextViewerState(state: viewer, event: .stopOpening)
         try? connection?.closeWindow()
         session.tune()
@@ -523,7 +565,7 @@ final class RemoteWindow {
     /// Sends what was typed in the text bar as text, composed here. This is how Chinese gets
     /// to the host: its input method never sees it.
     func sendTyped() {
-        guard !typed.isEmpty else { return }
+        guard !typed.isEmpty, !isLost else { return }
         session.touches += 1
         try? connection?.input(event: .text(text: typed))
         typed = ""

@@ -50,6 +50,7 @@ struct ViewerView<Accessory: View>: View {
             .toolbar(removing: .title)
             .nothingBehindToolbar()
             .toolbar { toolbar }
+            .noLineBelowToolbar(isNeeded: isGone)
             // A page has the top of the window to itself, with its own bar on it.
             .background { WindowAppearance(isDark: isPicture ? window.pictureEdge?.isDark : nil) }
             .overlay(alignment: .top) {
@@ -81,6 +82,8 @@ struct ViewerView<Accessory: View>: View {
                 .id(page)
         } else if isPicture {
             RemotePicture(window: window, showTextBar: showTextBar)
+        } else if isGone {
+            NoLongerOpen(host: session.hostLabel) { Button("Back to all that is running", action: shown.leave) }
         } else {
             Home(session: session, calls: calls, shown: shown, openApart: open(apart:), turnOut: turnOut(_:))
                 .transition(.opacity)
@@ -88,8 +91,10 @@ struct ViewerView<Accessory: View>: View {
     }
 
     private var isPage: Bool { shown.front != nil }
-    private var isPicture: Bool { !isPage && (window.openWindow != nil || window.opening != nil) }
-    private var isHome: Bool { !isPage && !isPicture }
+    private var isPicture: Bool { !isPage && (window.openWindow != nil || window.opening != nil || window.isLost) }
+    /// It is said of the window that was shown that it is not there any more.
+    private var isGone: Bool { !isPage && !isPicture && window.isGone }
+    private var isHome: Bool { !isPage && !isPicture && !isGone }
 
     private var title: String {
         if let page = shown.front { return shown.title(of: page) }
@@ -111,14 +116,18 @@ struct ViewerView<Accessory: View>: View {
                 .keyboardShortcut("[")
                 .help("Back to all that is running")
         }
-        .hidden(!isPicture)
+        .hidden(!isPicture && !isGone)
 
         ToolbarSpacer(.fixed, placement: .navigation)
 
         ToolbarItem(placement: .navigation) { WindowTitle(title: title, subtitle: width < 700 ? "" : subtitle, most: width < 700 ? 150 : 420) }
-            .hidden(!isPicture)
+            .hidden(!isPicture && !isGone)
 
         ToolbarSpacer(.flexible)
+
+        ToolbarItem { Returning() }
+            .sharedBackgroundVisibility(.hidden)
+            .hidden(!isPicture || !window.isLost)
 
         PictureTools(session: session, window: window, turnOut: turnOut(_:))
 

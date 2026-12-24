@@ -310,6 +310,126 @@ import YondaSupport
         #expect(again.recorded.opened == [4])
     }
 
+    /// A window in the main one, and the network away.
+    private func lost(_ window: WindowInfo, _ list: [WindowInfo]? = nil) async throws -> any ServerObserver {
+        session.servers.connect(host: "studio", sshArgs: [], remoteYonda: nil)
+        let observer = try await mirrors.latest(1).observer
+        let (_, listener) = try await connected(list)
+        observer.connected(hostname: "studio")
+        observer.serving(servers: [])
+        try await until { session.servers.state == .connected && session.servers.running != nil }
+        session.open(window.id)
+        await show(window.id, listener)
+        session.windowsOutage.patience = 0.1
+        // The windows hear of it first.
+        listener.disconnected(failure: ConnectionFailure(kind: .transport, message: "gone"))
+        await flush(listener)
+        #expect(session.first.isLost && session.first.standing == .returning)
+        observer.interrupted()
+        try await until { session.windowsOutage.isMissed && session.servers.outage.isOn }
+        return observer
+    }
+
+    @Test func theMainWindowKeepsItsPictureUntilTheWindowIsThereAgain() async throws {
+        let main = PageDownloadTests.Window(
+            contentRect: CGRect(x: -20000, y: -20000, width: 900, height: 560), styleMask: [.titled, .closable, .resizable, .fullSizeContentView],
+            backing: .buffered, defer: false)
+        main.isReleasedWhenClosed = false
+        main.contentView = NSHostingView(rootView: ViewerView(session: session, shown: shown) { EmptyView() })
+        let first = session.first!
+        let observer = try await lost(display)
+        try await until { first.video.window === main }
+        // It has taken the shape of the picture, which moves for a moment.
+        var size = CGSize(width: 900, height: 0)
+        for _ in 0..<20 where main.frame.width == 900 || main.frame.size != size {
+            size = main.frame.size
+            try await Task.sleep(for: .milliseconds(400))
+        }
+        #expect(first.isLost && first.pictureSize == CGSize(width: 64, height: 48) && first.shownWindowInfo == display)
+        // What is written waits, and what is pressed goes nowhere.
+        first.typed = "half a sentence"
+        first.sendTyped()
+        #expect(first.typed == "half a sentence")
+        let command = NSEvent.keyEvent(
+            with: .flagsChanged, location: .zero, modifierFlags: .command, timestamp: 0, windowNumber: main.windowNumber, context: nil,
+            characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: 0x37)!
+        first.video.flagsChanged(with: command)
+        let touches = session.touches
+        first.video.send?(.text(text: "a"))
+        #expect(session.touches == touches)
+
+        // The display has another number now.
+        let there = Self.window(1003, "Desktop", title: "Studio Display", kind: .display)
+        host.made.withLock { $0 = [] }
+        observer.connected(hostname: "studio")
+        try await until { host.all.count == 1 && first.phase == .connected }
+        let made = host.all[0]
+        made.listener.windows(windows: [there, editor])
+        await flush(made.listener)
+        #expect(made.connection.recorded.opened == [1003] && first.isLost && first.pictureSize != nil, "until there is a new one")
+        first.video.send?(.text(text: "a"))
+        await show(1003, made.listener)
+        #expect(!first.isLost && first.openWindow == 1003)
+        first.video.letGo()
+        #expect(made.connection.recorded.input.isEmpty, "nothing that was held is let go of there")
+        first.video.send?(.text(text: "a"))
+        #expect(made.connection.recorded.input == [.text(text: "a")])
+        try await Task.sleep(for: .milliseconds(400))
+        #expect(main.frame.size == size)
+        main.contentView = nil
+        main.close()
+    }
+
+    @Test func thatTheWindowInTheMainOneIsGoneIsSaid() async throws {
+        let observer = try await lost(editor)
+        observer.connected(hostname: "studio")
+        try await until { host.all.count == 1 && session.first.phase == .connected }
+        host.all[0].listener.windows(windows: [Self.window(4, "Mail"), notes])
+        await flush(host.all[0].listener)
+        #expect(session.first.standing == .gone && session.first.pictureSize == nil && host.all[0].connection.recorded.opened.isEmpty)
+        #expect(!session.first.isWanted && session.first.isInUse)
+        // It stays said until the person goes on.
+        host.all[0].listener.windows(windows: [notes])
+        await flush(host.all[0].listener)
+        #expect(session.first.isGone)
+        shown.leave()
+        #expect(!session.first.isInUse && host.all[0].connection.recorded.closes == 0)
+        session.open(5)
+        #expect(host.all[0].connection.recorded.opened == [5])
+    }
+
+    @Test func whoGoesOnToSomethingElseIsNotTakenBack() async throws {
+        for goesOn in [{ $0.show(server: 5173) }, { $0.leave() }, { $0.turnedToPageHere() }] as [(Session) -> Void] {
+            host.made.withLock { $0 = [] }
+            mirrors.made.withLock { $0 = [] }
+            let observer = try await lost(editor)
+            goesOn(session)
+            #expect(!session.first.isInUse && session.first.pictureSize == nil && session.windows == list)
+            observer.connected(hostname: "studio")
+            try await until { host.all.count == 1 && session.first.phase == .connected }
+            host.all[0].listener.windows(windows: list)
+            await flush(host.all[0].listener)
+            #expect(session.first.selection == nil && host.all[0].connection.recorded.opened.isEmpty)
+            session.disconnect()
+        }
+    }
+
+    /// The other Mac is there, and its Yonda was quit.
+    @Test func aPictureThatWillNotComeBackMakesRoomForWhy() async throws {
+        let observer = try await lost(editor)
+        host.refuses.withLock { $0 = true }
+        observer.connected(hostname: "studio")
+        try await until { !session.first.isInUse }
+        #expect(session.windowsProblem == "Permission denied" && session.windows.isEmpty && session.first.pictureSize == nil)
+        // Trying again brings back what was there.
+        host.refuses.withLock { $0 = false }
+        session.retryWindows()
+        try await until { host.all.count == 2 && session.first.phase == .connected }
+        host.all[1].listener.windows(windows: list)
+        await flush(host.all[1].listener)
+        #expect(host.all[1].connection.recorded.opened == [4])
+    }
+
     @Test func anotherWindowIsNeverShownInItsPlace() async throws {
         let (_, listener) = try await connected()
         let (one, _, its) = try await turnedOut(notes), (screen, _, last) = try await turnedOut(display)

@@ -43,8 +43,8 @@ public final class Session {
     }
     /// The dev server whose page is shown, in the place of a window.
     public private(set) var shownServer: UInt16?
-    /// The window that was shown when the connection was lost.
-    @ObservationIgnored private var interrupted: UInt32?
+    /// The window that was shown in the main one when the connection was lost.
+    @ObservationIgnored private var interrupted: WindowInfo?
     /// The window to show as soon as the host says which there are.
     @ObservationIgnored private var sought: SoughtWindow?
     /// Goes up with each list of the windows there, which says who has been tried again with it.
@@ -156,6 +156,7 @@ public final class Session {
     public func connect() {
         interrupted = nil
         windowsOutage.end()
+        first.letGoOfLost()
         managing.forget()
         guard let listener = first.beginConnection() else { return }
         for other in others where other.host != host { end(other) }
@@ -197,6 +198,7 @@ public final class Session {
         sought = nil
         shownServer = nil
         windowsOutage.end()
+        first.letGoOfLost()
         managing.forget()
         servers.disconnect(andWait: andWait)
         others.forEach(end)
@@ -219,6 +221,7 @@ public final class Session {
             } else {
                 problem = String(localized: "\(sought.name) has no window on \(hostLabel) that can be shown.")
             }
+            first.dropUnlessAsked()
         }
         bringBack()
     }
@@ -230,9 +233,13 @@ public final class Session {
         let next = others.filter { $0.isLost && $0.triedWith != listing }.min { $0.lastUsed < $1.lastUsed }
         if let interrupted, next.map({ first.lastUsed < $0.lastUsed }) ?? true {
             self.interrupted = nil
-            if windows.contains(where: { $0.id == interrupted }) {
-                open(interrupted)
+            if let id = sameWindow(before: interrupted, now: windows), let now = windows.first(where: { $0.id == id }) {
+                first.find(now)
+                open(id)
                 noteLocked()
+                first.dropUnlessAsked()
+            } else {
+                first.isNotThere()
             }
         }
         next?.comeBack(among: windows, listed: listing)
@@ -268,7 +275,7 @@ public final class Session {
     }
 
     /// The connection of the first window has ended. The servers have their own, and stay.
-    func windowsLost(showing window: UInt32?, failed: Bool, wasConnected: Bool) {
+    func windowsLost(showing window: WindowInfo?, failed: Bool, wasConnected: Bool) {
         interrupted = failed ? window ?? interrupted : nil
         sought = nil
         // The servers may be about to hear that the host is out of reach, and connect again.
@@ -301,6 +308,7 @@ public final class Session {
         if servers.state == .connected, !windowsOutage.isMissed { return }
         windowsOutage.end()
         dropWindows()
+        first.letGoOfLost()
     }
 
     public func refresh() { first.list() }
@@ -322,7 +330,7 @@ public final class Session {
         guard !windowsOutage.isOn else { return }
         if let other = apart(window) { return bringsForward(other) }
         // One that is shown gives way to it.
-        if first.selection == nil, isFull() { return problem = Self.fullNote }
+        if first.selection == nil, !first.isLost, isFull() { return problem = Self.fullNote }
         if first.open(window) { shownServer = nil }
     }
 
@@ -335,7 +343,7 @@ public final class Session {
     /// Whether no more can be open beside those that are. One that the main window is leaving may
     /// still be shown there for a moment.
     private func isFull(without left: UInt32? = nil) -> Bool {
-        let inMain = first.selection.map { $0 != left } ?? false
+        let inMain = first.isLost || first.selection.map { $0 != left } ?? false
         return others.count(where: \.isWanted) + (inMain ? 1 : 0) >= Int(mostWindows())
     }
     private static var fullNote: String { String(localized: "Two windows are open. Close one to open another.") }
@@ -453,20 +461,27 @@ public final class Session {
 
     /// Shows the page of a server. What is on the screen there is not needed meanwhile.
     public func show(server port: UInt16) {
-        if first.selection != nil { first.closeWindow() }
+        if first.isInUse { first.closeWindow() }
+        interrupted = nil
         shownServer = port
     }
 
     /// The person has a page of this Mac before them. A window that is still to be shown, again
     /// or for the first time, would open behind it, where it could only be heard.
     func turnedToPageHere() {
-        interrupted = nil
         sought = nil
+        forgetInterrupted()
+    }
+
+    /// The person has gone on to something else, and what was lost is not to come back.
+    func forgetInterrupted() {
+        interrupted = nil
+        first.letGoOfLost()
     }
 
     /// Shows neither a page nor a window, and stays connected.
     func leave() {
-        if first.selection != nil { first.closeWindow() }
+        if first.isInUse { first.closeWindow() }
         shownServer = nil
     }
 
