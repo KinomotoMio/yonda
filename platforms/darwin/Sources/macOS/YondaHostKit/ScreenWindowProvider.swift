@@ -41,12 +41,12 @@ public final class ScreenWindowProvider: WindowProvider, @unchecked Sendable {
             else { return nil }
             return WindowCatalog.Candidate(
                 id: .init(process: owner.processID, window: window.windowID),
-                title: title, app: owner.applicationName, frame: window.frame, isOnScreen: window.isOnScreen)
+                title: title, app: owner.applicationName, bundle: owner.bundleIdentifier, frame: window.frame, isOnScreen: window.isOnScreen)
         }
         let windows = catalog.update(candidates, canControl: InputInjector.isAllowed, frames: AccessibilityWindows.frames)
             .map { window in
                 WindowInfo(
-                    id: window.id.window, title: window.title, app: window.app,
+                    id: window.id.window, title: window.title, app: window.app, bundle: window.bundle,
                     width: UInt32(window.frame.width), height: UInt32(window.frame.height), kind: .window)
             }
         return displayEntries + windows

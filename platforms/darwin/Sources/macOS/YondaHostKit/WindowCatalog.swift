@@ -12,6 +12,7 @@ struct WindowCatalog {
         let id: Identity
         let title: String
         let app: String
+        var bundle: String? = nil
         let frame: CGRect
         let isOnScreen: Bool
     }

@@ -316,6 +316,7 @@ impl WindowProvider for Screen {
             id: 1,
             title: "made up".into(),
             app: "bench".into(),
+            bundle: None,
             width: 1200,
             height: 800,
             kind: Default::default(),

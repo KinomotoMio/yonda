@@ -90,6 +90,9 @@ pub struct WindowInfo {
     pub id: u32,
     pub title: String,
     pub app: String,
+    /// The bundle identifier of that application, if the host says it.
+    #[uniffi(default = None)]
+    pub bundle: Option<String>,
     pub width: u32,
     pub height: u32,
     pub kind: WindowKind,
@@ -194,6 +197,7 @@ impl From<attach::WindowInfo> for WindowInfo {
             id: window.id,
             title: window.title,
             app: window.app,
+            bundle: window.bundle,
             width: window.width,
             height: window.height,
             kind,
@@ -211,6 +215,7 @@ impl From<WindowInfo> for attach::WindowInfo {
             id: window.id,
             title: window.title,
             app: window.app,
+            bundle: window.bundle,
             width: window.width,
             height: window.height,
             kind,

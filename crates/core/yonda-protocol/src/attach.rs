@@ -69,6 +69,9 @@ pub struct WindowInfo {
     pub title: String,
     /// The application the window belongs to. For a display, a word that groups displays.
     pub app: String,
+    /// What the system knows that application by, which is the same in every language.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bundle: Option<String>,
     /// Size in points, as the host lays it out.
     pub width: u32,
     pub height: u32,
@@ -541,6 +544,7 @@ mod tests {
             id: 9,
             title: "Built-in Display".into(),
             app: "Desktop".into(),
+            bundle: None,
             width: 1728,
             height: 1117,
             kind: WindowKind::Display,
@@ -773,6 +777,7 @@ mod tests {
                     id: 7,
                     title: "main.rs — yonda".into(),
                     app: "Zed".into(),
+                    bundle: None,
                     width: 1440,
                     height: 900,
                     kind: WindowKind::Window,

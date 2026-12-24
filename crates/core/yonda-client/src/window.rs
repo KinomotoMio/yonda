@@ -618,6 +618,7 @@ mod tests {
                 id: 7,
                 title: "t".into(),
                 app: "a".into(),
+                bundle: None,
                 width: 1,
                 height: 1,
                 kind: Default::default(),
