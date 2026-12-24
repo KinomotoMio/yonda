@@ -18,6 +18,8 @@ final class CallPages {
     /// Where each was opened. After a reconnection it may be at another port here.
     @ObservationIgnored private var opened: [URL?] = [nil]
     @ObservationIgnored private var turns = 0
+    /// Their Mac could not be reached the last time they were shown.
+    @ObservationIgnored private var wasOutOfReach = false
     /// The mark the person is at.
     @ObservationIgnored private var mark: Int?
 
@@ -52,6 +54,8 @@ final class CallPages {
             opened = pages.map { _ in nil }
             standings = pages.map { _ in .same }
         }
+        let isBack = wasOutOfReach && !asked.isOutOfReach
+        wasOutOfReach = asked.isOutOfReach
         // Once it is answered there is nothing to look at in particular.
         let marks = asked.state == .waiting ? asked.call.marks : []
         for (index, page) in all.enumerated() {
@@ -61,6 +65,8 @@ final class CallPages {
             if standings[index] != .same || opened[index] != address {
                 opened[index] = address
                 page.open(address)
+            } else if isBack {
+                page.reached(address)
             }
         }
         if standings != now { standings = now }

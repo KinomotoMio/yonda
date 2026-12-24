@@ -260,6 +260,9 @@ public final class Calls {
         }
     }
 
+    /// Whether the other Mac cannot be reached for long enough to be spoken of.
+    var isMissed: Bool { servers?.outage.isMissed ?? false }
+
     /// Hears of the calls made on the Mac that `session` is connected to, and of what else its
     /// agents wait for.
     public func follow(_ session: Session) {

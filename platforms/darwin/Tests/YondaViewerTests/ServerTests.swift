@@ -310,3 +310,64 @@ private func until(_ done: () -> Bool) async throws {
         #expect(server(nil).name == "node")
     }
 }
+
+/// The window of a call whose Mac goes out of reach.
+@MainActor
+@Suite struct CallOutOfReachTests {
+    @Test func thePageAndTheWordsStayAndTheAnswerSaysWhyItWasNotSent() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "yonda-none-\(UUID().uuidString)")
+        let (mirrors, pages) = (TestMirrors(), try await FileServer())
+        let (servers, calls) = (mirrors.servers(), Calls(desk: CallDesk.open(directory: directory.path)))
+        servers.outage.patience = 0.1
+        calls.follow(servers) { "studio" }
+        servers.connect(host: "1", sshArgs: [], remoteYonda: nil)
+        let observer = try await mirrors.latest(1).observer, port = try #require(pages.address.port.map(UInt16.init))
+        let call = Call(
+            number: 1, at: 5, question: "Quick enough?", wants: .answer, page: Page(port: 5173, connectHost: "::1", path: "/"), project: "shop",
+            servedFrom: nil, caller: nil)
+        func tell(_ standing: Standing = .same) {
+            observer.connected(hostname: "studio")
+            observer.serving(servers: [])
+            observer.calling(calls: [HostCall(call: call, state: .waiting, standing: standing, localPort: standing == .same ? port : nil)])
+        }
+        tell()
+        try await until { calls.waiting.first?.address != nil }
+
+        var made: [LivePage] = []
+        let shown = CallPages {
+            made.append(LivePage())
+            return made[made.count - 1]
+        }
+        func look() async throws {
+            let asked = try #require(calls.waiting.first)
+            shown.show(asked, standings: await calls.standings(of: asked))
+        }
+        try await look()
+        let page = shown.page
+        try await until { page.arrivals == 1 }
+        observer.interrupted()
+        try await until { calls.isMissed }
+        try await look()
+        #expect(shown.standing == .same && page.hasPage)
+        // It was tried again meanwhile.
+        page.view.web.load(URLRequest(url: URL(string: "http://127.0.0.1:1/")!))
+        try await until { page.problem != nil }
+
+        let asked = try #require(calls.waiting.first)
+        calls.begun[asked.id] = .init(asked: asked, words: "a little slow", walk: Walk(call))
+        await #expect(throws: YondaError.self) { try await calls.answer(asked, with: Saying.said("a little slow").answer, picture: nil) }
+        #expect(calls.begun(for: asked)?.words == "a little slow" && calls.waiting.count == 1)
+
+        tell()
+        try await until { calls.waiting.first?.isOutOfReach == false }
+        try await look()
+        #expect(page.problem == nil && page.arrivals == 1 && !calls.isMissed)
+        #expect(calls.begun(for: asked)?.words == "a little slow")
+        // That its server is gone is still said, once that is known.
+        tell(.gone)
+        try await until { calls.waiting.first?.there?.standing == .gone }
+        try await look()
+        #expect(shown.standing == .gone)
+        servers.disconnect(andWait: true)
+    }
+}

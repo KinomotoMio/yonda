@@ -59,7 +59,7 @@ struct CallView: View {
 
     var body: some View {
         PageArea(
-            page: page, among: pages.all, title: title, subtitle: subtitle, address: shown?.address, absence: absence,
+            page: page, among: pages.all, title: title, subtitle: subtitle, address: shown?.address, absence: absence, away: away,
             coveredBelow: coveredBelow
         ) {
         } actions: {
@@ -137,7 +137,16 @@ struct CallView: View {
         }
     }
 
+    /// Its Mac cannot be reached. The page is not gone for that, and an answer can be written.
+    private var away: Away? {
+        guard asked?.isOutOfReach == true else { return nil }
+        return Away(words: calls.isMissed ? "\(place.host ?? "") cannot be reached right now." : nil)
+    }
+
     private var absence: PageAbsence? {
+        if let away, away.words != nil || page.problem != nil, !page.hasPage || pages.standing != .same, !page.isFile {
+            return .unreached(place.host ?? "")
+        }
         let port = place.host.map { String(localized: "\(String(port)) of \($0)") } ?? String(port)
         switch pages.standing {
         case .same: return nil
