@@ -37,9 +37,7 @@ pub fn around_this() -> Option<AgentApp> {
 pub fn agents_below(pid: i32) -> Vec<String> {
     #[cfg(target_os = "macos")]
     {
-        use yonda_host::ports::Processes;
-
-        let all = crate::table_macos::SystemProcesses::default().all();
+        let all = crate::table_macos::SystemProcesses::default().without_ports();
         yonda_host::ports::tree::agents_below(pid, &all, crate::processes_macos::parent)
     }
     #[cfg(not(target_os = "macos"))]

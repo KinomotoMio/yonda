@@ -1,9 +1,7 @@
-//! Listening ports on macOS, through libproc. Needs no privileges, and only sees processes
+//! Listening ports on macOS, and whose they are. Needs no privileges, and only sees processes
 //! owned by the current user. `MirrorPolicy` narrows the result down to dev servers.
 
 use std::collections::BTreeMap;
-use std::ffi::c_void;
-use std::net::{Ipv4Addr, Ipv6Addr};
 
 use libc::{c_int, pid_t};
 use yonda_protocol::ListeningPort;
@@ -11,18 +9,20 @@ use yonda_protocol::ListeningPort;
 use yonda_host::ports::tree::describe;
 use yonda_host::{PortSource, ProjectResolver};
 
-use crate::processes_macos::{all_pids, process_name, until_nul};
+use crate::listeners_macos::Listeners;
+use crate::processes_macos::{process_name, until_nul};
 use crate::table_macos::Table;
 
 #[derive(Default)]
 pub struct LibprocPortSource {
+    listeners: Listeners,
     table: Table,
 }
 
 impl PortSource for LibprocPortSource {
     fn scan(&mut self, resolver: &mut ProjectResolver) -> Vec<ListeningPort> {
         let mut best: BTreeMap<u16, ListeningPort> = BTreeMap::new();
-        let listeners = listeners();
+        let (processes, listeners) = self.listeners.all();
         for (&pid, sockets) in &listeners {
             let cwd = working_directory(pid);
             let process = process_name(pid);
@@ -49,17 +49,11 @@ impl PortSource for LibprocPortSource {
         }
         let mut ports: Vec<ListeningPort> = best.into_values().collect();
         if !ports.is_empty() {
-            let all = self.table.all(&listeners);
+            let all = self.table.all(&processes, &listeners);
             ports.iter_mut().for_each(|port| describe(port, &all));
         }
         ports
     }
-}
-
-/// What each process listens on: the ports, each with an address it is reached at from here.
-pub fn listeners() -> BTreeMap<pid_t, Vec<(u16, String)>> {
-    let all = all_pids().into_iter().map(|pid| (pid, listening_sockets(pid)));
-    all.filter(|(_, sockets)| !sockets.is_empty()).collect()
 }
 
 /// Deterministic choice when several sockets share a port (IPv4 + IPv6, forked workers),
@@ -76,97 +70,6 @@ fn prefer(a: &ListeningPort, b: &ListeningPort) -> bool {
         return a.pid < b.pid;
     }
     a.connect_host < b.connect_host
-}
-
-// `struct socket_fdinfo` from <sys/proc_info.h>. The libc crate does not describe it, and
-// only five of its fields matter here, so they are read at their offsets. The layout is part
-// of the kernel's interface to existing programs; the tests below check it against real
-// sockets on the machine they run on.
-const PROC_PIDFDSOCKETINFO: c_int = 3;
-const SOCKET_FDINFO_SIZE: usize = 792;
-const SOI_KIND: usize = 256; // psi.soi_kind: int
-const INSI_LPORT: usize = 268; // …pri_tcp.tcpsi_ini.insi_lport: int, port in network byte order
-const INSI_VFLAG: usize = 288; // …tcpsi_ini.insi_vflag: u8
-const INSI_LADDR: usize = 312; // …tcpsi_ini.insi_laddr: 16 bytes; an IPv4 address is the last 4
-const TCPSI_STATE: usize = 344; // …pri_tcp.tcpsi_state: int
-const SOCKINFO_TCP: i32 = 2;
-const TSI_S_LISTEN: i32 = 1;
-const INI_IPV4: u8 = 0x1;
-const INI_IPV6: u8 = 0x2;
-
-#[repr(C, align(8))]
-struct SocketInfo([u8; SOCKET_FDINFO_SIZE]);
-
-impl SocketInfo {
-    fn int_at(&self, offset: usize) -> i32 {
-        i32::from_ne_bytes(self.0[offset..offset + 4].try_into().expect("four bytes"))
-    }
-}
-
-fn listening_sockets(pid: pid_t) -> Vec<(u16, String)> {
-    let stride = size_of::<libc::proc_fdinfo>();
-    // SAFETY: a null buffer of size 0 asks only for the size needed.
-    let needed = unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDLISTFDS, 0, std::ptr::null_mut(), 0) };
-    if needed <= 0 {
-        return Vec::new();
-    }
-    let mut fds = vec![
-        libc::proc_fdinfo {
-            proc_fd: 0,
-            proc_fdtype: 0
-        };
-        needed as usize / stride + 8
-    ];
-    let bytes = (fds.len() * stride) as c_int;
-    // SAFETY: the buffer is valid for `bytes` bytes.
-    let used = unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDLISTFDS, 0, fds.as_mut_ptr().cast(), bytes) };
-    if used <= 0 {
-        return Vec::new();
-    }
-    fds.truncate(used as usize / stride);
-
-    let mut result = Vec::new();
-    for fd in fds
-        .iter()
-        .filter(|fd| fd.proc_fdtype == libc::PROX_FDTYPE_SOCKET as u32)
-    {
-        let mut info = SocketInfo([0; SOCKET_FDINFO_SIZE]);
-        let size = SOCKET_FDINFO_SIZE as c_int;
-        // SAFETY: `info` is writable, aligned, and exactly `size` bytes long.
-        let written = unsafe {
-            libc::proc_pidfdinfo(
-                pid,
-                fd.proc_fd,
-                PROC_PIDFDSOCKETINFO,
-                (&raw mut info).cast::<c_void>(),
-                size,
-            )
-        };
-        if written != size || info.int_at(SOI_KIND) != SOCKINFO_TCP || info.int_at(TCPSI_STATE) != TSI_S_LISTEN {
-            continue;
-        }
-        let port = u16::from_be_bytes([info.0[INSI_LPORT], info.0[INSI_LPORT + 1]]);
-        if port == 0 {
-            continue;
-        }
-        let flags = info.0[INSI_VFLAG];
-        let address: [u8; 16] = info.0[INSI_LADDR..INSI_LADDR + 16].try_into().expect("sixteen bytes");
-        // Wildcard listeners are reachable on loopback; others only at the address they bound.
-        let connect_host = if flags & INI_IPV4 != 0 && flags & INI_IPV6 == 0 {
-            let v4: [u8; 4] = address[12..].try_into().expect("four bytes");
-            if v4 == [0; 4] {
-                "127.0.0.1".to_string()
-            } else {
-                Ipv4Addr::from(v4).to_string()
-            }
-        } else if address == [0; 16] {
-            "::1".to_string()
-        } else {
-            Ipv6Addr::from(address).to_string()
-        };
-        result.push((port, connect_host));
-    }
-    result
 }
 
 pub fn working_directory(pid: pid_t) -> Option<String> {
@@ -258,10 +161,8 @@ mod tests {
     }
 
     #[test]
-    fn the_structure_sizes_match_the_system_headers() {
-        // Values printed by a C program using <sys/proc_info.h> on macOS 27 (arm64).
-        assert_eq!(size_of::<SocketInfo>(), 792);
+    fn the_structure_size_matches_the_system_header() {
+        // The value printed by a C program using <sys/proc_info.h> on macOS 27 (arm64).
         assert_eq!(size_of::<libc::proc_vnodepathinfo>(), 2352);
-        assert_eq!(size_of::<libc::proc_fdinfo>(), 8);
     }
 }

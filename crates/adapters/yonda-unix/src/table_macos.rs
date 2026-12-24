@@ -11,8 +11,9 @@ use libc::{c_int, pid_t};
 use yonda_host::ports::tree::{agent_of, is_typed_into};
 use yonda_host::ports::{Conversation, Process, Processes};
 
-use crate::ports_macos::{listeners, working_directory};
-use crate::processes_macos::{Executable, all_pids, ancestors, executable, information, process_name, started_exactly};
+use crate::listeners_macos::{Listeners, Listening, own_processes};
+use crate::ports_macos::working_directory;
+use crate::processes_macos::{Executable, ancestors, executable, information, process_name, started_exactly};
 
 /// Every process, with what does not change about one remembered from one look to the next.
 #[derive(Default)]
@@ -43,17 +44,12 @@ const PROC_FLAG_EXEC: u32 = 0x4000; // <sys/proc_info.h>
 const ARG_MAX: usize = 1024 * 1024; // <sys/syslimits.h>
 
 impl Table {
-    /// `listeners` are those of the same moment.
-    pub fn all(&mut self, listeners: &BTreeMap<pid_t, Vec<(u16, String)>>) -> Vec<Process> {
-        // SAFETY: takes nothing and returns a number.
-        let user = unsafe { libc::getuid() };
+    /// `processes` are this user's, and `listeners` what they listen on at the same moment.
+    pub fn all(&mut self, processes: &BTreeMap<pid_t, libc::proc_bsdinfo>, listeners: &Listening) -> Vec<Process> {
         let mut before = std::mem::take(&mut self.known);
         let mut all = Vec::new();
-        for pid in all_pids() {
-            let Some(info) = information(pid).filter(|info| info.pbi_uid == user) else {
-                continue;
-            };
-            let started = started_exactly(&info);
+        for (&pid, info) in processes {
+            let started = started_exactly(info);
             let run = (started, info.pbi_flags & PROC_FLAG_EXEC != 0, info.pbi_comm.to_vec());
             let known = match before.remove(&pid).filter(|known| known.run == run) {
                 Some(known) => known,
@@ -195,12 +191,22 @@ fn is_in_an_app(program: &Path) -> bool {
 
 /// The processes of this machine.
 #[derive(Default)]
-pub struct SystemProcesses(Mutex<Table>);
+pub struct SystemProcesses(Mutex<(Listeners, Table)>);
+
+impl SystemProcesses {
+    /// What [`Processes::all`] says, but for what each listens on, which is not looked at.
+    pub fn without_ports(&self) -> Vec<Process> {
+        let mut known = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        known.1.all(&own_processes(), &Listening::new())
+    }
+}
 
 impl Processes for SystemProcesses {
     fn all(&self) -> Vec<Process> {
-        let mut table = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        table.all(&listeners())
+        let mut known = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let (listeners, table) = &mut *known;
+        let (processes, listening) = listeners.all();
+        table.all(&processes, &listening)
     }
 
     fn is_served(&self, port: u16) -> bool {

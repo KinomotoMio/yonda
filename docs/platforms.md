@@ -60,7 +60,7 @@ the same window provider and Rust server. The app manages them through
 |---|---|---|---|---|
 | Client connection | System SSH via `yonda-unix` | Unix adapter available, unverified | No adapter | No client integration |
 | Direct transport | QUIC via `yonda-direct` | Unverified | Unverified | iOS device and simulator builds only. Android unverified. |
-| Discover host ports, stop a server | libproc | Missing | Missing | Outside the proposed viewer scope |
+| Discover host ports, stop a server | The kernel's network statistics, libproc | Missing | Missing | Outside the proposed viewer scope |
 | Call a person and take the answer | CLI and full app, on one machine | CLI builds, unverified | Missing | Missing |
 | Capture and control | ScreenCaptureKit and Accessibility | Missing | Missing | Outside the proposed viewer scope |
 | Decode and display | VideoToolbox and AppKit | Missing | Missing | Missing |

@@ -40,6 +40,8 @@ pub mod doctor;
 pub mod drop;
 mod inherited;
 pub mod limited;
+#[cfg(target_os = "macos")]
+mod listeners_macos;
 pub mod marks;
 pub mod microphone;
 pub mod notices;
