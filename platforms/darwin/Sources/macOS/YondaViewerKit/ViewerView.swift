@@ -65,6 +65,8 @@ public struct ViewerView<Accessory: View>: View {
                     session.refresh()
                 }
             }
+            // The person followed something here, in place of what they left open.
+            .onChange(of: session.seeks) { shownHere = nil }
             // The connection stays: an agent there may call at any time.
             .onDisappear(perform: session.closeWindow)
     }

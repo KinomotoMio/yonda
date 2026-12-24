@@ -150,3 +150,4 @@
 "Connect to a Mac to see what is running there." = "连上一台 Mac，看看那边在跑什么。";
 "Connect to Another Mac" = "连接另一台 Mac";
 "name or user@address, as for ssh" = "名字或用户@地址，和 ssh 一样填";
+"%@ has no window on %@ that can be shown." = "%2$@ 上没有能打开的 %1$@ 窗口。";

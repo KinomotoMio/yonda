@@ -60,21 +60,13 @@ private struct WindowIcon: View {
     let window: WindowInfo
 
     var body: some View {
-        if window.kind == .window, let picture = Self.icon(of: window.app) {
+        if window.kind == .window, let picture = Applications.icon(of: Applications.installed(window.app)) {
             Image(nsImage: picture).resizable()
         } else {
             Image(systemName: window.kind == .display ? "display" : "macwindow")
                 .font(.system(size: 20))
                 .foregroundStyle(.secondary)
         }
-    }
-
-    /// The app's icon if this Mac has the app too.
-    private static func icon(of app: String) -> NSImage? {
-        guard !app.contains("/") else { return nil }
-        let places = ["/Applications", "/System/Applications", "/System/Applications/Utilities", "/System/Library/CoreServices"]
-        let found = places.map { "\($0)/\(app).app" }.first(where: FileManager.default.fileExists(atPath:))
-        return found.map(NSWorkspace.shared.icon(forFile:))
     }
 }
 

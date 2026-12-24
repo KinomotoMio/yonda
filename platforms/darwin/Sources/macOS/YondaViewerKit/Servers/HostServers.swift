@@ -24,6 +24,12 @@ public final class HostServers {
     @ObservationIgnored var onConnected: (() -> Void)?
     /// Told what agents on the host ask, whenever that changes.
     @ObservationIgnored var onCalls: (([HostCall]) -> Void)?
+    /// Told which agents on the host stopped or wait in their conversations, whenever that
+    /// changes. All of them each time.
+    @ObservationIgnored var onNotices: (([Notice]) -> Void)?
+    @ObservationIgnored private var notices: [Notice] = [] {
+        didSet { if notices != oldValue { onNotices?(notices) } }
+    }
     @ObservationIgnored private var calls: [HostCall] = [] {
         didSet { if calls != oldValue { onCalls?(calls) } }
     }
@@ -71,6 +77,7 @@ public final class HostServers {
         hostname = nil
         running = nil
         calls = []
+        notices = []
         guard let mirror else { return }
         self.mirror = nil
         if andWait { work.sync { mirror.stop() } } else { work.async { mirror.stop() } }
@@ -84,6 +91,14 @@ public final class HostServers {
         try await Task.detached { try mirror.answer(number: number, answer: answer, picture: picture) }.value
     }
 
+    /// The person says not now to an agent on the host.
+    func putOff(_ number: UInt32, for seconds: UInt64) async throws {
+        guard let mirror, state == .connected else {
+            throw YondaError.Failed(message: String(localized: "The other Mac cannot be reached right now."))
+        }
+        try await Task.detached { try mirror.putOff(number: number, seconds: seconds) }.value
+    }
+
     fileprivate func connected(hostname: String?) {
         self.hostname = hostname
         state = .connected
@@ -93,6 +108,9 @@ public final class HostServers {
     fileprivate func serving(_ servers: [DevServer]) { running = servers }
 
     fileprivate func calling(_ calls: [HostCall]) { self.calls = calls }
+
+    /// They stand while the connection is interrupted: a moment without a network is no news.
+    fileprivate func noticing(_ notices: [Notice]) { self.notices = notices }
 
     fileprivate func interrupted() {
         state = .connecting
@@ -108,6 +126,7 @@ public final class HostServers {
         observer = nil
         running = nil
         calls = []
+        notices = []
         state = problem.map(State.failed) ?? .off
     }
 
@@ -125,8 +144,7 @@ public final class HostServers {
         func connected(hostname: String?) { onMain { $0.connected(hostname: hostname) } }
         func serving(servers: [DevServer]) { onMain { $0.serving(servers) } }
         func calling(calls: [HostCall]) { onMain { $0.calling(calls) } }
-        /// Not shown yet.
-        func noticing(notices: [Notice]) {}
+        func noticing(notices: [Notice]) { onMain { $0.noticing(notices) } }
         func interrupted() { onMain { $0.interrupted() } }
         func ended(problem: String?) { onMain { $0.ended(problem: problem) } }
     }

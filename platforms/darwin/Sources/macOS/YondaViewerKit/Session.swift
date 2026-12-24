@@ -34,6 +34,10 @@ public final class Session {
     public private(set) var shownServer: UInt16?
     /// The window that was shown when the connection was lost.
     @ObservationIgnored private var interrupted: UInt32?
+    /// The window to show as soon as the host says which there are.
+    @ObservationIgnored private var sought: SoughtWindow?
+    /// Goes up when such a window is to be shown, in place of whatever is.
+    private(set) var seeks = 0
     /// Keep the cause of a lost connection separate from its display text.
     public private(set) var connectionFailure: ConnectionFailure?
     /// Something that went wrong while the connection stays usable.
@@ -218,6 +222,7 @@ public final class Session {
             listener.connection = connection
             self.connection = connection
         case .failure(let error):
+            sought = nil
             disconnectWindows()
             problem = message(of: error)
         }
@@ -235,6 +240,7 @@ public final class Session {
     public func disconnect(andWait: Bool = false) {
         if remembersHosts, !andWait { UserDefaults.standard.removeObject(forKey: Self.connectedKey) }
         interrupted = nil
+        sought = nil
         shownServer = nil
         servers.disconnect(andWait: andWait)
         disconnectWindows()
@@ -248,6 +254,7 @@ public final class Session {
     /// The windows' connection has ended. The servers have their own, and stay.
     func disconnected(failure: ConnectionFailure?) {
         interrupted = failure == nil ? nil : selection ?? interrupted
+        sought = nil
         disconnectWindows()
         notice = nil
         connectionFailure = failure
@@ -255,6 +262,16 @@ public final class Session {
 
     func listed(_ windows: [WindowInfo]) {
         self.windows = windows
+        if let sought {
+            self.sought = nil
+            interrupted = nil
+            if let found = sought.among(windows) {
+                open(found.id)
+            } else {
+                problem = String(localized: "\(sought.name) has no window on \(hostLabel) that can be shown.")
+            }
+            return
+        }
         guard let interrupted else { return }
         self.interrupted = nil
         if windows.contains(where: { $0.id == interrupted }) { open(interrupted) }
@@ -281,6 +298,21 @@ public final class Session {
         viewer = next
         problem = nil
         shownServer = nil
+    }
+
+    /// Shows a window of an application there. The windows known here may be those of a while
+    /// ago: nobody asks for them while Yonda is in the background.
+    func seek(_ window: SoughtWindow) {
+        guard phase == .connected else { return }
+        shownServer = nil
+        seeks += 1
+        sought = window
+        if viewer.phase == .idle { retryWindows() } else { refresh() }
+    }
+
+    /// The application whose window there the person is working in.
+    var applicationInHand: String? {
+        video.window?.isKeyWindow == true ? openWindowInfo?.bundle : nil
     }
 
     /// Shows the page of a server. What is on the screen there is not needed meanwhile.
@@ -423,6 +455,23 @@ public final class Session {
         recentHosts = Array(recentHosts.prefix(6))
         UserDefaults.standard.set(recentHosts, forKey: "recentHosts")
         UserDefaults.standard.set(host, forKey: Self.connectedKey)
+    }
+}
+
+/// A window that is known only by its application.
+struct SoughtWindow: Equatable {
+    var name: String
+    var bundle: String?
+    /// The project that is worked on in it, which many a title begins with.
+    var project: String?
+
+    func among(_ windows: [WindowInfo]) -> WindowInfo? {
+        let own = windows.filter { window in
+            guard window.kind == .window else { return false }
+            if let bundle, let of = window.bundle { return of == bundle }
+            return window.app.caseInsensitiveCompare(name) == .orderedSame || window.bundle == name
+        }
+        return own.first { window in project.map { window.title.localizedCaseInsensitiveContains($0) } ?? false } ?? own.first
     }
 }
 
