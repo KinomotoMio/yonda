@@ -108,12 +108,15 @@ struct PageBarTests {
         #expect(page.isDarkAbove == true)
 
         // What the bar does can be done without it.
-        let key = try #require(
-            NSEvent.keyEvent(
-                with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: "[",
-                charactersIgnoringModifiers: "[", isARepeat: false, keyCode: 33))
-        #expect(window.performKeyEquivalent(with: key))
+        func press(_ key: String, _ code: UInt16) throws -> Bool {
+            window.performKeyEquivalent(with: try #require(
+                NSEvent.keyEvent(
+                    with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: key,
+                    charactersIgnoringModifiers: key, isARepeat: false, keyCode: code)))
+        }
+        #expect(try press("[", 33))
         #expect(left == 1)
+        #expect(try press("r", 15), "it is loaded again")
 
         window.delegate = window
         glass[0].performClick(nil)
@@ -129,7 +132,7 @@ struct PageBarTests {
         let back = try #require(window.titlebarAccessoryViewControllers.first?.view.subviews.first)
         #expect(back.convert(back.bounds, to: nil).minX > own[2].convert(own[2].bounds, to: nil).maxX, "not over the window's buttons")
         #expect(window.titleVisibility == .visible && own.map(\.isHidden) == [false, false, false])
-        #expect(window.performKeyEquivalent(with: key))
+        #expect(try press("[", 33))
         #expect(left == 2, "once, though it is in two places")
         say(NSWindow.willExitFullScreenNotification)
         say(NSWindow.didExitFullScreenNotification)

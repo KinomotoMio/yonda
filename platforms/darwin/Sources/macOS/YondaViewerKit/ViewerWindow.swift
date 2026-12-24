@@ -99,9 +99,6 @@ struct ViewerCommands: Commands {
 
     var body: some Commands {
         CommandMenu("Connection") {
-            Button("Refresh Windows", action: session.refresh)
-                .keyboardShortcut("r")
-                .disabled(session.phase != .connected)
             Button("Stop Viewing Window") { if let window { session.stopViewing(window) } }
                 .disabled(window.map { $0.subject == nil && $0.openWindow == nil && !$0.isLost } ?? true)
             Toggle("Keep Stream Statistics in the Toolbar", isOn: $showStats)
