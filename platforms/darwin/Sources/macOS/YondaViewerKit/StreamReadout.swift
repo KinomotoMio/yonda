@@ -70,7 +70,7 @@ struct StreamReadout: View {
                     .opacity(open ? 1 : 0)
                 Image(systemName: troubled ? "exclamationmark.triangle.fill" : "info.circle")
                     .font(.system(size: 15))
-                    .foregroundStyle(troubled ? AnyShapeStyle(.yellow) : AnyShapeStyle(.primary))
+                    .foregroundStyle(troubled ? .secondary : .primary)
                     .contentTransition(.symbolEffect(.replace))
                     .animation(.snappy, value: troubled)
                     .frame(width: Self.side, height: Self.side)

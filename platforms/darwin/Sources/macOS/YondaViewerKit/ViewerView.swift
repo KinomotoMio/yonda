@@ -209,7 +209,7 @@ private struct ProblemBanner: View {
     var body: some View {
         HStack(spacing: 8) {
             Image(systemName: "exclamationmark.triangle.fill")
-                .foregroundStyle(.yellow)
+                .foregroundStyle(.secondary)
             Text(text)
                 .lineLimit(3)
                 .textSelection(.enabled)

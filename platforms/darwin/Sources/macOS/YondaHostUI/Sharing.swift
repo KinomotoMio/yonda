@@ -71,7 +71,7 @@ private struct PermissionRow: View {
         LabeledContent {
             if granted {
                 Label("Allowed", systemImage: "checkmark.circle.fill")
-                    .foregroundStyle(.green)
+                    .foregroundStyle(.secondary)
             } else {
                 Button("Allow…", action: request)
             }
