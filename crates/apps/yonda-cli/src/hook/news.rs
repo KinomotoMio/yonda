@@ -7,7 +7,6 @@ use yonda_protocol::notice::NoticeAbout;
 /// The tool of Claude Code that asks the person something.
 const ASKS: &str = "AskUserQuestion";
 
-/// A command can be long, and is recognised by how it begins.
 const LONGEST_DETAIL: usize = 200;
 
 /// What to tell of a conversation.
@@ -66,16 +65,38 @@ fn asks(input: &Value) -> What {
     }
 }
 
-/// What a tool is to do, in the agent's words before its own terms.
+/// What a tool is to do, in the agent's words or by what it is about. A notice is kept, sent to
+/// another machine and shown on a locked screen, and a command or an address may have a key in
+/// it: of those only the program and the site are told. All of it is where the agent asks.
 fn detail(input: &Value) -> Option<String> {
-    let detail = ["description", "command", "file_path", "url"]
-        .iter()
-        .find_map(|name| text(&input[name]))?;
+    let detail = text(&input["description"])
+        .or_else(|| program(input["command"].as_str()?))
+        .or_else(|| text(&input["file_path"]))
+        .or_else(|| site(input["url"].as_str()?))?;
     let line = detail.split_whitespace().collect::<Vec<_>>().join(" ");
     Some(match line.char_indices().nth(LONGEST_DETAIL) {
         None => line,
         Some((end, _)) => format!("{}…", &line[..end]),
     })
+}
+
+/// The program a command runs, if that is plain to see: the first after going to a directory.
+fn program(command: &str) -> Option<String> {
+    let mut names = command.split("&&").map(|part| {
+        let word = part.split_whitespace().next()?;
+        let is_plain = |character: char| character.is_ascii_alphanumeric() || "/._+-".contains(character);
+        // Quotes, a variable or something set for the program: whatever it is, it is not told.
+        word.chars().all(is_plain).then(|| word.rsplit('/').next())?
+    });
+    let name = names.find(|name| *name != Some("cd"))??;
+    (!name.is_empty()).then(|| name.to_string())
+}
+
+/// The machine an address leads to, without a name or a password for it.
+fn site(address: &str) -> Option<String> {
+    let (_, rest) = address.split_once("://")?;
+    let place = rest.split(['/', '?', '#', '\\']).next()?;
+    text(&place.rsplit('@').next()?.into())
 }
 
 /// What people know the agent as. `variable` is what its hook was given.
@@ -134,14 +155,40 @@ mod tests {
             of(json!({ "command": "rm -r build", "description": "Remove the build" })),
             "Bash: Remove the build"
         );
-        assert_eq!(of(json!({ "command": "rm -r\n  build" })), "Bash: rm -r build");
+        assert_eq!(of(json!({ "file_path": "/shop/a\n  b" })), "Bash: /shop/a b");
         assert_eq!(of(json!({})), "Bash");
-        assert!(of(json!({ "command": "x".repeat(999) })).ends_with('…'));
+        assert!(of(json!({ "description": "x".repeat(999) })).ends_with('…'));
         // Used without asking, it is no news.
         assert_eq!(
             waits(&json!({ "hook_event_name": "PreToolUse", "tool_name": "Bash" })),
             None
         );
+    }
+
+    #[test]
+    fn a_key_in_a_command_or_an_address_goes_nowhere() {
+        for (command, told) in [
+            (
+                "curl -H \"Authorization: Bearer secret\" https://a.example",
+                Some("curl"),
+            ),
+            ("cd /shop && /usr/bin/git push", Some("git")),
+            ("cd /shop", None),
+            ("TOKEN=secret ./deploy", None),
+            ("TOKEN=\"a secret\" ./deploy", None),
+            ("\"a secret\"", None),
+            ("$(echo secret)", None),
+            (" ", None),
+        ] {
+            assert_eq!(program(command).as_deref(), told, "{command}");
+        }
+        for (address, told) in [
+            ("https://ann:secret@a.example:80/x?key=secret", Some("a.example:80")),
+            ("https://a.example?key=secret", Some("a.example")),
+            ("secret", None),
+        ] {
+            assert_eq!(site(address).as_deref(), told, "{address}");
+        }
     }
 
     #[test]
