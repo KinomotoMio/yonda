@@ -8,6 +8,10 @@
 //! seconds, then scrolled for one and a half, over and over. What a pacer learnt while there
 //! was little to send then decides how the scrolling looks.
 //!
+//! With `windows` before the seconds, several windows are open at once over one path, each a
+//! stream of its own as in the viewer. One is worked in. The others move all the time too, or
+//! stand still. `/ssh` in the place of the transport carries them all in one SSH connection.
+//!
 //! The host's session, the direct connection and the client are the real ones. Between
 //! them is a path made up here: it holds packets up, loses some, lets only so many through
 //! and at times stands still. What it loses is drawn from a fixed sequence, so every
@@ -22,11 +26,11 @@
 #![cfg(unix)]
 
 use std::collections::{HashMap, VecDeque};
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::net::{Ipv6Addr, SocketAddr, UdpSocket};
 use std::os::unix::net::UnixStream;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Barrier, Condvar, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use yonda_client::window::{ConnectionFailure, Connector, Shortcut, WindowClient, WindowObserver};
@@ -136,6 +140,22 @@ const PATHS: [Path; 6] = [
     },
 ];
 
+/// What several windows are tried on: narrow, and wide enough for one.
+const SHARED: [Path; 2] = [narrow("3 Mbit/s, 40 ms", 3e6), narrow("20 Mbit/s, 40 ms", 20e6)];
+
+const fn narrow(name: &'static str, bits_per_second: f64) -> Path {
+    Path {
+        name,
+        delay: ms(20),
+        jitter: ms(4),
+        loss: 0.001,
+        run: 1.5,
+        bits_per_second,
+        queue: ms(300),
+        stands_still: None,
+    }
+}
+
 /// The same sequence of chances for every strategy (xorshift64*).
 struct Chance(u64);
 
@@ -194,6 +214,58 @@ impl Way {
     }
 }
 
+impl Way {
+    /// When something arrives that is sent again until it does, as over TCP. Each time takes
+    /// there and back once more.
+    fn whole(&mut self, bytes: usize) -> Instant {
+        let mut again = Duration::ZERO;
+        // By the packet, as they are lost.
+        let packets = bytes.div_ceil(1200);
+        for packet in 0..packets {
+            let size = if packet + 1 == packets {
+                bytes - packet * 1200
+            } else {
+                1200
+            };
+            if self.chance.next() < self.path.loss {
+                again = self.path.delay * 2;
+            }
+            self.free =
+                self.free.max(Instant::now()) + Duration::from_secs_f64(size as f64 * 8.0 / self.path.bits_per_second);
+        }
+        let held_up = self.path.jitter.mul_f64(self.chance.next());
+        self.last = self.last.max(self.free + self.path.delay + held_up + again);
+        self.last
+    }
+}
+
+/// Both directions of a path, which all that goes over it shares.
+#[derive(Clone)]
+struct Road {
+    out: Arc<Mutex<Way>>,
+    back: Arc<Mutex<Way>>,
+}
+
+impl Road {
+    fn new(path: Path, turn: u64) -> Self {
+        let now = Instant::now();
+        let way = |seed| {
+            Arc::new(Mutex::new(Way {
+                path,
+                chance: Chance(seed ^ (turn + 1).wrapping_mul(0x5851_F42D_4C95_7F2D)),
+                losing: false,
+                free: now,
+                began: now,
+                last: now,
+            }))
+        };
+        Road {
+            out: way(0x9E37_79B9),
+            back: way(0x7F4A_7C15),
+        }
+    }
+}
+
 type Line = Arc<(Mutex<VecDeque<(Instant, Vec<u8>)>>, Condvar)>;
 
 /// Carries packets from one socket to another over one direction of a path.
@@ -201,7 +273,7 @@ fn carry(
     from: UdpSocket,
     to: UdpSocket,
     target: impl Fn() -> Option<SocketAddr> + Send + 'static,
-    mut way: Way,
+    way: Arc<Mutex<Way>>,
     sees: impl Fn(SocketAddr, usize) + Send + 'static,
     over: Arc<AtomicBool>,
 ) {
@@ -215,7 +287,8 @@ fn carry(
                 continue;
             };
             sees(sender, bytes);
-            if let Some(at) = way.arrival(bytes) {
+            let arrival = way.lock().unwrap().arrival(bytes);
+            if let Some(at) = arrival {
                 filling.0.lock().unwrap().push_back((at, buffer[..bytes].to_vec()));
                 filling.1.notify_one();
             }
@@ -240,29 +313,20 @@ fn carry(
     });
 }
 
-/// A port that leads to the host's over `path`, and how many bytes the host sent into it.
-fn lay(path: Path, host: u16, turn: u64, over: &Arc<AtomicBool>) -> (u16, Arc<AtomicU64>) {
+/// A port that leads to the host's over `road`, and how many bytes the host sent into it.
+fn lay(road: &Road, host: u16, over: &Arc<AtomicBool>) -> (u16, Arc<AtomicU64>) {
     let bind = || UdpSocket::bind((Ipv6Addr::LOCALHOST, 0)).unwrap();
     let (near, far) = (bind(), bind());
     let port = near.local_addr().unwrap().port();
     let client: Arc<Mutex<Option<SocketAddr>>> = Arc::default();
     let sent = Arc::new(AtomicU64::new(0));
-    let now = Instant::now();
-    let way = |seed| Way {
-        path,
-        chance: Chance(seed ^ (turn + 1).wrapping_mul(0x5851_F42D_4C95_7F2D)),
-        losing: false,
-        free: now,
-        began: now,
-        last: now,
-    };
     let (seen, known, counted) = (Arc::clone(&client), client, Arc::clone(&sent));
     let host = SocketAddr::from((Ipv6Addr::LOCALHOST, host));
     carry(
         near.try_clone().unwrap(),
         far.try_clone().unwrap(),
         move || Some(host),
-        way(0x9E37_79B9),
+        Arc::clone(&road.out),
         move |sender, _| *seen.lock().unwrap() = Some(sender),
         Arc::clone(over),
     );
@@ -270,13 +334,118 @@ fn lay(path: Path, host: u16, turn: u64, over: &Arc<AtomicBool>) -> (u16, Arc<At
         far,
         near,
         move || *known.lock().unwrap(),
-        way(0x7F4A_7C15),
+        Arc::clone(&road.back),
         move |_, bytes| {
             counted.fetch_add(bytes as u64, Ordering::SeqCst);
         },
         Arc::clone(over),
     );
     (port, sent)
+}
+
+/// One SSH connection that every window has a channel in. What it carries arrives whole and in
+/// order, so a loss is only a wait. As OpenSSH does, it takes up to 2 MB of a channel before that
+/// is held up, gives each channel its turn, and hands to the system as much as that takes.
+struct Ssh {
+    out: Pipe,
+    back: Pipe,
+}
+
+struct Pipe {
+    channels: Mutex<Vec<VecDeque<u8>>>,
+    changed: Condvar,
+    ends: Mutex<Vec<UnixStream>>,
+    sent: Vec<Arc<AtomicU64>>,
+}
+
+impl Ssh {
+    const CHANNEL: usize = 2 << 20;
+    const PIECE: usize = 32 << 10;
+    /// What macOS takes for a connection at first.
+    const SYSTEM: f64 = 128.0 * 1024.0;
+
+    /// `ends`: for each window the host's and the client's end of its channel.
+    fn over(road: &Road, ends: &[(UnixStream, UnixStream)], over: &Arc<AtomicBool>) -> Arc<Ssh> {
+        let pipe = |ends: Vec<UnixStream>| Pipe {
+            channels: Mutex::new(vec![VecDeque::new(); ends.len()]),
+            changed: Condvar::new(),
+            sent: ends.iter().map(|_| Arc::default()).collect(),
+            ends: Mutex::new(ends),
+        };
+        let end = |end: &UnixStream| end.try_clone().unwrap();
+        let ssh = Arc::new(Ssh {
+            out: pipe(ends.iter().map(|(host, _)| end(host)).collect()),
+            back: pipe(ends.iter().map(|(_, client)| end(client)).collect()),
+        });
+        for (index, (host, client)) in ends.iter().enumerate() {
+            for (mut from, is_out) in [(end(client), true), (end(host), false)] {
+                let ssh = Arc::clone(&ssh);
+                std::thread::spawn(move || {
+                    let pipe = if is_out { &ssh.out } else { &ssh.back };
+                    let mut buffer = vec![0u8; Self::PIECE];
+                    while let Ok(bytes @ 1..) = from.read(&mut buffer) {
+                        let channels = pipe.channels.lock().unwrap();
+                        let mut channels = (pipe.changed)
+                            .wait_while(channels, |channels| channels[index].len() >= Self::CHANNEL)
+                            .unwrap();
+                        channels[index].extend(&buffer[..bytes]);
+                        pipe.changed.notify_all();
+                    }
+                });
+            }
+        }
+        for (is_out, way) in [(true, Arc::clone(&road.out)), (false, Arc::clone(&road.back))] {
+            let (ssh, over) = (Arc::clone(&ssh), Arc::clone(over));
+            std::thread::spawn(move || (if is_out { &ssh.out } else { &ssh.back }).pump(&way, over));
+        }
+        ssh
+    }
+}
+
+impl Pipe {
+    fn pump(&self, way: &Mutex<Way>, over: Arc<AtomicBool>) {
+        type Arriving = (Instant, usize, Vec<u8>);
+        let (hand, taken) = std::sync::mpsc::channel::<Arriving>();
+        let mut ends: Vec<UnixStream> = std::mem::take(&mut *self.ends.lock().unwrap());
+        std::thread::spawn(move || {
+            for (at, channel, piece) in taken {
+                std::thread::sleep(at.saturating_duration_since(Instant::now()));
+                let _ = ends[channel].write_all(&piece);
+            }
+        });
+        let mut turn = 0;
+        while !over.load(Ordering::SeqCst) {
+            let waiting = self.channels.lock().unwrap();
+            let (mut waiting, _) = (self.changed)
+                .wait_timeout_while(waiting, ms(200), |channels| channels.iter().all(VecDeque::is_empty))
+                .unwrap();
+            let count = waiting.len();
+            let Some(channel) = (1..=count)
+                .map(|step| (turn + step) % count)
+                .find(|channel| !waiting[*channel].is_empty())
+            else {
+                continue;
+            };
+            turn = channel;
+            let bytes = waiting[channel].len().min(Ssh::PIECE);
+            let piece: Vec<u8> = waiting[channel].drain(..bytes).collect();
+            self.changed.notify_all();
+            drop(waiting);
+            self.sent[channel].fetch_add(bytes as u64, Ordering::SeqCst);
+            let (at, full_until) = {
+                let mut way = way.lock().unwrap();
+                let at = way.whole(bytes);
+                (
+                    at,
+                    way.free - Duration::from_secs_f64(Ssh::SYSTEM * 8.0 / way.path.bits_per_second),
+                )
+            };
+            if hand.send((at, channel, piece)).is_err() {
+                return;
+            }
+            std::thread::sleep(full_until.saturating_duration_since(Instant::now()));
+        }
+    }
 }
 
 fn now_us() -> u64 {
@@ -297,11 +466,21 @@ struct Encoder {
 /// What a frame of a moving screen is filled with, to be told apart when it is shown.
 const MOVES: u8 = 0xA5;
 
-/// Something moves on the screen all the time, as while scrolling, or with rests between.
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Scene {
+    /// Something moves all the time, as while scrolling.
+    #[default]
+    Moves,
+    /// The same with rests between.
+    Rests,
+    /// Only a cursor blinks.
+    Still,
+}
+
 #[derive(Default)]
 struct Screen {
     encoders: Mutex<HashMap<u64, Arc<Encoder>>>,
-    rests: bool,
+    scene: Scene,
 }
 
 impl Screen {
@@ -327,7 +506,8 @@ impl WindowProvider for Screen {
     fn start(&self, capture: u64, _: u32, _: CaptureOptions, sink: Arc<dyn FrameSink>) -> Result<Picture, String> {
         let encoder = self.of(capture);
         encoder.keyframe_wanted.store(true, Ordering::SeqCst);
-        let rests = self.rests;
+        let scene = self.scene;
+        let rests = scene != Scene::Moves;
         std::thread::spawn(move || {
             let began = Instant::now();
             let pixels = f64::from(PIXELS.0) * f64::from(PIXELS.1);
@@ -349,7 +529,11 @@ impl WindowProvider for Screen {
                 let mends = mend && encoder.can_build.load(Ordering::SeqCst);
                 let keyframe = encoder.keyframe_wanted.swap(false, Ordering::SeqCst) || (mend && !mends);
                 let into = began.elapsed().as_nanos() % (RESTS.0 + RESTS.1).as_nanos();
-                let moves = !rests || into >= RESTS.0.as_nanos();
+                let moves = match scene {
+                    Scene::Moves => true,
+                    Scene::Rests => into >= RESTS.0.as_nanos(),
+                    Scene::Still => false,
+                };
                 let even = f64::from(bitrate) / f64::from(rate);
                 let bits = if keyframe {
                     (even * 6.0).min(if rests { WORTH.1 * pixels } else { f64::MAX })
@@ -483,20 +667,60 @@ struct Outcome {
     sharp: f64,
 }
 
-fn run(path: Path, strategy: &str, rests: bool, turn: u64, lasts: Duration) -> Outcome {
+/// A turn of several windows over one path. The first is the one worked in, and its outcome
+/// comes first.
+fn run_all(path: Path, strategy: &str, scenes: &[Scene], turn: u64, lasts: Duration) -> Vec<Outcome> {
+    let road = Road::new(path, turn);
+    let over = Arc::new(AtomicBool::new(false));
+    let pairs = || UnixStream::pair().unwrap();
+    // The host's end, the far and near ends of what is between, and the client's.
+    let ends: Vec<_> = scenes.iter().map(|_| (pairs(), pairs())).collect();
+    let ssh = strategy.ends_with("/ssh").then(|| {
+        let ends: Vec<_> = (ends.iter())
+            .map(|(host, client)| (client.0.try_clone().unwrap(), host.1.try_clone().unwrap()))
+            .collect();
+        Ssh::over(&road, &ends, &over)
+    });
+    let ready = Barrier::new(scenes.len());
+    let outcomes = std::thread::scope(|scope| {
+        let windows: Vec<_> = (scenes.iter().zip(ends).enumerate())
+            .map(|(index, (scene, (host, client)))| {
+                let (road, over, ready) = (&road, &over, &ready);
+                let sent = ssh.as_ref().map(|ssh| Arc::clone(&ssh.out.sent[index]));
+                // Without SSH there is nothing between them.
+                let (theirs, ours) = if sent.is_some() { (host.0, client.1) } else { host };
+                scope.spawn(move || run(road, strategy, *scene, (theirs, ours), sent, lasts, over, ready))
+            })
+            .collect();
+        windows.into_iter().map(|window| window.join().unwrap()).collect()
+    });
+    over.store(true, Ordering::SeqCst);
+    outcomes
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run(
+    road: &Road,
+    strategy: &str,
+    scene: Scene,
+    (theirs, ours): (UnixStream, UnixStream),
+    in_ssh: Option<Arc<AtomicU64>>,
+    lasts: Duration,
+    over: &Arc<AtomicBool>,
+    ready: &Barrier,
+) -> Outcome {
     let mut parts = strategy.split('/');
     let (pacing, repair) = (parts.next().unwrap(), parts.next().expect("pacing/repair"));
-    let transport = parts.next();
-    let over = Arc::new(AtomicBool::new(false));
-    let (ours, theirs) = UnixStream::pair().unwrap();
+    let transport = parts.next().filter(|_| in_ssh.is_none());
     let listener = Listener::bind(
         transport.map(|text| Choice::parse(text).unwrap()).as_ref(),
         Arc::new(|note| eprintln!("{note}")),
     )
     .unwrap();
-    let (port, sent) = lay(path, listener.port(), turn, &over);
+    let (port, sent) = lay(road, listener.port(), over);
+    let (is_direct, sent) = (in_ssh.is_none(), in_ssh.unwrap_or(sent));
     let serving = Serving {
-        direct: Some(listener),
+        direct: is_direct.then_some(listener),
         pacing: Chosen::with(
             Some(Choice::parse(pacing).unwrap()),
             Some(Choice::parse(repair).unwrap()),
@@ -506,7 +730,7 @@ fn run(path: Path, strategy: &str, rests: bool, turn: u64, lasts: Duration) -> O
     std::thread::spawn(move || {
         serve(
             Arc::new(Screen {
-                rests,
+                scene,
                 ..Screen::default()
             }),
             theirs.try_clone().unwrap(),
@@ -542,9 +766,10 @@ fn run(path: Path, strategy: &str, rests: bool, turn: u64, lasts: Duration) -> O
         SendingHalf(ours.try_clone().unwrap()),
         viewer.clone(),
         || None,
-        Some(connector),
+        is_direct.then_some(connector),
     );
     *viewer.client.lock().unwrap() = Some(Arc::clone(&client));
+    ready.wait();
     let asked = Instant::now();
     client
         .open(
@@ -561,7 +786,8 @@ fn run(path: Path, strategy: &str, rests: bool, turn: u64, lasts: Duration) -> O
     std::thread::sleep(lasts);
     let (to, after) = (Instant::now(), sent.load(Ordering::SeqCst));
     *viewer.client.lock().unwrap() = None;
-    over.store(true, Ordering::SeqCst);
+    // The others are measured until then too.
+    ready.wait();
     let _ = ours.shutdown(std::net::Shutdown::Both);
 
     let shown = viewer.shown.lock().unwrap();
@@ -591,7 +817,7 @@ fn run(path: Path, strategy: &str, rests: bool, turn: u64, lasts: Duration) -> O
     let moved: Vec<usize> = (shown.iter().filter(|shown| shown.moves))
         .map(|shown| shown.bytes)
         .collect();
-    let share_moving = if rests {
+    let share_moving = if scene == Scene::Rests {
         RESTS.1.as_secs_f64() / (RESTS.0 + RESTS.1).as_secs_f64()
     } else {
         1.0
@@ -615,11 +841,15 @@ fn run(path: Path, strategy: &str, rests: bool, turn: u64, lasts: Duration) -> O
 
 fn main() {
     let mut arguments = std::env::args().skip(1).peekable();
+    let several = arguments.next_if(|text| text == "windows").is_some();
     let rests = arguments.next_if(|text| text == "rests").is_some();
     let seconds = arguments
         .next_if(|text| text.parse::<u64>().is_ok())
         .map_or(30, |text| text.parse().unwrap());
     let mut strategies: Vec<String> = arguments.collect();
+    if several {
+        return share(&strategies, seconds);
+    }
     if strategies.is_empty() {
         strategies = ["steps/keyframe", "steps/ltr", "gcc:probing=1/ltr"]
             .map(String::from)
@@ -631,7 +861,10 @@ fn main() {
         .map(|(path, strategy)| {
             let turns = (0..TURNS).map(|turn| {
                 let strategy = strategy.clone();
-                std::thread::spawn(move || run(path, &strategy, rests, turn, Duration::from_secs(seconds)))
+                let scene = if rests { Scene::Rests } else { Scene::Moves };
+                std::thread::spawn(move || {
+                    run_all(path, &strategy, &[scene], turn, Duration::from_secs(seconds)).remove(0)
+                })
             });
             (path.name, strategy.clone(), turns.collect::<Vec<_>>())
         })
@@ -685,5 +918,71 @@ fn main() {
             ),
             format!("{:.0}/s, {:.3}", outcome.moving, outcome.sharp)
         );
+    }
+}
+
+/// How the window that is worked in does beside others over the same path.
+fn share(strategies: &[String], seconds: u64) {
+    let defaults = [
+        "steps/ltr:spare=0.5/none".to_string(),
+        "steps/ltr:spare=0.5/ssh".to_string(),
+    ];
+    let strategies = if strategies.is_empty() { &defaults } else { strategies };
+    println!("{seconds} s each, the middle of {TURNS} by delay. The window that is worked in, whose picture moves:");
+    for path in SHARED {
+        println!(
+            "\n{}\n  {:44} {:>12} {:>9} {:>7} {:>7} {:>7} {:>9}",
+            path.name, "", "late 50/95%", "of 3", "Mbit/s", "of all", "frames", "still"
+        );
+        for strategy in strategies {
+            for (others, count) in [
+                (Scene::Moves, 1),
+                (Scene::Moves, 2),
+                (Scene::Moves, 3),
+                (Scene::Moves, 4),
+                (Scene::Still, 4),
+            ] {
+                let mut scenes = vec![others; count];
+                scenes[0] = Scene::Moves;
+                let turns: Vec<_> = (0..TURNS)
+                    .map(|turn| {
+                        let (strategy, scenes) = (strategy.clone(), scenes.clone());
+                        std::thread::spawn(move || {
+                            run_all(path, &strategy, &scenes, turn, Duration::from_secs(seconds))
+                        })
+                    })
+                    .collect();
+                let mut turns: Vec<_> = turns.into_iter().map(|turn| turn.join().unwrap()).collect();
+                // One that shows nothing at all is the worst.
+                let late = |window: &Outcome| {
+                    if window.frames > 0.0 {
+                        window.late[0]
+                    } else {
+                        Duration::MAX
+                    }
+                };
+                let said = |window: &Outcome| match late(window) {
+                    Duration::MAX => "none".to_string(),
+                    late => late.as_millis().to_string(),
+                };
+                turns.sort_by_key(|windows| late(&windows[0]));
+                let (middle, all) = (&turns[turns.len() / 2][0], &turns[turns.len() / 2]);
+                let beside = match (count, others) {
+                    (1, _) => "alone".to_string(),
+                    (_, Scene::Still) => format!("beside {} that stand still", count - 1),
+                    _ => format!("beside {} that move", count - 1),
+                };
+                println!(
+                    "  {:44} {:>9} ms {:>9} {:>7.2} {:>7.2} {:>5.1}/s {:>8.1}%",
+                    format!("{strategy}, {beside}"),
+                    format!("{}/{}", said(middle), middle.late[1].as_millis()),
+                    format!("{}-{}", said(&turns[0][0]), said(&turns[turns.len() - 1][0])),
+                    middle.useful,
+                    all.iter().map(|window| window.sent).sum::<f64>(),
+                    middle.frames,
+                    middle.still * 100.0,
+                );
+            }
+        }
     }
 }

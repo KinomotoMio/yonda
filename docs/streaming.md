@@ -509,6 +509,42 @@ Without the limit of 1 Mbit/s the second rule was no good: on that same relay, a
 moving, the picture stood still for 68% of the time, not 13%. Its queue is short, so some
 frames come straight through however much is sent.
 
+### Several windows at once
+
+Each window is a stream of its own, paced as if it were alone. With `windows` before the
+seconds, the [bench](../crates/adapters/yonda-direct/examples/weak_paths.rs) opens several over
+one path, over direct connections that share it or in one SSH connection.
+
+```bash
+cargo run --release -p yonda-direct --example weak_paths windows 20
+```
+
+The window that is worked in, whose picture moves all the time, beside others: 40 ms there and
+back, one packet in a thousand lost, a queue of 300 ms, 20 seconds each, the middle of three
+turns by delay, December 2026. The delay is that of a frame on its way, for half of them and for
+95 in a hundred.
+
+| Beside it | 3 Mbit/s, direct | 3 Mbit/s, SSH | 20 Mbit/s, direct | 20 Mbit/s, SSH |
+|---|---|---|---|---|
+| nothing | 44 / 319 ms, 5 a second, 0.3 Mbit/s | 61 / 1336 ms, 20 a second, 2.1 Mbit/s | 40 / 169 ms, 54 a second, 14.9 Mbit/s | 43 / 156 ms, 58 a second, 17.2 Mbit/s |
+| one that moves | 302 / 322 ms, 5 a second, 0.2 Mbit/s | 148 / 1524 ms, 14 a second, 1.2 Mbit/s | 70 / 322 ms, 8 a second, 1.6 Mbit/s | 69 / 550 ms, 39 a second, 8.8 Mbit/s |
+| three that move | 319 / 323 ms, 1 a second, 0.04 Mbit/s | 215 / 3958 ms, 6 a second, 0.9 Mbit/s | 37 / 200 ms, 29 a second, 3.6 Mbit/s | 41 / 235 ms, 30 a second, 4.1 Mbit/s |
+| three that stand still | 61 / 265 ms, 18 a second, 1.3 Mbit/s | 73 / 147 ms, 23 a second, 2.3 Mbit/s | 41 / 167 ms, 54 a second, 14.8 Mbit/s | 43 / 163 ms, 58 a second, 16.9 Mbit/s |
+
+Windows that stand still cost next to nothing, and one that is covered or minimized here is not
+sent. At 3 Mbit/s one more that moves already more than doubles the delay, and over the direct
+connection one turn in three showed no picture at all, with one other as with three. There the
+streams together sent up to 11.6 Mbit/s into a path of 3, and up to 58 into one of 20: `steps`
+goes by frames that were shown, and learns little where hardly any come through. The turns lie far
+apart. Therefore two windows are open at once and not four, which makes this rarer and does not
+solve it. A pacer that knows of the other streams would.
+
+The same with the app's own test pattern, which always changes, over a real `ssh` whose
+connection was let through at 3 Mbit/s with 40 ms: the time until the host heard that a frame was
+shown was 70 ms in the middle for one window, 0.5 to 1.3 seconds for two, and about 75 ms at a
+third of the frames for four. At 20 Mbit/s it was 55 to 60 ms for one, two and four, each of
+which needs 5 Mbit/s.
+
 ## What to read
 
 For writing a pacer or judging one:
