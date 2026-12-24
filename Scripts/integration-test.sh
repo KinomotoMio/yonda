@@ -295,6 +295,21 @@ if "$REMOTE_BIN" help | grep -q "host attach"; then
   case "$OUT" in *"opened window 2: 2400x1600 test"*) ;; *) die "window was not opened as expected: $OUT" ;; esac
   case "$OUT" in *"received 20 frames"*) ;; *) die "frames did not arrive: $OUT" ;; esac
   case "$OUT" in *"typed [你好 yonda]"*) ;; *) die "typed text did not reach the host: $OUT" ;; esac
+
+  step "window channel: two windows at once, without signing in again"
+  signed_in() { grep -c "Accepted publickey" "$TMP/sshd.log"; }
+  BEFORE="$(signed_in)"
+  TWO=()
+  for WINDOW in 1 2; do
+    "$BIN" window yonda-it "$WINDOW" --frames 60 "${ssh_opts[@]}" > "$TMP/window-$WINDOW.log" 2>&1 &
+    TWO+=($!)
+  done
+  for PID in "${TWO[@]}"; do wait "$PID" || die "one of two windows failed: $(cat "$TMP"/window-?.log)"; done
+  for WINDOW in 1 2; do
+    grep -q "opened window $WINDOW" "$TMP/window-$WINDOW.log" || die "window $WINDOW was not opened beside the other: $(cat "$TMP/window-$WINDOW.log")"
+    grep -q "received 60 frames" "$TMP/window-$WINDOW.log" || die "window $WINDOW was held up by the other: $(cat "$TMP/window-$WINDOW.log")"
+  done
+  [ "$BEFORE" -gt 0 ] && [ "$(signed_in)" = "$BEFORE" ] || die "a window signed in for itself: $BEFORE, then $(signed_in)"
   if OUT="$("$BIN" window yonda-it 9 "${ssh_opts[@]}" 2>&1)"; then die "opening a missing window succeeded"; fi
   case "$OUT" in *"there is no window 9"*) ;; *) die "unexpected message: $OUT" ;; esac
   [ -z "$(relays_left)" ] || { sleep 1; [ -z "$(relays_left)" ]; } || die "a relay was left running on the host"
@@ -335,8 +350,8 @@ if "$REMOTE_BIN" help | grep -q "host attach"; then
     # On the host itself, the host program is asked without ssh in between.
     OUT="$(YONDA_HOME="$TMP/home/.yonda" "$BIN" host report --output "$TMP/record-here.jsonl")" || die "could not fetch a record on the host: $OUT"
     cmp -s "$TMP/record.jsonl" "$TMP/record-here.jsonl" || die "the host handed over another record to itself"
-    if OUT="$("$BIN" report yonda-it --back 2 "${ssh_opts[@]}" 2>&1)"; then die "a record was handed over of a stream there has not been"; fi
-    case "$OUT" in *"no record of a stream 2 before the latest"*) ;; *) die "unexpected message: $OUT" ;; esac
+    if OUT="$("$BIN" report yonda-it --back 4 "${ssh_opts[@]}" 2>&1)"; then die "a record was handed over of a stream there has not been"; fi
+    case "$OUT" in *"no record of a stream 4 before the latest"*) ;; *) die "unexpected message: $OUT" ;; esac
     # Played back to the kind of pacer that made it, a record gives the decisions in it.
     OUT="$("$BIN" replay "$TMP/record.jsonl" --pacing steps)" || die "could not play the record back"
     case "$OUT" in *"It decided the same throughout."*) ;; *) die "the pacer did not decide as it had: $OUT" ;; esac
