@@ -421,12 +421,14 @@ private final class HoldingServer: Sendable {
         let (one, two) = (Self.window(4), Self.window(5, "Notes"))
         let (session, connection, listener) = try await connected([one, two, Self.window(9, "Desktop", kind: .display)])
         let deeds = session.managing
+        var turns = 0
+        session.turnsThere = { turns += 1 }
         deeds.close(one)
         listener.acted(window: 4, what: "close", came: .asks, message: nil)
         await flush(listener)
         #expect(deeds.said?.words == "Editor asks something first." && deeds.said?.offer == .show(one))
         deeds.take(.show(one))
-        #expect(connection.recorded.opened == [4] && session.seeks == 1 && deeds.said == nil)
+        #expect(connection.recorded.opened == [4] && turns == 1 && deeds.said == nil)
         for shown in [UInt32(4), 9] {
             listener.opened(window: shown, width: 64, height: 48, codec: "h264")
             await flush(listener)
@@ -584,7 +586,7 @@ private final class HoldingServer: Sendable {
             contentRect: CGRect(x: -20000, y: -20000, width: 900, height: 560), styleMask: [.titled, .closable, .resizable, .fullSizeContentView],
             backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        window.contentView = NSHostingView(rootView: ViewerView(session: session, calls: nil, here: here) { EmptyView() })
+        window.contentView = NSHostingView(rootView: ViewerView(session: session, shown: Shown(session: session, here: here)) { EmptyView() })
         window.contentView?.layoutSubtreeIfNeeded()
         for deeds in [session.managing, here.managing] {
             deeds.askToStop(Self.server(5173, pid: 7))

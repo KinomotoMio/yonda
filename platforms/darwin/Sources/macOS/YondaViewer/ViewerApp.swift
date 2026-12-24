@@ -20,7 +20,14 @@ enum Launcher {
 
 @MainActor
 final class ViewerDelegate: NSObject, NSApplicationDelegate {
-    let session = Session()
+    let session: Session
+    let shown: Shown
+
+    override init() {
+        session = Session()
+        shown = Shown(session: session)
+        super.init()
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Started as a bare program rather than from an app bundle, it still gets a window.
@@ -40,7 +47,7 @@ struct ViewerApp: App {
     @NSApplicationDelegateAdaptor(ViewerDelegate.self) private var delegate
 
     var body: some Scene {
-        ViewerWindow(id: "main", session: delegate.session)
+        ViewerWindow(id: "main", session: delegate.session, shown: delegate.shown)
 
         Settings {
             ViewingSettings()

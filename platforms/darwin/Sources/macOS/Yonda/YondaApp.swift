@@ -8,10 +8,17 @@ import YondaViewerKit
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    let session = Session()
+    let session: Session
+    let shown: Shown
     let sharing = HostService()
     let calls = Calls()
     private var condition: Condition?
+
+    override init() {
+        session = Session()
+        shown = Shown(session: session)
+        super.init()
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         sharing.restore()
@@ -40,7 +47,7 @@ struct YondaApp: App {
     private let isCalled = Arguments().has("--called")
 
     var body: some Scene {
-        ViewerWindow(id: windowID, session: delegate.session, calls: delegate.calls) {
+        ViewerWindow(id: windowID, session: delegate.session, shown: delegate.shown, calls: delegate.calls) {
             SharingButton(sharing: delegate.sharing)
         }
         .defaultLaunchBehavior(isCalled ? .suppressed : .automatic)

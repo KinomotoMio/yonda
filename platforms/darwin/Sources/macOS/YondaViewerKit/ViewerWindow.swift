@@ -1,24 +1,26 @@
 import SwiftUI
 
 /// Both macOS viewers use one window and command set. The enclosing app
-/// owns the session and can add a control to the toolbar.
+/// owns the session and what is shown, and can add a control to the toolbar.
 package struct ViewerWindow<Accessory: View>: Scene {
     private let id: String
     private let session: Session
+    private let shown: Shown
     private let calls: Calls?
     private let accessory: Accessory
 
     /// `calls` come first in the window of an app that is told of them.
-    package init(id: String, session: Session, calls: Calls? = nil, @ViewBuilder accessory: () -> Accessory = { EmptyView() }) {
+    package init(id: String, session: Session, shown: Shown, calls: Calls? = nil, @ViewBuilder accessory: () -> Accessory = { EmptyView() }) {
         self.id = id
         self.session = session
+        self.shown = shown
         self.calls = calls
         self.accessory = accessory()
     }
 
     package var body: some Scene {
         Window("Yonda", id: id) {
-            ViewerView(session: session, calls: calls) { accessory }
+            ViewerView(session: session, calls: calls, shown: shown) { accessory }
         }
         .defaultSize(width: 1180, height: 760)
         .commands { ViewerCommands(session: session) }

@@ -75,7 +75,7 @@ import YondaSupport
             backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         let host = NSHostingView(
-            rootView: AnyView(ViewerView(session: session, calls: nil, here: ServersHere { [] }, pages: pages) { EmptyView() }))
+            rootView: AnyView(ViewerView(session: session, shown: Shown(session: session, here: ServersHere { [] }, pages: pages)) { EmptyView() }))
         window.contentView = host
         host.layoutSubtreeIfNeeded()
         try await until { pages.page(at: 1).view.window != nil }

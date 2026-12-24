@@ -7,35 +7,27 @@ import YondaCore
 /// What is looked at fills the window, and what is done with it is glass over that: in the
 /// toolbar, or for a page on a bar that withdraws (`PageBar`). See `Look` for what is not the
 /// system's.
-public struct ViewerView<Accessory: View>: View {
+struct ViewerView<Accessory: View>: View {
     @Bindable private var session: Session
     private let calls: Calls?
+    private let shown: Shown
     private let accessory: Accessory
     @AppStorage("showTextBar") private var showTextBar = false
     @AppStorage("showStreamStats") private var showStats = false
-    @State private var pages: ServerPages
-    @State private var pagesHere = ServerPages()
-    @State private var here: ServersHere
-    @State private var stills = Stills()
     @State private var width: CGFloat = 1180
-    /// The page of this Mac's own that is shown.
-    @State private var shownHere: UInt16?
 
     /// `accessory` sits in the toolbar while nothing is shown.
-    public init(session: Session, calls: Calls? = nil, @ViewBuilder accessory: () -> Accessory) {
-        self.init(session: session, calls: calls, here: ServersHere(), accessory: accessory)
-    }
-
-    init(session: Session, calls: Calls?, here: ServersHere, pages: ServerPages? = nil, shownHere: UInt16? = nil, @ViewBuilder accessory: () -> Accessory) {
+    init(session: Session, calls: Calls? = nil, shown: Shown, @ViewBuilder accessory: () -> Accessory) {
         self.session = session
         self.calls = calls
+        self.shown = shown
         self.accessory = accessory()
-        _here = State(initialValue: here)
-        _pages = State(initialValue: pages ?? ServerPages())
-        _shownHere = State(initialValue: shownHere)
     }
 
-    public var body: some View {
+    private var here: ServersHere { shown.here }
+    private var shownHere: UInt16? { shown.pageHere }
+
+    var body: some View {
         content
             .frame(minWidth: isPicture ? 460 : 640, maxWidth: .infinity, minHeight: isPicture ? 260 : 440, maxHeight: .infinity)
             .onGeometryChange(for: CGSize.self) { $0.size } action: {
@@ -56,10 +48,6 @@ public struct ViewerView<Accessory: View>: View {
             }
             .asks(for: session.managing)
             .background { Color.clear.asks(for: here.managing) }
-            .onAppear {
-                Self.pages(pages, of: session.managing)
-                Self.pages(pagesHere, of: here.managing)
-            }
             .animation(.smooth(duration: 0.25), value: isHome)
             .task(id: session.phase) {
                 // Windows come and go on the host; keep the list current while connected.
@@ -68,10 +56,12 @@ public struct ViewerView<Accessory: View>: View {
                     session.refresh()
                 }
             }
-            .onChange(of: shownHere, initial: true) { if shownHere != nil { session.turnedToPageHere() } }
-            // The person followed something here, in place of what they left open.
-            .onChange(of: session.seeks) { shownHere = nil }
-            .onChange(of: calls?.homeVisits) { if !isHome { leave() } }
+            // It may have been asked for while there was no window.
+            .onChange(of: calls?.homeVisits ?? 0, initial: true) { _, visits in
+                guard visits != shown.homeVisits else { return }
+                shown.homeVisits = visits
+                if !isHome { leave() }
+            }
             // The connection stays: an agent there may call at any time.
             .onDisappear {
                 shownPage?.stopRecording()
@@ -83,7 +73,7 @@ public struct ViewerView<Accessory: View>: View {
         if let port = shownHere {
             ServerPage(
                 port: port, server: here.running?.first { $0.port == port }, hostLabel: String(localized: "this Mac"),
-                page: pagesHere.page(at: port), title: title, subtitle: subtitle, notes: SessionNotes(session: session, here: here.managing),
+                page: shown.pagesHere.page(at: port), title: title, subtitle: subtitle, notes: SessionNotes(session: session, here: here.managing),
                 managing: here.managing, leave: leave)
                 .id("here \(port)")
                 .task {
@@ -94,13 +84,13 @@ public struct ViewerView<Accessory: View>: View {
                 }
         } else if let port = session.shownServer {
             ServerPage(
-                port: port, server: shownServer, hostLabel: session.hostLabel, page: pages.page(at: port), title: title,
+                port: port, server: shownServer, hostLabel: session.hostLabel, page: shown.pages.page(at: port), title: title,
                 subtitle: subtitle, notes: SessionNotes(session: session, here: here.managing), managing: session.managing, leave: leave)
                 .id(port)
         } else if isPicture {
             RemotePicture(session: session, showTextBar: showTextBar)
         } else {
-            Home(session: session, calls: calls, here: here, stills: stills) { shownHere = $0 }
+            Home(session: session, calls: calls, here: here, stills: shown.stills, show: shown.show(here:))
                 .transition(.opacity)
         }
     }
@@ -110,22 +100,16 @@ public struct ViewerView<Accessory: View>: View {
     private var isHome: Bool { !isPage && !isPicture }
 
     private var shownPage: LivePage? {
-        shownHere.map(pagesHere.page) ?? session.shownServer.map(pages.page)
-    }
-
-    /// The pages kept here are let go of with this window.
-    private static func pages(_ pages: ServerPages, of managing: Deeds) {
-        managing.letGo = { [weak pages] in await pages?.letGo($0) }
+        shownHere.map(shown.pagesHere.page) ?? session.shownServer.map(shown.pages.page)
     }
 
     /// Back to all that is running, where the page is seen as it was left.
     private func leave() {
         shownPage?.stopRecording()
         if let page = shownPage, let address = shownAddress {
-            Task { await stills.keep(address) { await page.still() } }
+            Task { await shown.stills.keep(address) { await page.still() } }
         }
-        shownHere = nil
-        session.leave()
+        shown.leave()
     }
 
     private var shownAddress: URL? {
@@ -208,12 +192,6 @@ public struct ViewerView<Accessory: View>: View {
                 .help("Disconnect from \(session.hostLabel)")
         }
         .hidden(session.phase != .connected || isPage)
-    }
-}
-
-extension ViewerView where Accessory == EmptyView {
-    public init(session: Session) {
-        self.init(session: session) { EmptyView() }
     }
 }
 

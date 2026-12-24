@@ -36,8 +36,8 @@ public final class Session {
     @ObservationIgnored private var interrupted: UInt32?
     /// The window to show as soon as the host says which there are.
     @ObservationIgnored private var sought: SoughtWindow?
-    /// Goes up when such a window is to be shown, in place of whatever is.
-    private(set) var seeks = 0
+    /// Called when a window there is to be shown in place of whatever is.
+    @ObservationIgnored var turnsThere: () -> Void = {}
     /// Keep the cause of a lost connection separate from its display text.
     public private(set) var connectionFailure: ConnectionFailure?
     /// Something that went wrong while the connection stays usable.
@@ -420,14 +420,14 @@ public final class Session {
     func seek(_ window: SoughtWindow) {
         guard phase == .connected else { return }
         shownServer = nil
-        seeks += 1
+        turnsThere()
         sought = window
         if viewer.phase == .idle { retryWindows() } else { refresh() }
     }
 
     /// Shows a window that something was said about, in place of whatever is shown.
     private func follow(_ window: WindowInfo) {
-        seeks += 1
+        turnsThere()
         open(window.id)
     }
 

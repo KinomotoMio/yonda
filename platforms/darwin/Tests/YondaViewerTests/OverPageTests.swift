@@ -35,8 +35,9 @@ import YondaSupport
             contentRect: CGRect(x: 0, y: 0, width: 900, height: 560), styleMask: [.titled, .closable, .resizable, .fullSizeContentView],
             backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        window.contentView = NSHostingView(
-            rootView: ViewerView(session: session, calls: nil, here: ServersHere { [] }, pages: pages, shownHere: shownHere) { EmptyView() })
+        let shown = Shown(session: session, here: ServersHere { [] }, pages: pages)
+        if let shownHere { shown.show(here: shownHere) }
+        window.contentView = NSHostingView(rootView: ViewerView(session: session, shown: shown) { EmptyView() })
         window.contentView?.layoutSubtreeIfNeeded()
         return window
     }
