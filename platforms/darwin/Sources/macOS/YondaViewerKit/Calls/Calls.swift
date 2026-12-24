@@ -66,6 +66,13 @@ struct Asked: Equatable, Identifiable, Sendable {
 
     var address: URL? { pages.first?.address }
 
+    /// Whether an agent that makes this call no longer waits for an answer to `other`: it asks
+    /// about the same page again.
+    func isAgain(_ other: Asked) -> Bool {
+        guard let page = call.page, let before = other.call.page else { return false }
+        return host == other.host && call.number > other.call.number && (page.port, page.path) == (before.port, before.path)
+    }
+
     /// The page it is about, or all the versions of it to choose from.
     var pages: [Shown] {
         func shown(_ page: Page, _ project: String?, _ place: There?) -> Shown {
@@ -118,7 +125,10 @@ public final class Calls {
     /// What became of the notification of the latest call; nil while there was none.
     public internal(set) var announced: Announcement?
     /// The place whose call is to be shown, set when the person follows a notification.
-    var wanted: CallPlace?
+    private(set) var wanted: CallPlace?
+    /// Of the calls about one page, the one the person followed: it is shown though another has
+    /// waited longer.
+    private var picked: [CallPlace: Asked.ID] = [:]
     /// Goes up when the main window is to be in front, and when it is to show all that there is.
     private(set) var mainOpens = 0
     private(set) var homeVisits = 0
@@ -128,6 +138,7 @@ public final class Calls {
     @ObservationIgnored var drafts: [CallPlace: String] = [:]
     /// What they began to say to a page, or to the places in it.
     struct Begun: Equatable {
+        var asked: Asked
         var words = ""
         var walk: Walk
     }
@@ -180,6 +191,7 @@ public final class Calls {
         switch place.about {
         case .page:
             let there = all.filter { $0.place == place }
+            if let id = picked[place], let asked = there.first(where: { $0.id == id }), asked.state == .waiting { return asked }
             return there.last { $0.state == .waiting && !putOff.contains($0.id) } ?? there.last { $0.state == .waiting } ?? there.first
         case .call(let number):
             let there = all.filter { $0.host == place.host && $0.call.page == nil }
@@ -190,6 +202,44 @@ public final class Calls {
             return found
         }
     }
+
+    /// Opens the window of a call, with that call in it.
+    func show(_ asked: Asked) { show(asked.id, at: asked.place) }
+
+    /// The same for one that may not have been heard of yet.
+    func show(_ id: Asked.ID, at place: CallPlace) {
+        if case .page = place.about { picked[place] = id }
+        wanted = place
+    }
+
+    /// Whoever opens the window takes the wish with them.
+    func takeWanted() -> CallPlace? {
+        defer { wanted = nil }
+        return wanted
+    }
+
+    /// What the person has begun to say to a call, or had to the one it replaces.
+    func begun(for asked: Asked) -> Begun? {
+        if let own = begun[asked.id] { return own }
+        guard let before = replaced(by: asked) else { return nil }
+        let walk = Walk(asked.call)
+        let isSameWalk = before.asked.call.marks == asked.call.marks && before.walk.asksEach == walk.asksEach
+        return Begun(asked: asked, words: before.words, walk: isSameWalk ? before.walk : walk)
+    }
+
+    /// Keeps that with the call it now belongs to. Whether there was any.
+    func adopt(_ asked: Asked) -> Bool {
+        guard begun[asked.id] == nil, let mine = begun(for: asked) else { return false }
+        begun = begun.filter { !asked.isAgain($0.value.asked) || isWaiting($0.key) }
+        begun[asked.id] = mine
+        return true
+    }
+
+    private func replaced(by asked: Asked) -> Begun? {
+        begun.values.filter { asked.isAgain($0.asked) && !isWaiting($0.asked.id) }.max { $0.asked.call.number < $1.asked.call.number }
+    }
+
+    private func isWaiting(_ id: Asked.ID) -> Bool { all.contains { $0.id == id && $0.state == .waiting } }
 
     public func start() {
         guard watch == nil else { return }
@@ -244,7 +294,17 @@ public final class Calls {
             asked.later = max(asked.later ?? delay, delay)
             return asked
         }.sorted { $0.call.at > $1.call.at }
+        let before = all
         if found != all { all = found }
+        // What they had begun to say goes with a question that was taken back or answered.
+        for asked in all where begun[asked.id] != nil {
+            if [.answered, .taken, .withdrawn].contains(asked.state) { begun[asked.id] = nil }
+        }
+        // Asked again about its page, the call the person followed goes on as the new one.
+        for (place, id) in picked where !isWaiting(id) {
+            guard let old = before.first(where: { $0.id == id }) else { continue }
+            picked[place] = all.first { $0.state == .waiting && $0.isAgain(old) }?.id
+        }
         let now = now()
         let off = Set(all.filter { $0.state == .waiting && ($0.later ?? .distantPast) > now }.map(\.id))
         if off != putOff { putOff = off }
@@ -310,7 +370,7 @@ public final class Calls {
         } catch {
             unsent[id] = String(localized: "Your answer was not sent: \(message(of: error))")
             if let words = saying.words { drafts[place] = words }
-            wanted = place
+            show(id, at: place)
         }
     }
 

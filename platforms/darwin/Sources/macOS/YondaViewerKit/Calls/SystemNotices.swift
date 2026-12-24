@@ -214,18 +214,18 @@ final class SystemNotices: NSObject, CallNotices, NewsNotices, UNUserNotificatio
         case .call(let id, let place):
             let typed = typed ?? ""
             switch act {
-            case nil: calls.wanted = place
-            case .write where typed.isEmpty, .mute: calls.wanted = place
+            case nil: calls.show(id, at: place)
+            case .write where typed.isEmpty, .mute: calls.show(id, at: place)
             case .write: await calls.hand(.said(typed), to: id, at: place)
             case .cannot: await calls.hand(.cannot(typed), to: id, at: place)
             case .done: await calls.hand(.done(), to: id, at: place)
             case .noted: await calls.hand(.noted, to: id, at: place)
             case .option(let index):
-                guard let options = await calls.find(id)?.call.options, options.indices.contains(index) else { return calls.wanted = place }
+                guard let options = await calls.find(id)?.call.options, options.indices.contains(index) else { return calls.show(id, at: place) }
                 await calls.hand(.chose(options[index]), to: id, at: place)
             case .later:
                 guard let asked = await calls.find(id), (try? await calls.putOff(asked, for: Later.hour.seconds())) != nil else {
-                    return calls.wanted = place
+                    return calls.show(id, at: place)
                 }
             }
         case .news(let id, let project):

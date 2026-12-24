@@ -188,6 +188,11 @@ private func until(_ done: () -> Bool) async throws {
         observer.interrupted()
         try await until { servers.state == .connecting }
         #expect(news.all.count == 1)
+        observer.connected(hostname: "studio")
+        observer.noticing(notices: [])
+        try await until { news.all.isEmpty }
+        observer.noticing(notices: [notice("c", "terminal")])
+        try await until { news.all.map(\.id) == ["studio/c"] }
         observer.ended(problem: nil)
         try await until { news.all.isEmpty }
     }

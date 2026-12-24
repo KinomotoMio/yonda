@@ -35,7 +35,7 @@ struct ReplyView: View {
 
     init(calls: Calls, pages: CallPages, asked: Asked) {
         (self.calls, self.pages, self.asked) = (calls, pages, asked)
-        let begun = calls.begun[asked.id]
+        let begun = calls.begun(for: asked)
         _words = State(initialValue: begun?.words ?? "")
         _walk = State(initialValue: begun?.walk ?? Walk(asked.call))
     }
@@ -93,7 +93,11 @@ struct ReplyView: View {
         .onChange(of: page.pointed) { _, pointed in
             if pointed != nil { writing = true }
         }
-        .onAppear { pages.go(to: walk.place, smoothly: false) }
+        .onAppear {
+            pages.go(to: walk.place, smoothly: false)
+            // Asked again while they were writing, they go on writing.
+            if calls.adopt(asked), !words.isEmpty { goOnWriting() }
+        }
         .onChange(of: walk.step) { pages.go(to: walk.place) }
         // Kept for when the window is closed and opened again.
         .onChange(of: words) { keep() }
@@ -102,6 +106,17 @@ struct ReplyView: View {
             guard let unsent = calls.unsent[asked.id] else { return }
             problem = unsent
             if words.isEmpty { words = calls.drafts[asked.place] ?? "" }
+        }
+    }
+
+    /// A field that gets the keyboard has all of its words selected, and the next key would
+    /// replace them.
+    private func goOnWriting() {
+        writing = true
+        Task {
+            try? await Task.sleep(for: .milliseconds(50))
+            guard writing, let editor = page.view.window?.firstResponder as? NSTextView, editor.string == words else { return }
+            editor.setSelectedRange(NSRange(location: editor.string.utf16.count, length: 0))
         }
     }
 
@@ -529,7 +544,7 @@ struct ReplyView: View {
 
     private var missing: Set<Int> { pages.missing(of: call.marks.count) }
 
-    private func keep() { calls.begun[asked.id] = asked.state == .waiting ? .init(words: words, walk: walk) : nil }
+    private func keep() { calls.begun[asked.id] = asked.state == .waiting ? .init(asked: asked, words: words, walk: walk) : nil }
 
     private func send(_ saying: Saying) { send(saying.answer) }
 

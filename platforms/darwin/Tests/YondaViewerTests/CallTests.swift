@@ -100,6 +100,51 @@ struct CallTests {
         #expect(calls.current(at: CallPlace(port: 3000)) == nil)
     }
 
+    @Test func theCallThatIsFollowedIsTheOneInTheWindow() async throws {
+        let calls = calls
+        let place = CallPlace(port: 5173)
+        try state.call(3, path: "/shop")
+        try state.call(5, path: "/app")
+        calls.show("/5", at: place)
+        #expect(calls.current(at: place) == nil, "it may be followed before it is heard of")
+        await calls.look()
+        #expect(calls.current(at: place)?.call.number == 5 && calls.takeWanted() == place && calls.wanted == nil)
+        calls.show(try #require(calls.all.first { $0.call.number == 3 }))
+        #expect(calls.current(at: place)?.call.number == 3)
+        calls.show("/5", at: place)
+
+        // Asked again about its page, and then answered.
+        try state.write(#"{"reason":"replaced","by":6}"#, as: "closed.json", of: 5)
+        try state.call(6, path: "/app")
+        await calls.look()
+        let again = try #require(calls.current(at: place))
+        #expect(again.call.number == 6)
+        try await calls.answer(again, with: Saying.done().answer, picture: nil)
+        #expect(calls.current(at: place)?.call.number == 3)
+    }
+
+    @Test func whatIsBeingWrittenGoesOnWithTheQuestionThatIsAskedAgain() async throws {
+        let calls = calls
+        try state.call(1, path: "/a")
+        try state.call(2, path: "/b")
+        await calls.look()
+        for asked in calls.all { calls.begun[asked.id] = .init(asked: asked, words: "to \(asked.call.number)", walk: Walk(asked.call)) }
+        try state.write(#"{"reason":"replaced","by":3}"#, as: "closed.json", of: 1)
+        try state.call(3, path: "/a")
+        await calls.look()
+        let again = try #require(calls.all.first { $0.call.number == 3 })
+        #expect(calls.begun(for: again)?.words == "to 1")
+        #expect(calls.adopt(again) && !calls.adopt(again))
+        #expect(calls.begun.keys.sorted() == ["/2", "/3"], "not that of a question that still waits")
+        // Taken back, it is not asked again: what comes next is another question.
+        try state.write(#"{"reason":"withdrawn"}"#, as: "closed.json", of: 2)
+        await calls.look()
+        #expect(calls.begun.keys.sorted() == ["/3"])
+        try state.call(4, port: 3000, path: "/a")
+        await calls.look()
+        #expect(calls.begun(for: try #require(calls.all.first { $0.call.number == 4 })) == nil)
+    }
+
     @Test func aCallWithoutAPageHasAPlaceOfItsOwnAndLeadsToTheOneThatReplacedIt() async throws {
         let calls = calls
         try state.ask(1)

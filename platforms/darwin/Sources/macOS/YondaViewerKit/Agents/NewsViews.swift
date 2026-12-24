@@ -15,7 +15,7 @@ struct NewsShelf: View {
                         NewsTile(
                             title: asked.project, status: asked.caller, words: asked.call.question, at: Date(seconds: asked.call.at),
                             icon: nil
-                        ) { calls.wanted = asked.place }
+                        ) { calls.show(asked) }
                     }
                     ForEach(calls.news.all) { item in
                         NewsTile(
@@ -31,7 +31,7 @@ struct NewsShelf: View {
                         NewsTile(
                             title: asked.project, status: asked.later.map { String(localized: "Again at \(CallMenu.time($0))") },
                             words: asked.call.question, at: nil, icon: nil, symbol: "clock"
-                        ) { calls.wanted = asked.place }
+                        ) { calls.show(asked) }
                     }
                 }
             }

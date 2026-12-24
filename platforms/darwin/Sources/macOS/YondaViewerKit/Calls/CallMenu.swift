@@ -39,7 +39,7 @@ public struct CallMenu: View {
 
     private func call(_ asked: Asked, detail: String) -> some View {
         Button {
-            calls.wanted = asked.place
+            calls.show(asked)
         } label: {
             Text(verbatim: asked.call.question)
             Text(verbatim: detail)
@@ -71,9 +71,8 @@ public struct CallMenuLabel: View {
             if !calls.waiting.isEmpty { Text(calls.waiting.count, format: .number) }
         }
         .accessibilityLabel(calls.waiting.isEmpty ? "Yonda" : "Yonda, \(calls.waiting.count) waiting for you")
-        .onChange(of: calls.wanted, initial: true) { _, place in
-            guard let place else { return }
-            calls.wanted = nil
+        .onChange(of: calls.wanted, initial: true) {
+            guard let place = calls.takeWanted() else { return }
             openWindow(id: CallWindow.id(for: place), value: place)
             NSApp.activate()
         }

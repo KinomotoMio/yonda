@@ -56,7 +56,7 @@ struct Home: View {
             Text("Waiting for You").font(.title2.weight(.semibold))
             if !asks.isEmpty {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 340), spacing: 24, alignment: .top)], alignment: .leading, spacing: 24) {
-                    ForEach(asks) { asked in AskCard(asked: asked) { calls.wanted = asked.place } }
+                    ForEach(asks) { asked in AskCard(asked: asked) { calls.show(asked) } }
                 }
                 .padding(.bottom, pages.isEmpty ? 0 : 12)
             }
@@ -67,7 +67,7 @@ struct Home: View {
                         title: name, branch: branch, detail: asked.host, address: asked.address,
                         still: asked.address.flatMap { stills.stills[$0] }, question: asked.call.question, caller: asked.caller,
                         isAlone: pages.count == 1
-                    ) { calls.wanted = asked.place }
+                    ) { calls.show(asked) }
                 }
             } note: {
                 if let reason = calls.unannounced { Text(reason) }
