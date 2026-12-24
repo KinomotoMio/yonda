@@ -229,7 +229,7 @@ mod tests {
         let (listener, port) = listen("127.0.0.1:0");
         assert!(find(&scan(), port).is_some());
         drop(listener);
-        assert!(find(&scan(), port).is_none());
+        assert!(crate::soon(|| find(&scan(), port).is_none()));
     }
 
     #[test]

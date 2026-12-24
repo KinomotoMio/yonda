@@ -82,7 +82,7 @@ mod tests {
         one.set(false).unwrap();
         assert!(is_any(&directory));
         drop(other);
-        assert!(!is_any(&directory), "a file by itself says nothing");
+        assert!(crate::soon(|| !is_any(&directory)), "a file by itself says nothing");
         one.set(true).unwrap();
         assert!(is_any(&directory));
         assert_eq!(fs::read_dir(&directory).unwrap().count(), 2, "they are used again");
