@@ -1,0 +1,98 @@
+import AppKit
+import SwiftUI
+import YondaCore
+
+/// What can be done with a page or a server, the same wherever it is offered. What cannot be
+/// done is not in it.
+struct PageEntries: View {
+    enum Entry { case open, browser, copy, stop }
+
+    let address: URL?
+    /// Nil where it is open already, with a button for the browser beside it.
+    var open: (() -> Void)?
+    var stop: (() -> Void)?
+    @Environment(\.openURL) private var openURL
+
+    var entries: [Entry] {
+        [open == nil ? nil : .open, open == nil || address == nil ? nil : .browser, address == nil ? nil : .copy, stop == nil ? nil : .stop]
+            .compactMap(\.self)
+    }
+
+    var body: some View {
+        ForEach(entries, id: \.self) { entry in
+            switch entry {
+            case .open: Button("Open") { open?() }
+            case .browser: Button("Open in Browser") { if let address { openURL(address) } }
+            case .copy:
+                Button("Copy Address") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(address?.absoluteString ?? "", forType: .string)
+                }
+            case .stop:
+                if entries.count > 1 { Divider() }
+                Button("Stop…") { stop?() }
+            }
+        }
+    }
+}
+
+extension PageEntries {
+    /// Those of a server that runs, on this Mac or the other.
+    init(server: DevServer, managing: Deeds, open: (() -> Void)?) {
+        self.init(
+            address: server.address, open: managing.isStopping(server) ? nil : open,
+            stop: managing.canStop(server) ? { managing.askToStop(server) } : nil)
+    }
+}
+
+/// What can be done with a window of the other Mac, or with one of its displays.
+struct WindowEntries: View {
+    enum Entry { case open, close, quit }
+
+    let window: WindowInfo
+    let managing: Deeds
+    /// Nil where it is shown already.
+    var open: (() -> Void)?
+
+    var entries: [Entry] {
+        let acts = managing.acts(on: window)
+        return [open == nil || managing.act(on: window) != nil ? nil : .open, acts.contains(.close) ? .close : nil, acts.contains(.quit) ? .quit : nil]
+            .compactMap(\.self)
+    }
+
+    var body: some View {
+        ForEach(entries, id: \.self) { entry in
+            switch entry {
+            case .open:
+                Button("Open") { open?() }
+                if entries.count > 1 { Divider() }
+            case .close: Button("Close Window") { managing.close(window) }
+            case .quit: Button("Quit \(window.app)…") { managing.askToQuit(window) }
+            }
+        }
+    }
+}
+
+/// The three dots that open the entries, for whoever does not think of the other mouse button.
+struct MoreMenu<Entries: View>: View {
+    @ViewBuilder let entries: Entries
+
+    var body: some View {
+        Menu("More Actions", systemImage: "ellipsis") { entries }
+            .labelStyle(.iconOnly)
+            .menuStyle(.button)
+            .menuIndicator(.hidden)
+    }
+}
+
+/// That something is being ended, in the place of what is said of it otherwise.
+struct UnderWay: View {
+    let words: String
+
+    var body: some View {
+        HStack(spacing: 5) {
+            ProgressView().controlSize(.mini)
+            Text(verbatim: words)
+        }
+    }
+}

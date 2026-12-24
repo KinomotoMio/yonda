@@ -1,6 +1,7 @@
 import AppKit
 import Network
 import Synchronization
+import SwiftUI
 import Testing
 import YondaCore
 import YondaSupport
@@ -89,6 +90,27 @@ private final class HoldingServer: Sendable {
         func breakOff(_ port: UInt16) { answers.removeValue(forKey: port)?.resume(throwing: YondaError.Failed(message: "gone")) }
     }
 
+    // MARK: What is offered
+
+    @Test func onlyWhatCanBeDoneIsOffered() {
+        let deeds = Deeds()
+        func page(_ server: DevServer) -> [PageEntries.Entry] { PageEntries(server: server, managing: deeds) {}.entries }
+        #expect(page(Self.server(1, pid: 1)) == [.open, .browser, .copy, .stop])
+        // Of 0.2.0, and of a server that is not one to stop.
+        #expect(page(Self.server(1, pid: 1, started: nil)) == [.open, .browser, .copy])
+        var unreached = Self.server(1, pid: 1)
+        unreached.localPort = nil
+        #expect(page(unreached) == [.open, .stop])
+        #expect(PageEntries(server: Self.server(1, pid: 1), managing: deeds, open: nil).entries == [.copy, .stop])
+
+        func window(_ window: WindowInfo) -> [WindowEntries.Entry] { WindowEntries(window: window, managing: deeds) {}.entries }
+        #expect(window(Self.window(1)) == [.open, .close, .quit])
+        #expect(window(Self.window(1, deeds: ["close", "fold"])) == [.open, .close])
+        #expect(window(Self.window(1, deeds: [])) == [.open])
+        #expect(window(Self.window(1, kind: .display)) == [.open])
+        #expect(WindowEntries(window: Self.window(1), managing: deeds).entries == [.close, .quit])
+    }
+
     // MARK: Stopping
 
     @Test func stoppingAsksFirstAndShowsThatItGoesOnUntilTheListIsNew() async throws {
@@ -102,6 +124,7 @@ private final class HoldingServer: Sendable {
         deeds.askToStop(server)
         deeds.confirm(try #require(deeds.question))
         #expect(deeds.isStopping(server) && deeds.isStopping(Self.server(5174, pid: 7)), "it is one process")
+        #expect(PageEntries(server: server, managing: deeds) {}.entries == [.copy])
         try await until { host.asked.count == 1 }
         #expect(host.letGo == [[5173, 5174]])
         deeds.askToStop(server)
@@ -392,6 +415,30 @@ private final class HoldingServer: Sendable {
         listener.disconnected(failure: ConnectionFailure(kind: .transport, message: "gone"))
         await flush(listener)
         #expect(deeds.question == nil)
+        session.disconnect()
+    }
+
+    // MARK: How it is asked
+
+    @Test func returnDoesNotStopAnything() async throws {
+        let (session, _, _) = try await connected([])
+        let here = ServersHere(list: { [] }, stop: { _, _ in throw YondaError.Failed(message: "nothing is stopped in this test") })
+        let window = PageDownloadTests.Window(
+            // Beyond every screen: the question comes with a window of its own.
+            contentRect: CGRect(x: -20000, y: -20000, width: 900, height: 560), styleMask: [.titled, .closable, .resizable, .fullSizeContentView],
+            backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = NSHostingView(rootView: ViewerView(session: session, calls: nil, here: here) { EmptyView() })
+        window.contentView?.layoutSubtreeIfNeeded()
+        for deeds in [session.managing, here.managing] {
+            deeds.askToStop(Self.server(5173, pid: 7))
+            try await until { window.attachedSheet?.defaultButtonCell != nil }
+            #expect(window.attachedSheet?.defaultButtonCell?.title == "Cancel")
+            window.attachedSheet?.defaultButtonCell?.performClick(nil)
+            try await until { window.attachedSheet == nil }
+            #expect(deeds.question == nil && deeds.said == nil)
+        }
+        window.close()
         session.disconnect()
     }
 }

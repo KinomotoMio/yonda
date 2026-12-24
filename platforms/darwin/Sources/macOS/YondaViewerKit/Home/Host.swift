@@ -11,7 +11,7 @@ struct HostPages: View {
     private var pages: [DevServer] { (session.servers.running ?? []).filter { !except.contains($0.port) } }
 
     var body: some View {
-        Running(title: Text(verbatim: session.hostLabel), servers: pages, stills: stills, open: session.show(server:)) {
+        Running(title: Text(verbatim: session.hostLabel), servers: pages, stills: stills, managing: session.managing, open: session.show(server:)) {
             EmptyView()
         } note: {
             switch session.servers.state {
@@ -49,8 +49,15 @@ struct HostWindows: View {
                 }
                 Tiles {
                     ForEach(windows, id: \.id) { window in
-                        Tile(title: window.title, detail: window.kind == .window ? window.app : nil, action: { session.open(window.id) }) {
+                        let entries = WindowEntries(window: window, managing: session.managing) { session.open(window.id) }
+                        Tile(
+                            title: window.title, detail: window.kind == .window ? window.app : nil,
+                            underWay: session.managing.act(on: window)?.words, hasMore: entries.entries.count > 1,
+                            action: { session.open(window.id) }
+                        ) {
                             WindowIcon(window: window)
+                        } entries: {
+                            entries
                         }
                     }
                 }

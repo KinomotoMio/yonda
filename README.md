@@ -133,6 +133,9 @@ you to grant permissions again. If you have a development certificate, you can
    Minimizing the window or hiding Yonda does not stop it.
    If its port is in use on this Mac, Yonda picks another one. The host
    needs the `yonda` command for this, and neither sharing nor any permission.
+   **⋯** on a page, or a click with the other mouse button, has what else can be done with it.
+   **Stop…** ends the dev server together with whatever would start it again. Yonda asks first,
+   says what came of it, and leaves a server running that has an agent at work inside.
    To show a page, Yonda loads it once out of sight, signed in to nothing, and again
    when you come back to the window after a while.
 4. **Share the host's windows**, if you want those too. On the host, in
@@ -142,7 +145,10 @@ you to grant permissions again. If you have a development certificate, you can
    (`yonda close`) needs too. Quit and reopen Yonda after granting
    screen recording permission.
 5. **View a window.** On the client, click **Try Again** below the host's pages, or connect
-   again, and choose a window or display there.
+   again, and choose a window or display there. **⋯** closes a window there or quits its
+   application. Quitting asks first, and closing does where an agent is at work in the
+   application. An application may ask about work that is not saved, which you then answer in
+   its window. Finder, Yonda and network tools with a system extension are not quit from here.
 
 **Who can control the host?** Anyone able to run commands as the sharing account
 can connect to the service while sharing is on. There is no separate approval

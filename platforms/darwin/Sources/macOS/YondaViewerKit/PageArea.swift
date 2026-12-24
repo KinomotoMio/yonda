@@ -28,7 +28,14 @@ struct PageArea<Back: View, Actions: View>: View {
                 .opacity(isAbsent ? 0 : 1)
             if let absence {
                 ContentUnavailableView {
-                    Label(absence.title, systemImage: absence.symbol)
+                    if let symbol = absence.symbol {
+                        Label(absence.title, systemImage: symbol)
+                    } else {
+                        VStack(spacing: 14) {
+                            ProgressView()
+                            Text(absence.title)
+                        }
+                    }
                 } description: {
                     Text(absence.reason)
                 }
@@ -61,6 +68,7 @@ struct PageArea<Back: View, Actions: View>: View {
             // The one below moves up when the one above goes.
             .animation(.snappy, value: notes?.session.bringing)
             .animation(.snappy, value: notes?.session.problem)
+            .animation(.snappy, value: notes?.said)
             .padding(.top, 2 * PageBar<Back, Actions>.margin + PageBar<Back, Actions>.height)
             .environment(\.colorScheme, isAbsent ? systemScheme : page.isDarkAbove.map { $0 ? .dark : .light } ?? systemScheme)
         }
@@ -78,7 +86,8 @@ struct PageArea<Back: View, Actions: View>: View {
 /// What stands in for a page that is not there.
 struct PageAbsence: Equatable {
     let title: LocalizedStringKey
-    let symbol: String
+    /// Nil while something goes on that will be over soon.
+    let symbol: String?
     let reason: LocalizedStringKey
 }
 

@@ -21,12 +21,20 @@ struct PicturePickers: View {
 }
 
 /// The same within reach while the picture is looked at: what a choice does is seen at once.
+/// Below it is what can be done with the window that is shown.
 struct PictureMenu: View {
+    let session: Session
+
     var body: some View {
-        Menu("Picture", systemImage: "slider.horizontal.3") {
+        Menu("More Actions", systemImage: "ellipsis") {
             PicturePickers().pickerStyle(.inline)
+            // While nothing comes from the other Mac, nothing gets there either.
+            if let window = session.openWindowInfo, session.silentSeconds == nil {
+                Divider()
+                WindowEntries(window: window, managing: session.managing)
+            }
         }
         .menuIndicator(.hidden)
-        .help("How often, how large and at what rate the picture is sent")
+        .help("How the picture is sent, and what can be done with the window")
     }
 }

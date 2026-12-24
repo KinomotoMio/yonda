@@ -52,7 +52,13 @@ public struct ViewerView<Accessory: View>: View {
             .background { WindowAppearance(isDark: isPicture ? session.pictureEdge?.isDark : nil) }
             .overlay(alignment: .top) {
                 // A page has them above what it says itself.
-                if !isPage { SessionNotes(session: session, isOverPicture: isPicture).padding(.top, 12) }
+                if !isPage { SessionNotes(session: session, here: here.managing, isOverPicture: isPicture).padding(.top, 12) }
+            }
+            .asks(for: session.managing)
+            .background { Color.clear.asks(for: here.managing) }
+            .onAppear {
+                Self.pages(pages, of: session.managing)
+                Self.pages(pagesHere, of: here.managing)
             }
             .animation(.smooth(duration: 0.25), value: isHome)
             .task(id: session.phase) {
@@ -77,7 +83,8 @@ public struct ViewerView<Accessory: View>: View {
         if let port = shownHere {
             ServerPage(
                 port: port, server: here.running?.first { $0.port == port }, hostLabel: String(localized: "this Mac"),
-                page: pagesHere.page(at: port), title: title, subtitle: subtitle, notes: SessionNotes(session: session), leave: leave)
+                page: pagesHere.page(at: port), title: title, subtitle: subtitle, notes: SessionNotes(session: session, here: here.managing),
+                managing: here.managing, leave: leave)
                 .id("here \(port)")
                 .task {
                     while !Task.isCancelled {
@@ -88,7 +95,7 @@ public struct ViewerView<Accessory: View>: View {
         } else if let port = session.shownServer {
             ServerPage(
                 port: port, server: shownServer, hostLabel: session.hostLabel, page: pages.page(at: port), title: title,
-                subtitle: subtitle, notes: SessionNotes(session: session), leave: leave)
+                subtitle: subtitle, notes: SessionNotes(session: session, here: here.managing), managing: session.managing, leave: leave)
                 .id(port)
         } else if isPicture {
             RemotePicture(session: session, showTextBar: showTextBar)
@@ -104,6 +111,11 @@ public struct ViewerView<Accessory: View>: View {
 
     private var shownPage: LivePage? {
         shownHere.map(pagesHere.page) ?? session.shownServer.map(pages.page)
+    }
+
+    /// The pages kept here are let go of with this window.
+    private static func pages(_ pages: ServerPages, of managing: Deeds) {
+        managing.letGo = { [weak pages] in await pages?.letGo($0) }
     }
 
     /// Back to all that is running, where the page is seen as it was left.
@@ -178,7 +190,7 @@ public struct ViewerView<Accessory: View>: View {
 
         ToolbarItemGroup {
             if session.openWindow != nil {
-                PictureMenu()
+                PictureMenu(session: session)
                 if session.sound != .unknown { SoundButton(session: session) }
                 Toggle("Text Bar", systemImage: "keyboard", isOn: $showTextBar)
                     .help("Show the bar for sending text typed on this Mac")
@@ -208,10 +220,18 @@ extension ViewerView where Accessory == EmptyView {
 /// What there is to say of the connection, one line under the other.
 struct SessionNotes: View {
     let session: Session
+    /// What is done to the servers of this Mac.
+    let here: Deeds
     var isOverPicture = false
 
     var body: some View {
         VStack(spacing: 8) {
+            note(of: session.managing)
+            note(of: here)
+            if let act = actInView {
+                ActNote(act: act)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+            }
             if session.phase == .connected, let problem = session.notice {
                 ProblemBanner(text: problem, dismiss: session.dismissProblem)
                     .transition(.move(edge: .top).combined(with: .opacity))
@@ -224,7 +244,22 @@ struct SessionNotes: View {
         }
         .animation(.snappy, value: session.bringing)
         .animation(.snappy, value: session.problem)
+        .animation(.snappy, value: said)
+        .animation(.snappy, value: actInView)
     }
+
+    @ViewBuilder private func note(of managing: Deeds) -> some View {
+        if let said = managing.said {
+            DeedNote(managing: managing, said: said)
+                .transition(.move(edge: .top).combined(with: .opacity))
+        }
+    }
+
+    /// What came of something, on the other Mac and on this one.
+    var said: [Deeds.Said] { [session.managing, here].compactMap(\.said) }
+
+    /// Of the window whose picture this is over.
+    private var actInView: Deeds.Act? { isOverPicture ? session.shownWindowInfo.flatMap(session.managing.act(on:)) : nil }
 }
 
 private struct ProblemBanner: View {

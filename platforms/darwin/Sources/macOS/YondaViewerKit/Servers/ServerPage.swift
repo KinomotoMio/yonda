@@ -11,6 +11,7 @@ struct ServerPage: View {
     let title: String
     let subtitle: String
     let notes: SessionNotes
+    let managing: Deeds
     let leave: () -> Void
 
     var body: some View {
@@ -21,9 +22,15 @@ struct ServerPage: View {
                 .keyboardShortcut("[")
                 .help("Back to all that is running")
         } actions: {
+            if let server {
+                let entries = PageEntries(server: server, managing: managing, open: nil)
+                if !entries.entries.isEmpty { BarGroup { MoreMenu { entries } } }
+            }
         }
             .onDisappear(perform: page.stopRecording)
-            .task(id: server?.address) {
+            .task(id: Shown(address: server?.address, isStopping: isStopping)) {
+                // It was let go of, and is not to come back before it is known what came of it.
+                guard !isStopping else { return }
                 guard let address = server?.address else { return page.left() }
                 page.show(address)
                 while !Task.isCancelled {
@@ -33,7 +40,17 @@ struct ServerPage: View {
             }
     }
 
+    private struct Shown: Equatable {
+        let address: URL?
+        let isStopping: Bool
+    }
+
+    private var isStopping: Bool { server.map(managing.isStopping) ?? false }
+
     private var absence: PageAbsence? {
+        if isStopping {
+            return .init(title: "Stopping…", symbol: nil, reason: "This can take a few seconds.")
+        }
         if server == nil {
             return .init(
                 title: "This Page Has Stopped", symbol: "moon.zzz",

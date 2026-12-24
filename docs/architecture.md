@@ -185,6 +185,11 @@ the windows, and the one that was open, back with it. It holds the same
 control socket as `yonda up`, so one user has one mirror for each host.
 A server's page is shown in the place of a window, in the same
 [page area](../platforms/darwin/Sources/macOS/YondaViewerKit/PageArea.swift) as a call's.
+What a person has the other Mac stop, close or quit is kept in
+[one place](../platforms/darwin/Sources/macOS/YondaViewerKit/Deeds.swift) for each Mac, by
+the process or the window it was asked for: what they are asked first, what is going on, and
+what came of it. Before a server is told to stop, its page in the window is closed, because
+a server that ends properly waits for its connections. One that is open for a call is not.
 A port that answers on this machine already is not taken: the app settles for
 another one, the command says so and keeps trying.
 
@@ -363,10 +368,10 @@ connection carries latency-sensitive traffic once it is established.
 |---|---|---|---|
 | Reaching the host, and knowing it is the right one | `ssh <host>` | OpenSSH uses the configured destination, host key checks and credentials. | works |
 | Mirroring the host's dev servers | forwards on the SSH connection | A port is a byte stream, and every dev tool works through one. | works, in the app and with `yonda up` |
-| Stopping a server | a command over the SSH connection, `yonda host stop` | Rare, and whoever asked waits to hear what came of it. | works (command only, macOS hosts) |
+| Stopping a server | a command over the SSH connection, `yonda host stop` | Rare, and whoever asked waits to hear what came of it. | works (macOS hosts) |
 | Dropping a file on the host, or pasting one there | the SSH connection, beside the window's channel | Rare, and has to arrive whole, while keys must not wait for it: it gets its name there only once all of it is. Its path follows the way input goes, on the clipboard, and then the keys that paste it. | works, in the app (up to 100 files and 200 MB) and with `yonda drop` |
 | Listing, opening and closing windows, and whether the host is locked; the offer of a direct connection | the SSH connection | Rare, ordered, and has to arrive. | works |
-| Closing a window on the host, quitting its application | the SSH connection, among the messages about windows | Rare, has to arrive, and the host program is the one that macOS allows to do it: a command over SSH has no such permission. | works (command only, macOS hosts); real applications have yet to be tried |
+| Closing a window on the host, quitting its application | the SSH connection, among the messages about windows | Rare, has to arrive, and the host program is the one that macOS allows to do it: a command over SSH has no such permission. | works (macOS hosts); real applications have yet to be tried |
 | Video of a window | datagrams on a direct QUIC connection over UDP; inside SSH where UDP does not get through | A late picture is worth nothing, so nothing may wait for a lost packet. | works (macOS) |
 | Input and client feedback about frame processing | a stream of the direct connection or SSH | Must arrive in order without queuing behind video. | works (macOS) |
 | Other programs and agents using Yonda | the `yonda` command | `yonda host ports`, `yonda host stop`, `yonda strategies`, `yonda call`, `yonda calls` and `yonda doctor` print JSON with `--json`. | CLI only |

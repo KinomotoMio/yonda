@@ -79,7 +79,7 @@ struct Home: View {
 
     private var thisMac: some View {
         Running(
-            title: Text("This Mac"), servers: pagesHere, stills: stills, open: show,
+            title: Text("This Mac"), servers: pagesHere, stills: stills, managing: here.managing, open: show,
             accessory: { AgentLine().buttonStyle(.borderless).foregroundStyle(.secondary) })
     }
 
@@ -95,8 +95,10 @@ struct Home: View {
 
     private var wanted: [URL] {
         let called = (calls?.waiting ?? []).compactMap(\.address)
-        let there = session.phase == .connected ? (session.servers.running ?? []).compactMap(\.address) : []
-        return called + (there + (calls == nil ? [] : pagesHere.compactMap(\.address))).filter { !called.contains($0) }
+        let there = session.phase == .connected ? session.servers.running ?? [] : []
+        // Loading one that is being stopped would hold it up.
+        let running = there.filter { !session.managing.isStopping($0) } + (calls == nil ? [] : pagesHere.filter { !here.managing.isStopping($0) })
+        return called + running.compactMap(\.address).filter { !called.contains($0) }
     }
 
     private var isEmpty: Bool {
@@ -109,17 +111,19 @@ struct Running<Accessory: View, Note: View>: View {
     let title: Text
     let servers: [DevServer]
     let stills: Stills
+    let managing: Deeds
     let open: (UInt16) -> Void
     @ViewBuilder var accessory: Accessory
     @ViewBuilder var note: Note
 
     init(
-        title: Text, servers: [DevServer], stills: Stills, open: @escaping (UInt16) -> Void,
+        title: Text, servers: [DevServer], stills: Stills, managing: Deeds, open: @escaping (UInt16) -> Void,
         @ViewBuilder accessory: () -> Accessory = { EmptyView() }, @ViewBuilder note: () -> Note = { EmptyView() }
     ) {
         self.title = title
         self.servers = servers
         self.stills = stills
+        self.managing = managing
         self.open = open
         self.accessory = accessory()
         self.note = note()
@@ -132,7 +136,7 @@ struct Running<Accessory: View, Note: View>: View {
         let others = servers.filter { still($0) == .notAPage }
         Shelf(title, isLarge: false, count: pages.count) {
             ForEach(pages, id: \.port) { server in
-                PageCard(server: server, still: still(server)) { open(server.port) }
+                PageCard(server: server, still: still(server), managing: managing) { open(server.port) }
             }
         } accessory: {
             accessory
@@ -140,8 +144,15 @@ struct Running<Accessory: View, Note: View>: View {
             if !others.isEmpty {
                 Tiles {
                     ForEach(others, id: \.port) { server in
-                        Tile(title: server.name, detail: "localhost:\(server.localPort ?? server.port)", action: { open(server.port) }) {
+                        let entries = PageEntries(server: server, managing: managing) { open(server.port) }
+                        Tile(
+                            title: server.name, detail: "localhost:\(server.localPort ?? server.port)",
+                            underWay: managing.isStopping(server) ? String(localized: "Stopping…") : nil,
+                            hasMore: entries.entries.count > 1, action: { open(server.port) }
+                        ) {
                             Image(systemName: "curlybraces").font(.system(size: 17)).foregroundStyle(.secondary)
+                        } entries: {
+                            entries
                         }
                     }
                 }
@@ -161,29 +172,59 @@ struct Tiles<Content: View>: View {
     }
 }
 
-struct Tile<Icon: View>: View {
+struct Tile<Icon: View, Entries: View>: View {
     let title: String
     let detail: String?
+    /// What is being done to it, if anything. It cannot be opened meanwhile.
+    let underWay: String?
+    /// There is more to do with it than to open it.
+    let hasMore: Bool
     let action: () -> Void
     @ViewBuilder let icon: Icon
+    @ViewBuilder let entries: Entries
     @State private var isHovered = false
+
+    private var showsMore: Bool { isHovered && hasMore && underWay == nil }
 
     var body: some View {
         Button(action: action) {
             HStack(spacing: 12) {
-                icon.frame(width: 34, height: 34)
+                icon.frame(width: 34, height: 34).opacity(underWay == nil ? 1 : 0.5)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(verbatim: title).font(.body).foregroundStyle(.primary)
-                    if let detail { Text(verbatim: detail).font(.caption.monospacedDigit()).foregroundStyle(.secondary) }
+                    Text(verbatim: title).font(.body).foregroundStyle(.primary).opacity(underWay == nil ? 1 : 0.5)
+                    if let underWay {
+                        UnderWay(words: underWay).font(.caption).foregroundStyle(.secondary)
+                    } else if let detail {
+                        Text(verbatim: detail).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                    }
                 }
                 .lineLimit(1)
                 Spacer(minLength: 0)
             }
             .padding(10)
-            .background(.primary.opacity(isHovered ? 0.09 : 0.045), in: .rect(cornerRadius: 16, style: .continuous))
+            // What is written gives way to the dots.
+            .padding(.trailing, showsMore ? 28 : 0)
+            .background(.primary.opacity(isHovered && underWay == nil ? 0.09 : 0.045), in: .rect(cornerRadius: 16, style: .continuous))
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
+        .allowsHitTesting(underWay == nil)
+        .accessibilityActions { entries }
+        .overlay(alignment: .trailing) {
+            if hasMore, underWay == nil {
+                // Only unseen without the pointer: taken away, its menu would close.
+                MoreMenu { entries }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 14))
+                    .frame(width: 26, height: 26)
+                    .contentShape(.circle)
+                    .padding(.trailing, 8)
+                    .opacity(isHovered ? 1 : 0)
+                    .allowsHitTesting(isHovered)
+                    .accessibilityHidden(true)
+            }
+        }
+        .contextMenu { entries }
         .onHover { isHovered = $0 }
         .animation(.smooth(duration: 0.15), value: isHovered)
         .help(title)
@@ -285,9 +326,11 @@ struct PageCard: View {
     let open: () -> Void
     /// Where it is found on this Mac, when that is not plain.
     var note: Text?
+    /// What is being done to it, if anything. It cannot be opened meanwhile.
+    var underWay: String?
+    var stop: (() -> Void)?
 
     @State private var isHovered = false
-    @Environment(\.openURL) private var openURL
 
     private static let radius: CGFloat = 18
     private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: Self.radius, style: .continuous) }
@@ -301,33 +344,30 @@ struct PageCard: View {
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
+        .allowsHitTesting(underWay == nil)
+        .accessibilityActions { entries }
         .overlay(alignment: .topTrailing) {
-            if isHovered, let address {
-                Button("Open in Browser", systemImage: "safari") { openURL(address) }
-                    .labelStyle(.iconOnly)
-                    .font(.system(size: 15))
+            if entries.entries.count > 1, underWay == nil {
+                // Only unseen without the pointer: taken away, its menu would close.
+                MoreMenu { entries }
+                    .font(.system(size: 15, weight: .medium))
+                    .buttonStyle(.plain)
                     .frame(width: 34, height: 34)
                     .contentShape(.circle)
-                    .buttonStyle(.plain)
                     .glassEffect(.regular.interactive(), in: .circle)
                     .padding(10)
-                    .help(address.absoluteString)
-                    .transition(.opacity)
+                    .opacity(isHovered ? 1 : 0)
+                    .allowsHitTesting(isHovered)
+                    .accessibilityHidden(true)
             }
         }
         .help(note ?? Text(verbatim: address?.absoluteString ?? ""))
         .onHover { isHovered = $0 }
         .animation(.smooth(duration: 0.2), value: isHovered)
-        .contextMenu {
-            if let address {
-                Button("Open in Browser") { openURL(address) }
-                Button("Copy Address") {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(address.absoluteString, forType: .string)
-                }
-            }
-        }
+        .contextMenu { entries }
     }
+
+    private var entries: PageEntries { PageEntries(address: address, open: underWay == nil ? open : nil, stop: stop) }
 
     private var picture: some View {
         Color.clear
@@ -358,6 +398,7 @@ struct PageCard: View {
                     shape.fill(Color.call).padding(6).blur(radius: 26).opacity(isHovered ? 0.6 : 0.42)
                 }
             }
+            .opacity(underWay == nil ? 1 : 0.5)
             .shadow(color: .black.opacity(isHovered ? 0.2 : 0.1), radius: isHovered ? 20 : 12, y: isHovered ? 10 : 5)
             .scaleEffect(isHovered ? 1.012 : 1)
     }
@@ -386,7 +427,7 @@ struct PageCard: View {
 
     private var caption: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Text(title).font(.headline).lineLimit(1)
+            Text(title).font(.headline).lineLimit(1).opacity(underWay == nil ? 1 : 0.5)
             if let branch {
                 Text("\(Image(systemName: "arrow.triangle.branch")) \(branch)")
                     .font(.subheadline)
@@ -395,7 +436,9 @@ struct PageCard: View {
                     .truncationMode(.middle)
             }
             Spacer(minLength: 0)
-            if let detail {
+            if let underWay {
+                UnderWay(words: underWay).font(.subheadline).foregroundStyle(.secondary).fixedSize()
+            } else if let detail {
                 Text(verbatim: detail)
                     .font(.subheadline.monospacedDigit())
                     .foregroundStyle(.secondary)
@@ -406,9 +449,11 @@ struct PageCard: View {
 }
 
 extension PageCard {
-    init(server: DevServer, still: Stills.Still?, open: @escaping () -> Void) {
+    init(server: DevServer, still: Stills.Still?, managing: Deeds, open: @escaping () -> Void) {
         self.init(
             title: server.name, branch: server.branch, detail: String(server.port), address: server.address, still: still, open: open)
+        if managing.isStopping(server) { underWay = String(localized: "Stopping…") }
+        if managing.canStop(server) { stop = { managing.askToStop(server) } }
         if let address = server.address?.absoluteString {
             if server.localPort != server.port { note = Text("\(address), because port \(String(server.port)) is in use on this Mac") }
         } else {
