@@ -127,8 +127,9 @@ pub struct MirrorSession<F: PortForwarder> {
     told: Option<Vec<DevServer>>,
     calls: Vec<Kept>,
     told_calls: Vec<HostCall>,
-    notices: Vec<Notice>,
-    told_notices: Vec<Notice>,
+    /// `None` until the host has said which there are. One of version 0.2.0 never does.
+    notices: Option<Vec<Notice>>,
+    told_notices: Option<Vec<Notice>>,
 }
 
 impl<F: PortForwarder> MirrorSession<F> {
@@ -143,8 +144,8 @@ impl<F: PortForwarder> MirrorSession<F> {
             told: None,
             calls: Vec::new(),
             told_calls: Vec::new(),
-            notices: Vec::new(),
-            told_notices: Vec::new(),
+            notices: None,
+            told_notices: None,
         }
     }
 
@@ -187,13 +188,14 @@ impl<F: PortForwarder> MirrorSession<F> {
         Some(calls)
     }
 
-    /// The notices that stand on the host, if they have changed.
+    /// The notices that stand on the host, if they have changed. At first also that there are
+    /// none: some may be left of an earlier connection.
     pub fn changed_notices(&mut self) -> Option<Vec<Notice>> {
         if self.notices == self.told_notices {
             return None;
         }
         self.told_notices.clone_from(&self.notices);
-        Some(self.notices.clone())
+        self.notices.clone()
     }
 
     /// By project, so that the servers of one are together, and those of none come last.
@@ -261,7 +263,7 @@ impl<F: PortForwarder> MirrorSession<F> {
                 Vec::new()
             }
             Kind::Notices => {
-                self.notices = message.notices.clone().unwrap_or_default();
+                self.notices = Some(message.notices.clone().unwrap_or_default());
                 Vec::new()
             }
             Kind::Ping => {
@@ -283,8 +285,8 @@ impl<F: PortForwarder> MirrorSession<F> {
         self.told = None;
         self.calls.clear();
         self.told_calls.clear();
-        self.notices.clear();
-        self.told_notices.clear();
+        self.notices = None;
+        self.told_notices = None;
         vec![MirrorEvent::Disconnected {
             dropped_forwards: dropped,
         }]
@@ -613,6 +615,15 @@ mod tests {
         }
         session.handle(&HostMessage::notices(Vec::new()));
         assert_eq!(session.changed_notices(), Some(Vec::new()));
+
+        // Whatever an earlier connection left behind is over.
+        let mut again = MirrorSession::new(&forwarder, 0);
+        again.handle(&HostMessage::snapshot(Vec::new()));
+        assert_eq!(again.changed_notices(), None);
+        for told in [Some(Vec::new()), None] {
+            again.handle(&HostMessage::notices(Vec::new()));
+            assert_eq!(again.changed_notices(), told);
+        }
     }
 
     #[test]

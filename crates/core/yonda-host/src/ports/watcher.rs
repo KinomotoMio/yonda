@@ -73,21 +73,22 @@ impl PortWatcher {
         calls.and_then(Result::ok).unwrap_or_default()
     }
 
-    fn current_notices(&self) -> Vec<Notice> {
+    /// `None` where none are kept, or they cannot be read.
+    fn current_notices(&self) -> Option<Vec<Notice>> {
         let now = std::time::UNIX_EPOCH.elapsed().map_or(0, |since| since.as_secs());
-        let notices = self.notices.as_ref().map(|notices| notices.standing(now));
-        notices.and_then(Result::ok).unwrap_or_default()
+        self.notices.as_ref()?.standing(now).ok()
     }
 
     /// Emits a `hello`, then a `snapshot` on every change, and the `calls` and `notices`
-    /// likewise. Returns when `emit` returns false, meaning the consumer is gone.
+    /// likewise. That no notice stands is said at first, too: whoever was connected before may
+    /// still show one. Returns when `emit` returns false, meaning the consumer is gone.
     pub fn run(&mut self, mut emit: impl FnMut(&HostMessage) -> bool) {
         if !emit(&HostMessage::hello(self.hostname.clone())) {
             return;
         }
         let mut last: Option<Vec<ListeningPort>> = None;
         let mut last_calls = Vec::new();
-        let mut last_notices = Vec::new();
+        let mut last_notices = None;
         let mut last_write = Instant::now();
         loop {
             let calls = self.current_calls();
@@ -113,12 +114,13 @@ impl PortWatcher {
                 last_write = Instant::now();
             }
             // After the calls, so that who hears of an agent by a call knows it.
-            let notices = self.current_notices();
-            if notices != last_notices {
+            if let Some(notices) = self.current_notices()
+                && last_notices.as_ref() != Some(&notices)
+            {
                 if !emit(&HostMessage::notices(notices.clone())) {
                     return;
                 }
-                last_notices = notices;
+                last_notices = Some(notices);
                 last_write = Instant::now();
             }
             std::thread::sleep(self.interval);
@@ -231,5 +233,14 @@ mod tests {
         watcher.notices = Some(notices);
         let kinds: Vec<Kind> = collect(&mut watcher, 4).iter().map(|message| message.kind).collect();
         assert_eq!(kinds, [Kind::Hello, Kind::Snapshot, Kind::Notices, Kind::Ping]);
+    }
+
+    #[test]
+    fn that_no_notice_stands_is_told_at_first() {
+        let mut watcher = watcher(vec![vec![]], None);
+        watcher.notices = Some(Notices::new(crate::notices::tests::Memory::default()));
+        let seen = collect(&mut watcher, 4);
+        assert_eq!(seen[2], HostMessage::notices(Vec::new()));
+        assert_eq!(seen[3], HostMessage::ping());
     }
 }
