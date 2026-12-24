@@ -15,6 +15,8 @@ struct PageArea<Back: View, Actions: View>: View {
     @ViewBuilder let back: Back
     @ViewBuilder let actions: Actions
 
+    @Environment(\.colorScheme) private var systemScheme
+
     private var isAbsent: Bool { absence != nil || page.problem != nil }
 
     var body: some View {
@@ -38,6 +40,11 @@ struct PageArea<Back: View, Actions: View>: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .overlay(alignment: .top) {
+            DownloadNote(downloads: page.downloads)
+                .padding(.top, 2 * PageBar<Back, Actions>.margin + PageBar<Back, Actions>.height)
+                .environment(\.colorScheme, isAbsent ? systemScheme : page.isDarkAbove.map { $0 ? .dark : .light } ?? systemScheme)
+        }
         .ignoresSafeArea()
         .modifier(
             PageBar(title: title, subtitle: subtitle, page: page, stays: isAbsent) {

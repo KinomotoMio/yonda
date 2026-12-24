@@ -238,6 +238,12 @@ gives way in the same manner: once the person uses the page it is small, and
 page that scrolls, or has something to use all along its bottom, is told to keep
 clear of it.
 
+A page that hands over a file, by a `download` link, an `attachment` or a kind that
+cannot be shown, stays as it is, and the file is saved in the Downloads folder under
+a name of its own ([PageDownloads](../platforms/darwin/Sources/macOS/YondaViewerKit/Calls/PageDownloads.swift)).
+Only the page in front may do so. macOS's mark that a file came from elsewhere stays
+on it. A download goes on when its window is closed.
+
 When a window channel ends, [the client](../crates/core/yonda-client/src/window.rs)
 sends the observer an optional `ConnectionFailure`. A local disconnect has
 no failure. A transport diagnosis takes precedence over an incomplete last

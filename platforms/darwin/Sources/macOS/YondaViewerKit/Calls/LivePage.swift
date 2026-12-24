@@ -42,13 +42,19 @@ final class LivePage: NSObject {
     @ObservationIgnored let view = PointableWebView()
     /// The places in it an agent marked.
     let marking = Marking()
+    /// The files it has given the person.
+    let downloads: PageDownloads
     /// How far to scroll it once it is here.
     @ObservationIgnored private var restored: [[String: Any]]?
     @ObservationIgnored private var isArriving = false
     @ObservationIgnored private var site: URL?
     @ObservationIgnored private let world = WKContentWorld.world(name: PageScript.world)
+    /// Opens what is not of this site.
+    @ObservationIgnored private let openOutside: (URL) -> Void
 
-    override init() {
+    init(downloads: PageDownloads? = nil, openOutside: @escaping (URL) -> Void = { NSWorkspace.shared.open($0) }) {
+        self.downloads = downloads ?? PageDownloads()
+        self.openOutside = openOutside
         super.init()
         let content = view.web.configuration.userContentController
         content.addUserScript(
@@ -369,19 +375,41 @@ extension LivePage: WKNavigationDelegate {
     }
 
     func webView(_ web: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-        if (error as? URLError)?.code != .cancelled { problem = error.localizedDescription }
+        // Nothing went wrong: what was asked for is saved as a file, and the page stays.
+        if (error as NSError).domain == Self.webKitErrors, (error as NSError).code == Self.becameADownload {
+            isArriving = false
+        } else if (error as? URLError)?.code != .cancelled {
+            problem = error.localizedDescription
+        }
     }
+
+    /// WebKit's own names for these (WebKitErrorDomain, WebKitErrorFrameLoadInterruptedByPolicyChange)
+    /// belong to its older interface.
+    private static let (webKitErrors, becameADownload) = ("WebKitErrorDomain", 102)
 
     /// Links that lead away from the site open in the person's browser; this window is for
     /// the page the call is about.
     func webView(_ web: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
+        if action.shouldPerformDownload { return view.isInFront ? .download : .cancel }
         guard let url = action.request.url, action.targetFrame?.isMainFrame ?? true else { return .allow }
         guard ["http", "https", "mailto"].contains(url.scheme ?? "") else { return .allow }
         if url.host() == site?.host(), url.port == site?.port, action.targetFrame != nil { return .allow }
         if action.navigationType != .linkActivated, action.targetFrame != nil { return .allow }
-        NSWorkspace.shared.open(url)
+        openOutside(url)
         return .cancel
     }
+
+    /// Only a page the person has before them saves anything: one out of sight is not to fill
+    /// their Downloads folder.
+    func webView(_ web: WKWebView, decidePolicyFor response: WKNavigationResponse) async -> WKNavigationResponsePolicy {
+        let disposition = (response.response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Disposition") ?? ""
+        let isFile = disposition.trimmingCharacters(in: .whitespaces).lowercased().hasPrefix("attachment")
+        guard isFile || !response.canShowMIMEType else { return .allow }
+        return view.isInFront ? .download : .cancel
+    }
+
+    func webView(_ web: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) { downloads.take(download) }
+    func webView(_ web: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) { downloads.take(download) }
 }
 
 /// What a page may ask a browser to show.

@@ -43,6 +43,12 @@ final class PointableWebView: NSView {
             height: max(0, bounds.height - covered.top - covered.bottom))
     }
 
+    /// Whether the person has it before them: in a window that is there, and not behind another
+    /// version of the page.
+    var isInFront: Bool {
+        window?.isVisible == true && superview?.subviews.last { $0 is PointableWebView } === self
+    }
+
     private func drawOutline() {
         outlined.show(outline?.offsetBy(dx: covered.left, dy: covered.top), gliding: isCatching)
     }
