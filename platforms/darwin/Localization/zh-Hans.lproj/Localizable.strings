@@ -96,7 +96,7 @@
 "A page an agent serves on %@ appears here." = "Agent 在 %@ 上跑起来的页面会出现在这里。";
 "What is running cannot be listed: %@" = "列不出正在运行的页面：%@";
 "This Mac has no free port for it" = "这台 Mac 没有空闲端口给它";
-"%@, because port %@ is in use on this Mac" = "%1$@，因为这台 Mac 的 %2$@ 端口已被占用";
+"Port %@ on %@" = "%2$@ 上的端口 %1$@";
 "Open in Browser" = "用浏览器打开";
 "Open the page in your browser, where you are signed in" = "在浏览器里打开，那里有你的登录状态";
 "Open in New Window" = "在新窗口中打开";

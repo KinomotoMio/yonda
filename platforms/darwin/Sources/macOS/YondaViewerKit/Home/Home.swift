@@ -202,7 +202,7 @@ struct Running<Accessory: View, Note: View>: View {
                     ForEach(others, id: \.port) { server in
                         let entries = PageEntries(server: server, managing: managing, open: { click(server) }, openApart: turnOut(server))
                         Tile(
-                            title: server.name, detail: "localhost:\(server.localPort ?? server.port)",
+                            title: server.name, detail: "localhost:\(server.portHere)", note: server.portNote(on: managing.name()),
                             underWay: managing.isStopping(server) ? String(localized: "Stopping…") : nil,
                             hasMore: entries.entries.count > 1, isApart: isApart(server), action: { click(server) }
                         ) {
@@ -240,6 +240,8 @@ struct Tiles<Content: View>: View {
 struct Tile<Icon: View, Entries: View>: View {
     let title: String
     let detail: String?
+    /// What more there is to say of it, for whoever rests the pointer on it.
+    var note: String?
     /// What is being done to it, if anything. It cannot be opened meanwhile.
     let underWay: String?
     /// There is more to do with it than to open it.
@@ -298,7 +300,7 @@ struct Tile<Icon: View, Entries: View>: View {
         .contextMenu { entries }
         .onHover { isHovered = $0 }
         .animation(.smooth(duration: 0.15), value: isHovered)
-        .help(title)
+        .help([title, note].compactMap(\.self).joined(separator: "\n"))
     }
 }
 
@@ -530,17 +532,13 @@ struct PageCard: View {
 extension PageCard {
     init(server: DevServer, still: Stills.Still?, managing: Deeds, isApart: Bool, openApart: (() -> Void)?, open: @escaping () -> Void) {
         self.init(
-            title: server.name, branch: server.branch, detail: String(server.port), address: server.address, still: still, open: open)
+            title: server.name, branch: server.branch, detail: server.ports, address: server.address, still: still, open: open)
         self.isApart = isApart
         self.openApart = openApart
         if managing.isStopping(server) { underWay = String(localized: "Stopping…") }
         isReached = managing.isReached()
         if managing.canStop(server), isReached { stop = { managing.askToStop(server) } }
-        if let address = server.address?.absoluteString {
-            if server.localPort != server.port { note = Text("\(address), because port \(String(server.port)) is in use on this Mac") }
-        } else {
-            note = Text("This Mac has no free port for it")
-        }
+        note = server.address == nil ? Text("This Mac has no free port for it") : server.portNote(on: managing.name()).map { Text(verbatim: $0) }
     }
 }
 

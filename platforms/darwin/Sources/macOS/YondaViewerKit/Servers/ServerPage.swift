@@ -103,7 +103,7 @@ extension Shown {
     }
 
     func subtitle(of key: PageKey) -> String {
-        let address = "localhost:\(lastServer(of: key)?.localPort ?? key.port)"
+        let address = "localhost:\(lastServer(of: key)?.portHere ?? key.port)"
         return key.host == nil ? address : String(localized: "\(address) on \(session.hostLabel)")
     }
 }

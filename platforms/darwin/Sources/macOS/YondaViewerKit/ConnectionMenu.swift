@@ -40,7 +40,7 @@ public struct ConnectionMenu: View {
         Section("Running on \(session.hostLabel)") {
             let running = (session.servers.running ?? []).filter { $0.address != nil }
             ForEach(running.prefix(12), id: \.port) { server in
-                Button("\(server.project ?? server.process)  \(String(server.localPort ?? server.port))") {
+                Button("\(server.project ?? server.process)  \(String(server.portHere))") {
                     if let address = server.address { openURL(address) }
                 }
             }

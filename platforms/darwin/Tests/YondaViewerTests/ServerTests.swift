@@ -72,6 +72,16 @@ private func until(_ done: () -> Bool) async throws {
         #expect(session.servers.running == nil)
     }
 
+    @Test func aPortIsSaidAsTheOneThatWorksHere() {
+        #expect(shop.portHere == 15173 && shop.ports == "15173 → 5173")
+        #expect(shop.portNote(on: "studio") == "localhost:15173\nPort 5173 on studio")
+        let same = DevServer(project: "shop", process: "node", port: 5173, localPort: 5173, pid: 7)
+        #expect(same.portHere == 5173 && same.ports == "5173" && same.portNote(on: "studio") == nil)
+        // There is no way to it, so there is no other number.
+        let none = DevServer(project: "shop", process: "node", port: 5173, localPort: nil, pid: 7)
+        #expect(none.ports == "5173" && none.portNote(on: "studio") == nil)
+    }
+
     @Test func whatWasRunningStandsUntilTheHostSaysOtherwise() async throws {
         let mirrors = TestMirrors()
         let servers = mirrors.servers()
