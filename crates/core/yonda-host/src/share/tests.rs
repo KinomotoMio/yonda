@@ -1069,3 +1069,85 @@ fn disconnecting_stops_the_capture() {
     }
     panic!("capture was not stopped: {:?}", provider.log());
 }
+
+fn key(usage: u16, down: bool) -> ClientMessage {
+    ClientMessage::Input {
+        event: InputEvent::Key {
+            usage,
+            down,
+            modifiers: 0,
+        },
+    }
+}
+
+/// What the provider was asked to do from the first input on.
+fn since_input(provider: &FakeProvider) -> Vec<String> {
+    let log = provider.log();
+    let first = log.iter().position(|line| line.starts_with("input"));
+    log[first.expect("some input")..].to_vec()
+}
+
+fn eventually(what: &str, is_so: impl Fn() -> bool) {
+    let waited = Instant::now();
+    while !is_so() {
+        assert!(waited.elapsed() < Duration::from_secs(1), "{what}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn what_is_still_held_comes_up_before_a_window_is_let_go_of() {
+    let mut client = Client::connect();
+    client.open(1);
+    // Command and a letter stay down. Return came up, and Caps Lock is a state.
+    for (usage, down) in [(0xE3, true), (0x28, true), (0x04, true), (0x28, false), (0x39, true)] {
+        client.send(key(usage, down));
+    }
+    client.send(ClientMessage::Close);
+    assert!(matches!(client.control(), ServerMessage::Closed { .. }));
+    assert_eq!(
+        since_input(&client.provider)[5..],
+        [
+            "input Key { usage: 4, down: false, modifiers: 0 }",
+            "input Key { usage: 227, down: false, modifiers: 0 }",
+            "stop"
+        ]
+    );
+
+    // Said once: nothing is owed for the window opened next.
+    client.open(2);
+    client.send(ClientMessage::Close);
+    assert!(matches!(client.control(), ServerMessage::Closed { .. }));
+    assert_eq!(client.provider.log().last().unwrap(), "stop");
+    let ups = client
+        .provider
+        .log()
+        .iter()
+        .filter(|line| line.contains("down: false"))
+        .count();
+    assert_eq!(ups, 3);
+}
+
+#[test]
+fn a_connection_lost_during_a_drag_lets_go_of_the_button_where_it_was() {
+    let mut client = Client::connect();
+    client.open(1);
+    client.send(ClientMessage::Input {
+        event: InputEvent::PointerDown {
+            x: 0.1,
+            y: 0.2,
+            button: 0,
+            clicks: 1,
+        },
+    });
+    client.send(ClientMessage::Input {
+        event: InputEvent::PointerMove { x: 0.5, y: 0.75 },
+    });
+    let provider = Arc::clone(&client.provider);
+    drop(client);
+    eventually("the capture goes on", || provider.log().last().unwrap() == "stop");
+    assert_eq!(
+        since_input(&provider)[2..],
+        ["input PointerUp { x: 0.5, y: 0.75, button: 0 }", "stop"]
+    );
+}

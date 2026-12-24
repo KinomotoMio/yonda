@@ -9,9 +9,11 @@
 
 mod copying;
 mod direct;
+mod held;
 
 use copying::Copying;
 pub use direct::{Link, NotSent, Offers, PathState, Sent, Span};
+use held::Held;
 
 use std::io::{BufWriter, Read, Write};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
@@ -524,6 +526,8 @@ struct Session {
     records: Arc<Records>,
     on_streaming: Option<Arc<dyn Fn(bool) + Send + Sync>>,
     copying: Arc<Copying>,
+    /// What the client holds down in the window it has open.
+    held: Mutex<Held>,
 }
 
 impl Session {
@@ -616,10 +620,20 @@ impl Session {
     fn stop_current(&self) -> bool {
         let capture = self.current.swap(0, Ordering::SeqCst);
         if capture != 0 {
-            self.provider.stop(capture);
-            self.streaming(false);
+            self.let_go(capture);
         }
         capture != 0
+    }
+
+    /// The client is done with a capture: what it held down there comes up, while the
+    /// provider still knows where that is, and then the capture stops.
+    fn let_go(&self, capture: u64) {
+        let owed = self.held.lock().unwrap().owed();
+        for event in owed {
+            let _ = self.provider.input(capture, event);
+        }
+        self.provider.stop(capture);
+        self.streaming(false);
     }
 
     fn streaming(&self, is_streaming: bool) {
@@ -762,8 +776,15 @@ impl Session {
                 if copies {
                     self.copying.begin(provider.as_ref());
                 }
-                if let Err(message) = provider.input(capture, event) {
-                    outbox.control(ServerMessage::Error { message });
+                // A clipboard can be large, and nothing of it is held.
+                let done = (!pastes).then(|| event.clone());
+                match provider.input(capture, event) {
+                    Ok(()) => {
+                        if let Some(done) = done {
+                            self.held.lock().unwrap().saw(&done);
+                        }
+                    }
+                    Err(message) => outbox.control(ServerMessage::Error { message }),
                 }
                 if copies {
                     copying::watch(&self.copying, provider, outbox);
@@ -992,6 +1013,7 @@ pub fn serve(
         records: serving.records,
         on_streaming: serving.on_streaming,
         copying: Arc::default(),
+        held: Mutex::default(),
     });
     // Pacing has to go on when nothing else happens: no frames, because the picture is not
     // changing or sending is stopped, and no reports, because nothing is arriving.
