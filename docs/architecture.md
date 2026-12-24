@@ -581,7 +581,8 @@ another name, gives it to root, checks the signature and the identifier of that 
 renames it into place. It then ends `coreaudiod`, which macOS starts again, so all sound stops
 for a moment. If the microphone does not appear within ten seconds, the plug-in is removed and the
 audio service restarted once more. A plug-in marked as downloaded is refused. Uninstalling Yonda
-leaves the plug-in, so remove it first. `yonda microphone status` says what is there, and needs
+leaves the plug-in, so remove it first. Where the same version is installed and shown,
+`install` changes nothing. `yonda microphone status` says what is there, and needs
 no administrator.
 
 No program is switched to this microphone, and the default one stays as it is.

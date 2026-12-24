@@ -42,7 +42,7 @@ pub enum Status {
 /// What came of an installation that nothing was wrong with.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Installed {
-    /// This version was there, and nothing was touched.
+    /// This version was there and macOS shows it. Nothing was touched.
     Already(String),
     Now(String),
     /// It is in its place, and the audio service that would load it did not start again.
@@ -195,7 +195,8 @@ fn install_with(
 ) -> Result<Installed, Refused> {
     let version = version(bundle).ok_or(Refused::NoApp)?;
     let place = folder.join(BUNDLE);
-    if there(&place)?.as_ref() == Some(&version) {
+    // One that macOS does not show is put in anew, which tells whether macOS loads it.
+    if there(&place)?.as_ref() == Some(&version) && system.is_seen() {
         return Ok(Installed::Already(version));
     }
     if let Some(marked) = quarantined(bundle) {
@@ -487,8 +488,9 @@ pub(crate) mod tests {
         ran: RefCell<Vec<String>>,
         audio: Cell<Option<i32>>,
         restarts: bool,
-        /// Whether the plug-in is loaded by an audio service that finds it when it starts.
-        loads: bool,
+        /// Which versions an audio service loads that finds them when it starts.
+        loads: fn(&str) -> bool,
+        shown: Cell<bool>,
         signature: (i32, &'static str),
     }
 
@@ -509,6 +511,8 @@ pub(crate) mod tests {
                 "/usr/bin/killall coreaudiod" => {
                     if self.restarts {
                         self.audio.set(self.audio.get().map(|pid| pid + 1));
+                        self.shown
+                            .set(version(&self.place()).is_some_and(|it| (self.loads)(&it)));
                     }
                     (0, String::new())
                 }
@@ -530,7 +534,7 @@ pub(crate) mod tests {
         }
 
         fn is_seen(&self) -> bool {
-            self.loads && self.path.join("HAL").join(BUNDLE).exists()
+            self.shown.get()
         }
 
         fn within(&self, _: Duration, so: &dyn Fn() -> bool) -> bool {
@@ -569,7 +573,8 @@ pub(crate) mod tests {
                 ran: RefCell::default(),
                 audio: Cell::new(Some(100)),
                 restarts: true,
-                loads: true,
+                loads: |_| true,
+                shown: Cell::new(false),
                 signature: (0, IDENTIFIER),
             };
             write_bundle(&bench.source(), IDENTIFIER, "1.0");
@@ -586,9 +591,9 @@ pub(crate) mod tests {
 
         /// What came of it, and whether the person was told of the silence first.
         fn install(&self) -> (Result<Installed, Refused>, bool) {
-            let told = Cell::new(false);
+            let (told, before) = (Cell::new(false), self.restarts());
             let done = install_with(self, &self.source(), &self.path.join("HAL"), || {
-                assert!(!self.ran.borrow().iter().any(|line| line.contains("killall")));
+                assert_eq!(self.restarts(), before);
                 told.set(true);
             });
             (done, told.get())
@@ -731,9 +736,29 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn one_that_is_there_and_not_shown_is_given_another_chance() {
+        for loads in [true, false] {
+            let mut bench = Bench::new("again");
+            bench.restarts = false;
+            assert_eq!(bench.install().0.unwrap(), Installed::AfterRestart("1.0".into()));
+            bench.restarts = true;
+            bench.loads = if loads { |_| true } else { |_| false };
+            let (done, told) = bench.install();
+            assert!(told);
+            if loads {
+                assert_eq!(done.unwrap(), Installed::Now("1.0".into()));
+                assert_eq!(bench.left(), [BUNDLE]);
+            } else {
+                assert_eq!(done.unwrap(), Installed::NotLoaded);
+                assert!(bench.left().is_empty());
+            }
+        }
+    }
+
+    #[test]
     fn what_macos_does_not_load_is_taken_out_again() {
         let mut bench = Bench::new("refused");
-        bench.loads = false;
+        bench.loads = |_| false;
         assert_eq!(bench.install().0.unwrap(), Installed::NotLoaded);
         assert!(bench.left().is_empty());
         assert_eq!(bench.restarts(), 2);
