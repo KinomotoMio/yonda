@@ -177,6 +177,7 @@ public struct ViewerView<Accessory: View>: View {
         ToolbarItemGroup {
             if session.openWindow != nil {
                 PictureMenu()
+                if session.sound != .unknown { SoundButton(session: session) }
                 Toggle("Text Bar", systemImage: "keyboard", isOn: $showTextBar)
                     .help("Show the bar for sending text typed on this Mac")
             }

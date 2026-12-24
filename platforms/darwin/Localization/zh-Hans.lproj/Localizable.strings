@@ -137,6 +137,11 @@
 "Stop Viewing Window" = "停止查看窗口";
 "Refresh Windows" = "刷新窗口列表";
 "Text" = "文字";
+"Sound" = "声音";
+"Hear what plays on %@" = "听到 %@ 上播放的声音";
+"The sound of %@ cannot be heard: %@" = "听不到 %1$@ 的声音：%2$@";
+"On" = "开";
+"Off" = "关";
 "Text Bar" = "文字栏";
 "Show the bar for sending text typed on this Mac" = "显示文字栏，把在这台 Mac 上写好的文字送过去";
 "Send this text to the window" = "把这段文字送到窗口里";

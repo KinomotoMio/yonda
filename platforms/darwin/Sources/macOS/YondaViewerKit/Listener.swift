@@ -93,9 +93,13 @@ final class Listener: WindowObserver, @unchecked Sendable {
         onMain { $0.clipboard.copiedThere(clipboard) }
     }
 
-    // The viewer does not ask for sound yet, so it hears of none.
-    func hears(can: Bool, problem: String?) {}
-    func audible() {}
+    func hears(can: Bool, problem: String?) {
+        onMain { $0.hears(problem: can ? nil : problem) }
+    }
+
+    func audible() {
+        onMain { $0.audible() }
+    }
 
     func failed(message: String) {
         onMain { $0.failed(message: message) }

@@ -16,6 +16,8 @@ private final class TestConnection: WindowConnectionProtocol {
         var rejectOpen = false
         var input = [InputEvent]()
         var rests = [Bool]()
+        var hears = [Bool]()
+        var turns = 0
     }
     let calls = Mutex(Calls())
     var recorded: Calls { calls.withLock { $0 } }
@@ -32,8 +34,11 @@ private final class TestConnection: WindowConnectionProtocol {
     func shown(timestampUs: UInt64) {}
     func requestKeyframe() {}
     func rest(resting: Bool) { calls.withLock { $0.rests.append(resting) } }
-    func hear(on: Bool) {}
-    func nextSound() -> SoundTurn { .rest }
+    func hear(on: Bool) { calls.withLock { $0.hears.append(on) } }
+    func nextSound() -> SoundTurn {
+        calls.withLock { $0.turns += 1 }
+        return .rest
+    }
 }
 
 /// A callback travels through the listener's serial queue and then the main
@@ -199,7 +204,7 @@ private func flush(_ listener: Listener) async {
 
     @Test func thatNobodyLooksIsSaidAgainToANewConnection() async throws {
         let session = Session(
-            arguments: Arguments(["--host", "1"]), servers: HostServers(), clipboard: SharedClipboard())
+            arguments: Arguments(["--host", "1"]), servers: HostServers(), clipboard: SharedClipboard(), player: TestPlayer())
         var (isVisible, now) = (true, 100.0)
         session.unseen.isVisible = { isVisible }
         session.unseen.now = { now }
@@ -225,6 +230,80 @@ private func flush(_ listener: Listener) async {
         #expect(second.recorded.rests == [true, false])
         #expect(first.recorded.rests == [true])
         session.disconnect()
+    }
+
+    /// What the person chose holds for every connection, and is there the next time.
+    @Test func soundIsOnUntilItIsSwitchedOffAndThenStaysOff() async throws {
+        // One name each time: the system keeps an empty file of every one there was.
+        let suite = "yonda-sound-there"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defaults.removePersistentDomain(forName: suite)
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let player = TestPlayer()
+        func session() -> Session {
+            Session(
+                arguments: Arguments(["--host", "1"]), servers: HostServers(), clipboard: SharedClipboard(), player: player,
+                soundDefaults: defaults)
+        }
+        func connect(_ session: Session) async throws -> (TestConnection, Listener) {
+            let listener = try #require(session.beginConnection())
+            let connection = TestConnection()
+            session.finishConnection(.success(connection), for: listener)
+            listener.connected(hostname: nil)
+            listener.opened(window: 4, width: 640, height: 480, codec: "h264")
+            await flush(listener)
+            return (connection, listener)
+        }
+        let first = session()
+        let (connection, listener) = try await connect(first)
+        #expect(connection.recorded.hears == [true])
+        #expect(first.sound == .unknown, "a host from before sound never answers")
+        listener.hears(can: true, problem: nil)
+        await flush(listener)
+        #expect(first.sound == .on)
+        #expect(player.next == nil)
+        listener.audible()
+        await flush(listener)
+        #expect(player.next?() == .rest)
+        #expect(connection.recorded.turns == 1)
+
+        first.play(sound: false)
+        #expect(connection.recorded.hears == [true, false])
+        #expect(player.next == nil)
+        #expect(first.sound == .off)
+        // Both were on their way.
+        listener.audible()
+        listener.hears(can: false, problem: nil)
+        await flush(listener)
+        #expect(player.next == nil)
+        #expect(first.sound == .off)
+
+        let (again, _) = try await connect(first)
+        #expect(again.recorded.hears == [false])
+        #expect(first.sound == .unknown)
+        first.disconnect()
+        let second = session()
+        let (other, _) = try await connect(second)
+        #expect(other.recorded.hears == [false])
+        second.play(sound: true)
+        #expect(other.recorded.hears == [false, true])
+        second.disconnect()
+    }
+
+    @Test func whySoundDoesNotComeIsKeptUntilItDoes() async throws {
+        let (session, listener) = try startedSession()
+        listener.connected(hostname: nil)
+        listener.opened(window: 4, width: 640, height: 480, codec: "h264")
+        listener.hears(can: false, problem: "it is Yonda")
+        await flush(listener)
+        #expect(session.sound == .impossible("it is Yonda"))
+        #expect(session.openWindow == 4)
+        #expect(session.problem == nil, "the picture is there, so there is no banner")
+        listener.hears(can: true, problem: nil)
+        await flush(listener)
+        #expect(session.sound != .impossible("it is Yonda"))
+        session.disconnect()
+        #expect(session.sound == .unknown)
     }
 
     @Test func aHostWithoutPeriodicFeedbackCanBeQuiet() async throws {
@@ -278,7 +357,7 @@ private func flush(_ listener: Listener) async {
         let pasteboard = NSPasteboard(name: .init("yonda-test-\(UUID().uuidString)"))
         defer { pasteboard.releaseGlobally() }
         let session = Session(
-            arguments: Arguments(["--host", "1"]), servers: HostServers(), clipboard: SharedClipboard(pasteboard: pasteboard))
+            arguments: Arguments(["--host", "1"]), servers: HostServers(), clipboard: SharedClipboard(pasteboard: pasteboard), player: TestPlayer())
         let listener = try #require(session.beginConnection())
         let connection = TestConnection()
         session.finishConnection(.success(connection), for: listener)

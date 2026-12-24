@@ -63,7 +63,7 @@ the same window provider and Rust server. The app manages them through
 | Call a person and take the answer | CLI and full app, on one machine | CLI builds, unverified | Missing | Missing |
 | Capture and control | ScreenCaptureKit and Accessibility | Missing | Missing | Outside the proposed viewer scope |
 | Decode and display | VideoToolbox and AppKit | Missing | Missing | Missing |
-| Sound | ScreenCaptureKit, AudioToolbox and AVFAudio; the viewer does not ask for it yet | Missing | Missing | Missing |
+| Sound | ScreenCaptureKit, AudioToolbox and AVFAudio, tested with a tone | Missing | Missing | Missing |
 | End-to-end validation | Local SSH loopback with a test pattern | None | None | None |
 
 Only macOS has a working application. The Windows and WebAssembly checks build

@@ -62,6 +62,21 @@ public final class Session {
     private(set) var pictureEdge: PictureEdge?
     /// How the stream is doing, as the host last reported it.
     public internal(set) var stats: StreamStats?
+    /// What there is to hear of the other Mac: unknown from one that does not say.
+    enum Sound: Equatable {
+        case unknown, on, off
+        case impossible(String)
+    }
+    var sound: Sound {
+        guard hasSoundAnswer else { return .unknown }
+        if let soundProblem { return .impossible(soundProblem) }
+        return playsSound ? .on : .off
+    }
+    /// What the person chose, here and for every other Mac.
+    private(set) var playsSound: Bool
+    private var hasSoundAnswer = false
+    private var soundProblem: String?
+    private static let playsSoundKey = "playsSound"
     /// For how many seconds nothing at all has come from a host that would have sent
     /// something: the connection is not carrying. Nil while it is.
     public private(set) var silentSeconds: Int?
@@ -70,6 +85,8 @@ public final class Session {
     @ObservationIgnored let video = VideoView()
     @ObservationIgnored let unseen: Unseen
     @ObservationIgnored let clipboard: SharedClipboard
+    @ObservationIgnored private let player: SoundPlaying
+    @ObservationIgnored private let soundDefaults: UserDefaults
     @ObservationIgnored private let sshArgs: [String]
     @ObservationIgnored private let remoteYonda: String?
     @ObservationIgnored private let remembersHosts: Bool
@@ -89,12 +106,18 @@ public final class Session {
     /// `--ssh-arg <arg>` (repeatable) and `--remote-yonda <path>` change how the host is
     /// reached; `--host <host>` names one to use without remembering it.
     public convenience init(arguments: Arguments = Arguments()) {
-        self.init(arguments: arguments, servers: HostServers(), clipboard: SharedClipboard())
+        self.init(arguments: arguments, servers: HostServers(), clipboard: SharedClipboard(), player: SoundPlayer())
     }
 
-    init(arguments: Arguments, servers: HostServers, clipboard: SharedClipboard) {
+    init(
+        arguments: Arguments, servers: HostServers, clipboard: SharedClipboard, player: SoundPlaying,
+        soundDefaults: UserDefaults = .standard
+    ) {
         self.servers = servers
         self.clipboard = clipboard
+        self.player = player
+        self.soundDefaults = soundDefaults
+        playsSound = soundDefaults.object(forKey: Self.playsSoundKey) as? Bool ?? true
         unseen = Unseen(video)
         sshArgs = arguments.values("--ssh-arg")
         remoteYonda = arguments.value("--remote-yonda")
@@ -241,6 +264,7 @@ public final class Session {
         remember(host)
         // It was said to the connection before this one, and holds for that one only.
         if unseen.isResting { try? connection?.rest(resting: true) }
+        try? connection?.hear(on: playsSound)
         refresh()
     }
 
@@ -290,6 +314,9 @@ public final class Session {
         connection?.disconnect()
         connection = nil
         listener = nil
+        player.stop()
+        hasSoundAnswer = false
+        soundProblem = nil
         windowsHostname = nil
         clipboard.forget()
         windows = []
@@ -445,6 +472,26 @@ public final class Session {
         case .clipboard(let clipboard): try? connection?.input(event: .clipboard(clipboard: clipboard))
         case .tooLarge: problem = String(localized: "What you copied is too large to paste on \(hostLabel). Copy a smaller part of it.")
         }
+    }
+
+    /// Remembered. Without it the other Mac does not send any, so it costs nothing.
+    func play(sound: Bool) {
+        playsSound = sound
+        soundDefaults.set(sound, forKey: Self.playsSoundKey)
+        if !sound { player.stop() }
+        try? connection?.hear(on: sound)
+    }
+
+    /// The host says whether the sound of what is shown comes, or why it does not.
+    func hears(problem: String?) {
+        hasSoundAnswer = true
+        soundProblem = problem
+    }
+
+    /// Sound has come after there was none.
+    func audible() {
+        guard playsSound, let connection else { return }
+        player.play { connection.nextSound() }
     }
 
     public func dismissProblem() {

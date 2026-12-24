@@ -96,8 +96,12 @@ struct SessionLoopbackTests {
         let ssh = try #require(env["YONDA_TEST_SSH_CONFIG"])
         let helper = try #require(env["YONDA_TEST_REMOTE"])
         let target = try #require(env["YONDA_TEST_TARGET"])
+        // The test pattern sounds, and nobody is to hear it.
+        let player = TestPlayer()
         func client(_ path: String) -> Session {
-            Session(arguments: Arguments(["--host", target, "--ssh-arg", "-F", "--ssh-arg", ssh, "--remote-yonda", path]))
+            Session(
+                arguments: Arguments(["--host", target, "--ssh-arg", "-F", "--ssh-arg", ssh, "--remote-yonda", path]),
+                servers: HostServers(), clipboard: SharedClipboard(), player: player)
         }
         let session = client(helper)
         defer { session.disconnect() }
@@ -115,6 +119,7 @@ struct SessionLoopbackTests {
         #expect(session.opening == nil)
         #expect(session.pictureSize == CGSize(width: 1280, height: 960))
         #expect(session.silentSeconds == nil)
+        try await awaitEvent("sound to play", session) { session.sound != .unknown && player.next != nil }
         session.closeWindow()
         try await awaitEvent("a closed stream", session) { session.selection == nil }
         #expect(session.phase == .connected)

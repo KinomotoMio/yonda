@@ -163,7 +163,14 @@ forwarding have separate controls.
   the connection. A bitrate you choose is held, and can cause stalls on a slower
   link.
 - Each viewer shows one window or display at a time. Resizing a window on the host
-  keeps the original stream dimensions. Audio and pointer shape are unavailable.
+  keeps the original stream dimensions. Pointer shape is unavailable.
+- You hear what plays there. A window brings the sound of its whole application, a
+  display that of its Mac, notifications included. Switch it off with the speaker in the
+  toolbar, and nothing is sent; Yonda remembers that. The host's own speakers stay as they
+  are, so with both Macs in one room you hear everything twice. A browser or the iOS
+  Simulator may play through a helper process that a single window leaves out: open the
+  display instead. Changing the picture's size or settings interrupts the sound briefly.
+  Without a speaker in the toolbar, the host runs a version of Yonda that sends no sound.
 - Copy in the host's window and paste here, or the other way round, text or a picture.
   What you copied here is sent only when you paste into the host's window. Switch this
   off in **Settings → Viewing**.

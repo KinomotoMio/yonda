@@ -98,7 +98,7 @@ private final class SmallServer: Sendable {
     }
 
     @Test func leavingAPageKeepsTheConnection() {
-        let session = Session(arguments: Arguments(["--host", "studio"]), servers: HostServers(), clipboard: SharedClipboard())
+        let session = Session(arguments: Arguments(["--host", "studio"]), servers: HostServers(), clipboard: SharedClipboard(), player: TestPlayer())
         session.show(server: 5173)
         #expect(session.shownServer == 5173)
         session.leave()

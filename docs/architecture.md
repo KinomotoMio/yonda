@@ -346,7 +346,7 @@ connection carries latency-sensitive traffic once it is established.
 | What an open app says of itself: whether it shares windows, what macOS allows it | a file for each process under `~/.yonda/running`, written about once a minute, or every few seconds while something is not allowed, and removed when the app quits | Only the app can ask macOS about itself, and it listens on no socket while nothing is shared. | written by the full app, read by `yonda doctor` |
 | Numeric stream records | a separate SSH connection, even during a stream | Fetch a complete record for [analysis and pacing replay](streaming.md#finding-out-why-a-stream-behaves-as-it-does). | works (command only) |
 | The clipboard | the way input goes, both text and pictures up to 12 MB | It has to be there before the keys that paste it. It is sent when the person pastes, and comes back when they copy in the window; [what a program there copies by itself does not](../crates/core/yonda-host/src/share/copying.rs). | works (macOS) |
-| Sound of a window | datagrams of the direct connection, with the packet before again where the path loses some; a frame of its own inside SSH otherwise | It has to be there within a tenth of a second or not at all. It does not wait behind pictures, and nothing is sent of silence. | captured, carried and played, but the viewer does not ask for it yet: only `--probe --sound` does |
+| Sound of a window | datagrams of the direct connection, with the packet before again where the path loses some; a frame of its own inside SSH otherwise | It has to be there within a tenth of a second or not at all. It does not wait behind pictures, and nothing is sent of silence. | works (macOS), tested with a tone; real applications have yet to be heard |
 
 When a new thing is added, its row is decided first: what it needs from a connection
 (ordered or not, whole or not, how late is too late) and which connection gives it that.
@@ -389,7 +389,7 @@ When a new thing is added, its row is decided first: what it needs from a connec
    again would bring the window to the front there. `Stats` go on too, so the quiet is not
    taken for a lost connection, and the pacer sees a screen that does not change. Afterwards
    the stream goes on from a frame that builds on none that was left out.
-9. A client that can play sound says so (`Hear`), and is told after each `Opened` whether it
+9. A client that wants sound says so (`Hear`), and is told after each `Opened` whether it
    comes, or why not. The provider hands over every packet of 20 ms, and
    [the session](../crates/core/yonda-host/src/share/sound.rs) leaves silence out. A refusal or
    a failure costs the sound and nothing else. Sound goes on while the pictures rest. How its
@@ -397,7 +397,9 @@ When a new thing is added, its row is decided first: what it needs from a connec
    [a second capture](../platforms/darwin/Sources/macOS/YondaHostKit/SoundCapture.swift)
    beside the picture's gives the sound. ScreenCaptureKit knows it by application: a window
    brings all of its application's, and a display that of every application on that Mac but
-   Yonda, which would send around what it plays.
+   Yonda, which would send around what it plays. What plays in a helper process may be
+   missing from a window. The viewer says what the person chose once for each connection,
+   and shows its button only when the host has answered.
 
 The core coordinates negotiation, pacing and repair. Adapters establish
 connections and handle capture, playback and input on each platform.
