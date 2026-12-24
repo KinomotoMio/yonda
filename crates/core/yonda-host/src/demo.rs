@@ -5,7 +5,7 @@
 //! It mends as an encoder that can would: asked to, its next frame says it mends once the
 //! client has decoded the last keyframe or a frame since, and is a keyframe until then.
 //!
-//! One of the windows closes when asked to, and the others each do something else instead.
+//! Some of the windows close when asked to, and others each do something else instead.
 //!
 //! Its sound is lines of text too, one for each packet, as loud as anything.
 
@@ -27,13 +27,14 @@ fn now_us() -> u64 {
 const APP: &str = "Yonda demo";
 
 /// Their numbers, titles and sizes. An agent is at work in the second.
-const WINDOWS: [(u32, &str, (u32, u32)); 6] = [
+const WINDOWS: [(u32, &str, (u32, u32)); 7] = [
     (1, "terminal", (800, 600)),
     (2, "agent", (1200, 800)),
     (3, "closes", (800, 600)),
     (4, "asks first", (800, 600)),
     (5, "stays", (800, 600)),
     (6, "on another desktop", (800, 600)),
+    (7, "quits", (800, 600)),
 ];
 
 #[derive(Default)]

@@ -1,5 +1,5 @@
 #!/bin/bash
-# End-to-end check of `yonda up`, `yonda stop`, `yonda drop`, `yonda doctor`, the window channel and a
+# End-to-end check of `yonda up`, `yonda stop`, `yonda close`, `yonda drop`, `yonda doctor`, the window channel and a
 # stream's record on a single machine.
 # A throwaway sshd bound to 127.0.0.1, with a one-off key pair, plays the host.
 # Your own SSH setup is not used and no files outside temporary directories are written.
@@ -295,6 +295,25 @@ if "$REMOTE_BIN" help | grep -q "host attach"; then
   case "$OUT" in *"there is no window 9"*) ;; *) die "unexpected message: $OUT" ;; esac
   [ -z "$(relays_left)" ] || { sleep 1; [ -z "$(relays_left)" ]; } || die "a relay was left running on the host"
 
+  close_there() { "$BIN" close yonda-it "$@" "${ssh_opts[@]}" 2>&1; }
+  if ! "$REMOTE_BIN" help | grep -q "yonda close"; then
+    step "close: a host with an older yonda is said to have one"
+    if OUT="$(close_there 1)"; then die "an older host closed a window: $OUT"; fi
+    case "$OUT" in *"it has an older Yonda, or Yonda may not control it yet."*) ;; *) die "unexpected message: $OUT" ;; esac
+  else
+    step "close: a window of the host is closed, or it is said why not"
+    OUT="$(close_there 3)" || die "the window was not closed: $OUT"
+    [ "$OUT" = "Closed the window of Yonda demo." ] || die "unexpected message: $OUT"
+    case "$("$BIN" windows yonda-it "${ssh_opts[@]}")" in *"Demo — closes"*) die "a closed window is still listed" ;; esac
+    OUT="$(close_there 3)" || die "a window that is gone is no failure: $OUT"
+    for CASE in "4:asks something before it closes" "5:is still open" "6:on another desktop" "2:Codex is at work in Yonda demo, in this window or another"; do
+      if OUT="$(close_there "${CASE%%:*}")"; then die "window ${CASE%%:*} was closed: $OUT"; fi
+      case "$OUT" in *"${CASE#*:}"*) ;; *) die "unexpected message: $OUT" ;; esac
+    done
+    OUT="$(close_there 7 --quit --sure)" || die "the application did not quit: $OUT"
+    [ "$OUT" = "Yonda demo has quit." ] || die "unexpected message: $OUT"
+  fi
+
   # An older host offers none, and then there is nothing to check.
   if [ "$REMOTE_BIN" = "$BIN" ]; then
     step "window channel: video takes the direct connection the host offers"
@@ -438,6 +457,13 @@ if "$REMOTE_BIN" help | grep -q "host attach"; then
       || die "the click did not show up in the picture: $OUT"
     case "$OUT" in *"quarters: pattern pattern pattern lit"*) ;; *) die "unexpected picture after the click: $OUT" ;; esac
     if [ -n "${YONDA_KEEP_PICTURES:-}" ]; then cp "$TMP/before.png" "$TMP/after.png" "$YONDA_KEEP_PICTURES/"; fi
+
+    step "app: a window it shares is closed from the other side, and only one it offers to close"
+    OUT="$(close_there 2)" || die "the app did not close the window: $OUT"
+    [ "$OUT" = "Closed the window of Closes." ] || die "unexpected message: $OUT"
+    if OUT="$(close_there 6)"; then die "a window with an agent was closed: $OUT"; fi
+    case "$OUT" in *"Codex is at work in With an agent"*) ;; *) die "unexpected message: $OUT" ;; esac
+    if OUT="$(close_there 1)"; then die "a window was closed that is not to be: $OUT"; fi
 
     if [ -n "${YONDA_TEST_SWIFT_PACKAGE:-}" ]; then
       step "viewer: exercise the native session over SSH without the direct path"

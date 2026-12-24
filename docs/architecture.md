@@ -830,6 +830,7 @@ capture still needs a manual check with permission to record the screen.
   enough. The app then says why, and shows calls in its
   menu bar item and window.
 - **Controls.** The app offers the size, frame rate and bitrate of the picture. Strategy
-  selection, record export, stopping a server and port mirroring without the app use the
-  CLI. So do files over 200 MB, or more than 100 of them. Folders cannot be copied.
+  selection, record export, stopping a server, closing a window of the host and port
+  mirroring without the app use the CLI. So do files over 200 MB, or more than 100 of
+  them. Folders cannot be copied.
   Agents can invoke the CLI directly. There is no MCP server.

@@ -138,7 +138,8 @@ you to grant permissions again. If you have a development certificate, you can
 4. **Share the host's windows**, if you want those too. On the host, in
    **Yonda → Settings → Sharing**, enable **Share this
    Mac’s windows**. Grant **Screen & System Audio Recording** to capture windows
-   and **Accessibility** to control them. Quit and reopen Yonda after granting
+   and **Accessibility** to control them, which closing a window there from here
+   (`yonda close`) needs too. Quit and reopen Yonda after granting
    screen recording permission.
 5. **View a window.** On the client, click **Try Again** below the host's pages, or connect
    again, and choose a window or display there.

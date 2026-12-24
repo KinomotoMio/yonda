@@ -8,6 +8,8 @@ mod stop_command;
 mod support;
 
 #[cfg(unix)]
+mod close_command;
+#[cfg(unix)]
 mod drop_command;
 #[cfg(unix)]
 mod up;
@@ -42,6 +44,8 @@ On this machine:
       --force                    End it at once if it does not stop: what it has not saved is lost
       --remote-yonda <path>, --ssh-arg <arg>
   yonda windows <host>          List the host's windows that can be opened
+  yonda close <host> <id> [--quit] [--sure]    Close one of them there, or quit its application;
+                                 --sure also if an agent is at work in it
   yonda window <host> <id>      Open one and report what arrives (a check, not a viewer)
       --frames <n>               Stop after this many frames (default 30)
       --lose-after <n>           After this many, say frames were lost, and count the
@@ -223,6 +227,21 @@ fn run(tokens: &[String]) -> Result<(), UsageError> {
                 return Err(UsageError("usage: yonda windows <host>".to_string()));
             };
             list_windows(host, args.values("--ssh-arg"), args.value("--remote-yonda"));
+        }
+        "close" => {
+            let args = Arguments::parse(rest, &["--quit", "--sure"], &["--remote-yonda", "--ssh-arg"])?;
+            let usage = || UsageError("usage: yonda close <host> <id> [--quit] [--sure]".to_string());
+            let [host, id] = args.positionals.as_slice() else {
+                return Err(usage());
+            };
+            close_window(
+                host,
+                id.parse::<u32>().map_err(|_| usage())?,
+                args.has("--quit"),
+                args.has("--sure"),
+                args.values("--ssh-arg"),
+                args.value("--remote-yonda"),
+            );
         }
         "window" => {
             let args = Arguments::parse(
@@ -432,6 +451,16 @@ fn drop_files(host: &str, files: &[String], ssh_args: &[String], copy_to_clipboa
 #[cfg(unix)]
 fn list_windows(host: &str, ssh_args: &[String], remote_yonda: Option<&str>) {
     window_commands::run_list(host, ssh_args, remote_yonda)
+}
+
+#[cfg(unix)]
+fn close_window(host: &str, window: u32, quit: bool, sure: bool, ssh_args: &[String], remote_yonda: Option<&str>) {
+    close_command::run(host, window, quit, sure, ssh_args, remote_yonda)
+}
+
+#[cfg(not(unix))]
+fn close_window(_: &str, _: u32, _: bool, _: bool, _: &[String], _: Option<&str>) {
+    fail("`yonda close` is not available on this platform yet", 1)
 }
 
 #[cfg(unix)]

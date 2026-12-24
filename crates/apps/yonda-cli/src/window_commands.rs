@@ -6,15 +6,16 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use yonda_client::window::{ConnectionFailure, WindowClient, WindowObserver};
-use yonda_protocol::attach::{CaptureOptions, InputEvent, VideoFrame, WindowInfo};
+use yonda_protocol::attach::{ActCame, CaptureOptions, InputEvent, VideoFrame, WindowInfo};
 use yonda_unix::connect::{over_socket, over_system_ssh};
 use yonda_unix::ssh_control::SshControl;
 
 use crate::record_commands::describe;
 use crate::support::{fail, say};
 
-enum Event {
+pub enum Event {
     Connected,
+    Locked(bool),
     Windows(Vec<WindowInfo>),
     Opened {
         window: u32,
@@ -27,6 +28,7 @@ enum Event {
     Failed(String),
     Disconnected(Option<String>),
     Report(Option<String>),
+    Acted(u32, ActCame, Option<String>),
     Chosen(String, Option<String>, Option<String>, Option<String>),
 }
 
@@ -44,6 +46,12 @@ impl WindowObserver for Forwarder {
     }
     fn windows(&self, windows: Vec<WindowInfo>) {
         self.send(Event::Windows(windows));
+    }
+    fn locked(&self, is_locked: bool) {
+        self.send(Event::Locked(is_locked));
+    }
+    fn acted(&self, window: u32, _what: String, came: ActCame, message: Option<String>) {
+        self.send(Event::Acted(window, came, message));
     }
     fn opened(&self, window: u32, width: u32, height: u32, codec: String) {
         self.send(Event::Opened {
@@ -76,14 +84,14 @@ impl WindowObserver for Forwarder {
 
 const PATIENCE: Duration = Duration::from_secs(20);
 
-struct Connection {
+pub struct Connection {
     host: String,
-    client: Arc<WindowClient>,
+    pub client: Arc<WindowClient>,
     events: Receiver<Event>,
 }
 
 impl Connection {
-    fn open(host: &str, ssh_args: &[String], remote_yonda: Option<&str>) -> Self {
+    pub fn open(host: &str, ssh_args: &[String], remote_yonda: Option<&str>) -> Self {
         let control = SshControl::new(host, ssh_args, &SshControl::default_state_directory());
         let (sender, events) = channel();
         let client = over_system_ssh(
@@ -126,7 +134,7 @@ impl Connection {
 
     /// The next thing the host says. Ends the command when the host says it cannot help or
     /// goes away, since nothing useful can follow.
-    fn next(&self) -> Event {
+    pub fn next(&self) -> Event {
         match self.events.recv_timeout(PATIENCE) {
             Ok(Event::Failed(message)) => fail(&message, 1),
             Ok(Event::Disconnected(reason)) => fail(
@@ -145,7 +153,7 @@ impl Connection {
         }
     }
 
-    fn send(&self, sent: std::io::Result<()>) {
+    pub fn send(&self, sent: std::io::Result<()>) {
         if let Err(error) = sent {
             fail(&format!("could not reach {}: {error}", self.host), 1);
         }
