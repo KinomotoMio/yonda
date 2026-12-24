@@ -509,6 +509,8 @@ name the process that last used a socket, not all that have it open. For that, l
 - where the parent does not have the socket or has ended, the other children of the same program,
   as workers are whose master let go of it. Only the descriptor of the same number is looked at;
 - a process again if it has let go of the socket, or uses one that it did not have;
+- those that share a socket with another, every ten seconds: the number of a descriptor that was
+  closed goes to the next one opened, and nothing else tells the two apart;
 - if whoever last used the socket is gone and nobody near is known to have it, every process of
   this user, once.
 

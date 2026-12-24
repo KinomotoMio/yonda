@@ -28,6 +28,10 @@ pub type Listening = BTreeMap<pid_t, Vec<(u16, String)>>;
 /// By then a program that was started runs, and has let go of what it was not to have.
 const SETTLED_AFTER: Duration = Duration::from_secs(1);
 
+/// The number of a descriptor that was closed is given to the next one opened, and nothing but
+/// asking tells the two apart. So whoever shares a socket is asked again this often.
+const HOLDS_FOR: Duration = Duration::from_secs(10);
+
 /// A listening socket: when it was made, by a clock of the kernel's, its port, and an address it
 /// is reached at from here.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -47,6 +51,8 @@ struct Known {
     lost_since: Option<u64>,
     /// The descriptor in each process that was asked, by its number and start, if it has one.
     asked: BTreeMap<(pid_t, u64), Option<c_int>>,
+    /// When those that have it were last asked whether they still do.
+    confirmed: u64,
 }
 
 /// This user's processes.
@@ -88,6 +94,7 @@ impl Listeners {
                 last_used_by,
                 lost_since: None,
                 asked: BTreeMap::new(),
+                confirmed: now,
             });
             known.update(last_used_by, processes);
             for pid in known.holders(&socket, processes, now) {
@@ -114,8 +121,21 @@ impl Known {
         self.last_used_by = last_used_by;
     }
 
+    /// Asks again, once in a while, all that are known to share the socket. One that has it alone
+    /// needs no asking: the socket is there, so somebody has it.
+    fn confirm(&mut self, socket: &Socket, now: u64) {
+        let sharing = self.asked.values().flatten().count();
+        if sharing < 2 || now.abs_diff(self.confirmed) < HOLDS_FOR.as_micros() as u64 {
+            return;
+        }
+        self.confirmed = now;
+        self.asked
+            .retain(|(pid, _), has| has.is_none_or(|descriptor| is_at(*pid, descriptor, socket)));
+    }
+
     /// All that have the socket open.
     fn holders(&mut self, socket: &Socket, processes: &BTreeMap<pid_t, proc_bsdinfo>, now: u64) -> Vec<pid_t> {
+        self.confirm(socket, now);
         let known = self.asked.iter().filter(|(_, has)| has.is_some());
         let mut next: Vec<pid_t> = known.map(|((pid, _), _)| *pid).collect();
         next.push(self.last_used_by);
@@ -718,6 +738,32 @@ mod tests {
         for worker in workers {
             assert_eq!(found_from(*worker, port, workers), *workers);
         }
+    }
+
+    #[test]
+    fn one_that_has_another_socket_under_the_number_is_not_named_for_long() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let shell = shared_with_a_shell(&listener);
+        let leader = shell.0.id() as pid_t;
+        assert!(soon(|| group(leader).len() == 3));
+        let mut below = group(leader);
+        below.sort();
+        let everyone: Vec<pid_t> = [&[own()], &below[..]].concat();
+        assert!(soon(|| everyone.iter().all(|pid| age(*pid) > SETTLED_AFTER)));
+        let mut listeners = Listeners::default();
+        let look = |listeners: &mut Listeners| -> Vec<pid_t> {
+            listeners.held(on(port), &only(&everyone)).into_keys().collect()
+        };
+        assert_eq!(look(&mut listeners).len(), 4);
+        let other = keep_from_programs(std::net::UdpSocket::bind("127.0.0.1:0").unwrap());
+        // SAFETY: both are open, and the second stays the listener's to close.
+        checked(unsafe { libc::dup2(other.as_raw_fd(), listener.as_raw_fd()) }).unwrap();
+
+        let holds_for = HOLDS_FOR.as_micros() as u64;
+        listeners.0.values_mut().for_each(|known| known.confirmed -= holds_for);
+        assert_eq!(look(&mut listeners), below);
+        assert_eq!(times_taken_hold(|| assert_eq!(look(&mut listeners), below)), 0);
     }
 
     fn age(pid: pid_t) -> Duration {
