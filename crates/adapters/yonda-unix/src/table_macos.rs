@@ -189,6 +189,10 @@ impl Processes for SystemProcesses {
         table.all(&listeners())
     }
 
+    fn is_served(&self, port: u16) -> bool {
+        crate::ports::answers_here(port)
+    }
+
     fn led_here(&self) -> Vec<i32> {
         let mut all = ancestors();
         all.push(std::process::id() as pid_t);
@@ -358,6 +362,9 @@ mod tests {
     impl Processes for Guarded {
         fn all(&self) -> Vec<Process> {
             self.system.all()
+        }
+        fn is_served(&self, port: u16) -> bool {
+            self.system.is_served(port)
         }
         fn led_here(&self) -> Vec<i32> {
             self.system.led_here()

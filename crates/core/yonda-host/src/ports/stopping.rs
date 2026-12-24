@@ -27,6 +27,10 @@ pub trait Processes {
     /// Every process of this user, and of nobody else.
     fn all(&self) -> Vec<Process>;
 
+    /// Whether anything answers on the port of this machine, also of another user, whose
+    /// processes `all` does not tell of.
+    fn is_served(&self, port: u16) -> bool;
+
     /// The process that asks and all that led to it, those of other users included.
     fn led_here(&self) -> Vec<i32>;
 
@@ -197,6 +201,8 @@ mod tests {
         coming: Vec<(Duration, Process)>,
         told: Vec<(i32, bool)>,
         led_here: Vec<i32>,
+        /// Ports that another user's processes listen on.
+        of_others: Vec<u16>,
     }
 
     #[derive(Clone, Default)]
@@ -205,6 +211,11 @@ mod tests {
     impl Processes for Shared {
         fn all(&self) -> Vec<Process> {
             self.0.borrow().processes.clone()
+        }
+        fn is_served(&self, port: u16) -> bool {
+            let machine = self.0.borrow();
+            let mut served = machine.processes.iter().flat_map(|process| &process.listens);
+            machine.of_others.contains(&port) || served.any(|served| *served == port)
         }
         fn led_here(&self) -> Vec<i32> {
             self.0.borrow().led_here.clone()

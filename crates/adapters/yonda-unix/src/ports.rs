@@ -2,7 +2,7 @@
 //! ports come from, and what the mirroring policy is told about this system and this user.
 
 use std::io::{ErrorKind, Read, Write};
-use std::net::{TcpStream, ToSocketAddrs};
+use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream, ToSocketAddrs};
 use std::time::Duration;
 
 use yonda_host::ports::Entry;
@@ -83,6 +83,16 @@ pub fn known_as(directory: &str) -> Option<String> {
     project(directory).or_else(name)
 }
 
+/// Whether something on this machine answers at `port`, on either address of `localhost`.
+pub(crate) fn answers_here(port: u16) -> bool {
+    [
+        SocketAddr::from((Ipv4Addr::LOCALHOST, port)),
+        SocketAddr::from((Ipv6Addr::LOCALHOST, port)),
+    ]
+    .iter()
+    .any(|address| TcpStream::connect_timeout(address, Duration::from_millis(200)).is_ok())
+}
+
 /// Whether the server has a page to look at. One that takes its time, as when it first has to
 /// build the page, is taken to.
 pub fn has_a_page(server: &yonda_protocol::ListeningPort) -> bool {
@@ -120,4 +130,25 @@ pub fn has_a_page(server: &yonda_protocol::ListeningPort) -> bool {
 /// `None` where this operating system has no port source yet.
 pub fn listening() -> Option<Vec<yonda_protocol::ListeningPort>> {
     Some(source()?.scan(&mut resolver()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_port_is_in_use_whichever_address_answers() {
+        for address in ["127.0.0.1:0", "[::1]:0", "0.0.0.0:0"] {
+            let listener = std::net::TcpListener::bind(address).expect("can listen");
+            let port = listener.local_addr().unwrap().port();
+            assert!(answers_here(port), "{address}");
+            drop(listener);
+            // Another program may be given the port for a moment as soon as it is free.
+            let is_free = (0..50).any(|_| {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+                !answers_here(port)
+            });
+            assert!(is_free, "{address}");
+        }
+    }
 }
