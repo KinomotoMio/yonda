@@ -95,7 +95,8 @@ enum AccessibilityWindows {
         return nil
     }
 
-    /// What the window list has under this number. Nil if it is no longer there.
+    /// What the window list has under this number, also of a window in the Dock, of a hidden app
+    /// or on another desktop. Nil if it is no longer there.
     static func listed(_ window: CGWindowID) -> Described? {
         guard let entry = entry(window), let bounds = entry[kCGWindowBounds],
             let frame = CGRect(dictionaryRepresentation: bounds as! CFDictionary)
@@ -104,7 +105,11 @@ enum AccessibilityWindows {
     }
 
     static func entry(_ window: CGWindowID) -> [CFString: Any]? {
-        (CGWindowListCopyWindowInfo([.optionIncludingWindow], window) as? [[CFString: Any]])?.first
+        // `CGWindowListCopyWindowInfo` with the number of a window leaves out what is not on
+        // screen. The array holds the numbers themselves in the place of pointers.
+        var numbers = [UnsafeRawPointer(bitPattern: UInt(window))]
+        let windows = CFArrayCreate(nil, &numbers, 1, nil)
+        return windows.flatMap { CGWindowListCreateDescriptionFromArray($0) as? [[CFString: Any]] }?.first
     }
 
     static func isOnScreen(_ window: CGWindowID) -> Bool {

@@ -1,4 +1,4 @@
-import CoreGraphics
+import AppKit
 import Testing
 @testable import YondaHostKit
 
@@ -58,5 +58,23 @@ import Testing
         #expect(choose { _ in [window(6, here, "0")] } == AccessibilityWindows.Choice.none)
         #expect(reads == 1)
         #expect(AccessibilityWindows.choose(reading: { nil }) == nil)
+    }
+
+    /// The system's list is asked, and accessibility is not: that needs a permission.
+    @MainActor @Test func aWindowThatIsNotOnScreenIsNotTakenForAClosedOne() async throws {
+        _ = NSApplication.shared
+        let window = NSWindow(contentRect: CGRect(x: -20000, y: -20000, width: 300, height: 200), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.orderBack(nil)
+        let number = CGWindowID(window.windowNumber)
+        for _ in 0..<200 where !AccessibilityWindows.isOnScreen(number) { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(AccessibilityWindows.isOnScreen(number))
+        // As with its application, or into the Dock.
+        window.orderOut(nil)
+        for _ in 0..<200 where AccessibilityWindows.isOnScreen(number) { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(!AccessibilityWindows.isOnScreen(number))
+        #expect(AccessibilityWindows.listed(number)?.frame.size == window.frame.size)
+        #expect(AccessibilityWindows.listed(.max) == nil)
+        window.close()
     }
 }

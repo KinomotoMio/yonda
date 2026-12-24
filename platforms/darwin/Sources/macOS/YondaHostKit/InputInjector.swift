@@ -106,7 +106,8 @@ final class InputInjector {
     private func targetBounds() -> CGRect? {
         switch target {
         case .window(let windowID, _):
-            return AccessibilityWindows.listed(windowID)?.frame
+            // Where one was that is in the Dock or on another desktop, there is another now.
+            return AccessibilityWindows.isOnScreen(windowID) ? AccessibilityWindows.listed(windowID)?.frame : nil
         case .display(let displayID):
             let bounds = CGDisplayBounds(displayID)
             return bounds.isEmpty ? nil : bounds
