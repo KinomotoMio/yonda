@@ -976,6 +976,41 @@ fn closing_and_a_window_going_away_are_both_reported() {
 }
 
 #[test]
+fn it_is_told_that_a_window_is_sent_until_either_side_ends_it() {
+    let told = Arc::new(Mutex::new(Vec::new()));
+    let tells = Arc::clone(&told);
+    let mut client = Client::served_with(Serving {
+        on_streaming: Some(Arc::new(move |is_streaming| tells.lock().unwrap().push(is_streaming))),
+        ..Serving::default()
+    });
+    let comes_to = |expected: &[bool]| {
+        let is_so = (0..200).any(|_| {
+            std::thread::sleep(Duration::from_millis(10));
+            *told.lock().unwrap() == expected
+        });
+        assert!(is_so, "{:?} and not {expected:?}", told.lock().unwrap());
+    };
+    let open = |client: &mut Client, window| {
+        client.send(ClientMessage::Open {
+            window,
+            options: CaptureOptions::default(),
+        });
+    };
+    open(&mut client, 1);
+    comes_to(&[true]);
+    client.provider.sink().1.ended("the window was closed".into());
+    comes_to(&[true, false]);
+    open(&mut client, 2);
+    comes_to(&[true, false, true]);
+    client.send(ClientMessage::Close);
+    comes_to(&[true, false, true, false]);
+    open(&mut client, 1);
+    comes_to(&[true, false, true, false, true]);
+    drop(client);
+    comes_to(&[true, false, true, false, true, false]);
+}
+
+#[test]
 fn a_window_that_cannot_be_opened_leaves_the_connection_usable() {
     let mut client = Client::connect();
     client.send(ClientMessage::Open {
