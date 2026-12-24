@@ -152,11 +152,14 @@ pub enum InputEvent {
     },
 }
 
-/// `png` is a picture as a PNG file in base64.
+/// `png` is a picture as a PNG file in base64. `files` are paths on the machine this is sent
+/// to; `text` then has the same, one a line, for a host that does not know of files.
 #[uniffi::remote(Record)]
 pub struct Clipboard {
     pub text: Option<String>,
     pub png: Option<String>,
+    #[uniffi(default = [])]
+    pub files: Vec<String>,
 }
 
 /// Whether there is anything in it to carry, and not too much.

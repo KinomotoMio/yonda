@@ -28,7 +28,7 @@ struct FakeProvider {
 fn holding(text: &str) -> Clipboard {
     Clipboard {
         text: Some(text.into()),
-        png: None,
+        ..Default::default()
     }
 }
 

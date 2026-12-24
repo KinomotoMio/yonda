@@ -157,6 +157,11 @@ pub struct Clipboard {
     /// A picture, such as a screenshot: a PNG file in base64.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub png: Option<String>,
+    /// Files, by their paths on the machine this is sent to, where they are already. `text`
+    /// has the same paths, one a line, for a host that does not know of files. Not said by a
+    /// host.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<String>,
 }
 
 impl Clipboard {
@@ -166,7 +171,8 @@ impl Clipboard {
     /// Whether there is anything in it to carry, and not too much.
     pub fn is_worth_carrying(&self) -> bool {
         let length = |part: &Option<String>| part.as_ref().map_or(0, String::len);
-        (1..=Self::MOST).contains(&(length(&self.text) + length(&self.png)))
+        let files: usize = self.files.iter().map(String::len).sum();
+        (1..=Self::MOST).contains(&(length(&self.text) + length(&self.png) + files))
     }
 }
 
@@ -927,7 +933,7 @@ mod tests {
         let copied = ServerMessage::Clipboard {
             clipboard: Clipboard {
                 text: Some("你好".into()),
-                png: None,
+                ..Default::default()
             },
         };
         let text = String::from_utf8(copied.encode()).unwrap();
@@ -936,10 +942,18 @@ mod tests {
 
         let of = |length| Clipboard {
             text: Some("x".repeat(length)),
-            png: None,
+            ..Default::default()
         };
         assert!(of(1).is_worth_carrying() && of(Clipboard::MOST).is_worth_carrying());
         assert!(!of(0).is_worth_carrying() && !of(Clipboard::MOST + 1).is_worth_carrying());
         assert!(!Clipboard::default().is_worth_carrying());
+
+        let files = |length| Clipboard {
+            files: vec!["x".repeat(length)],
+            ..Default::default()
+        };
+        assert!(files(1).is_worth_carrying() && !files(Clipboard::MOST + 1).is_worth_carrying());
+        let text = String::from_utf8(serde_json::to_vec(&files(1)).unwrap()).unwrap();
+        assert_eq!(text, r#"{"files":["x"]}"#);
     }
 }
