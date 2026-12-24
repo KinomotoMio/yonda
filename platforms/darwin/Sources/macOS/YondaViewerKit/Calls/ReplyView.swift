@@ -32,6 +32,8 @@ struct ReplyView: View {
     private var isAside: Bool { isSmall && mayBeSmall }
     /// Unless the page has made room for it already.
     private var isInTheWay: Bool { page.isBusyBelow && !page.marking.isUnderReply }
+    /// That a place is not in the page takes a while to be known, and is said here only.
+    private var hasToTell: Bool { standing == .same && (sight == .looking || sight == .missing) }
 
     init(calls: Calls, pages: CallPages, asked: Asked) {
         (self.calls, self.pages, self.asked) = (calls, pages, asked)
@@ -82,13 +84,16 @@ struct ReplyView: View {
         .animation(.smooth(duration: 0.3), value: page.marking.sights)
         .animation(.smooth(duration: 0.25), value: isAboutOpen)
         .onChange(of: pages.uses) { isSmall = mayBeSmall }
-        .task(id: page.isBusyBelow) {
+        .task(id: page.isBusyBelow && !hasToTell) {
             // Seen first, like the bar at the top.
-            guard page.isBusyBelow, (try? await Task.sleep(for: BarPresence.introduction)) != nil else { return }
+            guard page.isBusyBelow, !hasToTell, (try? await Task.sleep(for: BarPresence.introduction)) != nil else { return }
             if isInTheWay, !writing, !hasSaidSomething { isSmall = mayBeSmall }
         }
         .onChange(of: page.marking.isUnderReply) { _, hasRoom in
             if hasRoom { isSmall = false }
+        }
+        .onChange(of: sight) { _, sight in
+            if sight == .missing { isSmall = false }
         }
         .onChange(of: page.pointed) { _, pointed in
             if pointed != nil { writing = true }
@@ -411,9 +416,9 @@ struct ReplyView: View {
                 } else {
                     SendButton(glass: glass, action: submit)
                 }
-            } else if walk.asksEach, sight == .missing {
+            } else if sight == .missing {
                 // Nobody can say of what they did not see that it is good.
-                approval(Text("Go On"), symbol: "arrow.right") { go(to: walk.step + 1) }
+                if walk.asksEach { approval(Text("Go On"), symbol: "arrow.right") { go(to: walk.step + 1) } }
             } else if isApprovable {
                 approval(Text("Good as It Is")) { if walk.asksEach { say(nil) } else { send(.done()) } }
             }
