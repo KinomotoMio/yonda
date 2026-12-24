@@ -57,9 +57,16 @@ pub fn run_ports(include_all: bool, json: bool) {
 pub fn run_watch(include_all: bool, interval: Duration) -> ! {
     let mut watcher = watcher(include_all);
     watcher.interval = interval;
-    // Somebody elsewhere has a page of this machine open.
     #[cfg(unix)]
-    yonda_unix::system::stay_awake();
+    {
+        // Somebody elsewhere has a page of this machine open.
+        yonda_unix::system::stay_awake();
+        // Run on this machine itself, it means nobody elsewhere.
+        if yonda_unix::system::is_over_ssh() {
+            watcher.listens = true;
+            yonda_unix::connected::while_heard(std::io::stdin());
+        }
+    }
     // A closed connection shows up as a failed write, which ends the process. (Rust programs
     // start with SIGPIPE ignored, so the write fails instead of killing us mid-line.)
     watcher.run(|message| {

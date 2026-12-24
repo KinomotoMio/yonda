@@ -2,14 +2,16 @@
 //! session what the host reports, and reconnects when the connection drops.
 
 use std::convert::Infallible;
-use std::io::{BufRead, BufReader};
-use std::process::{Child, Command, Stdio};
+use std::io::{BufRead, BufReader, Write};
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use yonda_protocol::call::{Answer, encode};
-use yonda_protocol::{HostMessage, Kind};
+use yonda_protocol::{HostMessage, Kind, SIGN_OF_LIFE};
 
+use yonda_client::session::SIGN_OF_LIFE_EVERY;
 use yonda_client::{MirrorEvent, MirrorSession};
 
 use crate::shell::shell_quote;
@@ -168,11 +170,12 @@ impl SystemSshMirror {
             }
             let mut master = Command::new("ssh")
                 .args(self.control.master_arguments(&remote_command))
-                .stdin(Stdio::null())
+                .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
                 .spawn()
                 .map_err(|error| Failure::SshUnavailable(error.to_string()))?;
+            let mut input = master.stdin.take();
             let output = master.stdout.take().expect("stdout is piped");
             let errors = master.stderr.take().expect("stderr is piped");
             running.ssh = Some(master);
@@ -189,6 +192,7 @@ impl SystemSshMirror {
             let mut session = MirrorSession::new(&self.control, self.options.offset);
             session.settle_for_another_port = self.options.settle_for_another_port;
             let mut connected = false;
+            let mut signs = None;
             for line in lines(output) {
                 let Some(message) = HostMessage::decode(&line) else {
                     continue;
@@ -197,6 +201,10 @@ impl SystemSshMirror {
                     connected = true;
                     ever_connected = true;
                     delay = Duration::from_secs(1);
+                    // Of one that does not listen nobody would ever read them.
+                    if message.listens {
+                        signs = input.take().map(|input| give_signs(input, SIGN_OF_LIFE_EVERY));
+                    }
                 }
                 session.handle(&message).into_iter().for_each(&mut on_event);
                 // Before the host has said what is running, there is nothing to tell.
@@ -214,6 +222,7 @@ impl SystemSshMirror {
             }
 
             // Its output has ended, so it is about to end too.
+            drop((signs, input));
             let ssh = self.running().ssh.take();
             let status = ssh.map_or(1, |mut ssh| ssh.wait().map(exit_code).unwrap_or(1));
             let _ = diagnostics.join();
@@ -238,6 +247,29 @@ impl SystemSshMirror {
             delay = (delay * 2).min(Duration::from_secs(10));
         }
     }
+}
+
+/// Tells the host that this client is there, at once and then `every` so often, until what is
+/// returned is dropped or nothing takes it any more. On a thread of its own: setting up a
+/// forward may take longer than the host waits.
+fn give_signs(mut host: ChildStdin, every: Duration) -> Sender<Infallible> {
+    // An app is ended by a signal if it writes to an `ssh` that has gone, unlike a program
+    // of Rust's own.
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::fd::AsRawFd;
+        // SAFETY: `host` is open, and the call only sets a flag of it.
+        unsafe { libc::fcntl(host.as_raw_fd(), libc::F_SETNOSIGPIPE, 1) };
+    }
+    let (going_on, over) = channel();
+    std::thread::spawn(move || {
+        while host.write_all(SIGN_OF_LIFE).is_ok() {
+            if over.recv_timeout(every) != Err(RecvTimeoutError::Timeout) {
+                return;
+            }
+        }
+    });
+    going_on
 }
 
 /// Newline-terminated lines from a pipe, until the other end closes. Bytes that are not
@@ -323,6 +355,24 @@ mod tests {
         let ended = mirror.run(|event| panic!("{event:?}"), |line| panic!("{line}"));
         assert_eq!(ended, Err(Failure::Stopped));
         let _ = std::fs::remove_dir_all(state);
+    }
+
+    #[test]
+    fn signs_of_life_are_given_until_the_connection_is_over() {
+        let mut host = Command::new("cat")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let signs = give_signs(host.stdin.take().unwrap(), Duration::from_millis(5));
+        let mut heard = BufReader::new(host.stdout.take().unwrap());
+        for _ in 0..3 {
+            let mut line = String::new();
+            assert_eq!(heard.read_line(&mut line).unwrap(), SIGN_OF_LIFE.len());
+        }
+        drop(signs);
+        // Its input ends, and so does it.
+        assert!(host.wait().unwrap().success());
     }
 
     #[test]

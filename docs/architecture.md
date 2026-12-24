@@ -88,6 +88,7 @@ the two differ, or when something named in the last column is not where the tabl
 | `PortWatcher::new` | entry | `crates/core/yonda-host/src/ports/watcher.rs` | The three above, and the machine's name. | `watcher` in `crates/adapters/yonda-unix/src/ports.rs`, with `hostname` in `crates/adapters/yonda-unix/src/system.rs` |
 | `CallStore` | platform | `crates/core/yonda-host/src/calls.rs` | Keeping calls and their answers, whichever programs are running. | `CallDirectory` in `crates/adapters/yonda-unix/src/calls.rs` (a directory for each call, only for this user) |
 | `NoticeStore` | platform | `crates/core/yonda-host/src/notices.rs` | Keeping, for each conversation, that its agent stopped or waits. | `NoticeDirectory` in `crates/adapters/yonda-unix/src/notices.rs` (a file for each, only for this user) |
+| `Connection::heard` | entry | `crates/core/yonda-host/src/connection.rs` | When a connected client gave a sign of life, by which it counts as connected or not. | `while_heard` in `crates/adapters/yonda-unix/src/connected.rs` |
 | `Presence::new` | entry | `crates/core/yonda-host/src/away.rs` | Whether somebody is at the machine: the screen locked, the agent started from another machine, how long since the last input. | `here` in `crates/adapters/yonda-unix/src/presence.rs` |
 | `WindowProvider` | platform | `crates/core/yonda-host/src/share/mod.rs` | Listing windows, capturing and encoding one, injecting input. | `ScreenWindowProvider` in `platforms/darwin/Sources/macOS/YondaHostKit/ScreenWindowProvider.swift`, through `ProviderBridge` in `crates/apps/yonda-ffi/src/lib.rs` |
 | `FrameSink` | entry | `crates/core/yonda-host/src/share/mod.rs` | Each encoded frame, handed to the session. | called by `ScreenWindowProvider` in `platforms/darwin/Sources/macOS/YondaHostKit/ScreenWindowProvider.swift` |
@@ -374,6 +375,21 @@ When a new thing is added, its row is decided first: what it needs from a connec
 
 The core coordinates negotiation, pacing and repair. Adapters establish
 connections and handle capture, playback and input on each platform.
+
+## Who is connected
+
+A client is connected to a host for as long as the `yonda host watch` it started there over SSH
+runs, for the app as for `yonda up`. That command says so to the other programs of the user with
+a [lock on a file](../crates/adapters/yonda-unix/src/marks.rs) under `~/.yonda/connected`. The
+system lets go of it however the command ends, so nobody stays connected by a crash. Run on the
+machine itself, the command says nothing of the kind.
+
+A laptop whose lid was closed, or that lost its network, does not end its connection, and the
+host may take minutes to notice. So the client writes a line to the command every five seconds,
+and the core ([`Connection`](../crates/core/yonda-host/src/connection.rs)) no longer counts a
+client that has been silent for thirty. The command then lets go of the lock, and takes one again
+when it hears the client. The host says in its greeting that it listens. Version 0.2.0 does not,
+and is sent nothing. A client of that version says nothing, and counts while the command runs.
 
 ## A call, from an agent to the person
 

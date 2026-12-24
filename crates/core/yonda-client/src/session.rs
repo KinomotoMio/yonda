@@ -38,6 +38,10 @@ impl<T: PortForwarder + ?Sized> PortForwarder for Arc<T> {
     }
 }
 
+/// How often a client tells a host that listens that it is still there. Several of them fit in
+/// the time after which the host gives it up, so that one held up on the way costs nothing.
+pub const SIGN_OF_LIFE_EVERY: Duration = Duration::from_secs(5);
+
 /// Something an app would show or react to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MirrorEvent {

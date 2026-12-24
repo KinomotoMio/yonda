@@ -187,7 +187,11 @@ fn an_older_client_skips_the_line_with_notices_and_no_other() {
         HostMessage::decode(line.trim_end()).unwrap().notices,
         Some(vec![notice])
     );
-    for line in [HostMessage::ping(), HostMessage::hello(None)].map(|message| message.encoded_line()) {
+    let listens = HostMessage {
+        listens: true,
+        ..HostMessage::hello(None)
+    };
+    for line in [HostMessage::ping(), HostMessage::hello(None), listens].map(|message| message.encoded_line()) {
         assert!(serde_json::from_str::<then::HostMessage>(&line).is_ok(), "{line}");
     }
 }

@@ -15,6 +15,7 @@
 
 pub mod away;
 pub mod calls;
+pub mod connection;
 pub mod demo;
 pub mod notices;
 pub mod pacing;

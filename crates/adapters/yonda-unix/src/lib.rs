@@ -14,6 +14,7 @@
 //! | `calls::CallStore` | [`calls`] |
 //! | `notices::NoticeStore` | [`notices`] |
 //! | whether somebody is at the machine | [`presence`] (macOS so far) |
+//! | when a connected client was heard, and telling other programs of it | [`connected`], with [`marks`] |
 //! | `PortForwarder` | [`ssh_control`], kept alive by [`system_ssh`] |
 //! | the two-way stream a window channel runs over | [`connect`] (client), [`attach`] (host) |
 //! | when a file was dropped, and getting it across | [`drop`] |
@@ -32,9 +33,11 @@ pub mod calls;
 pub mod clipboard;
 pub mod condition;
 pub mod connect;
+pub mod connected;
 pub mod doctor;
 pub mod drop;
 pub mod limited;
+pub mod marks;
 pub mod notices;
 pub mod ports;
 #[cfg(target_os = "macos")]

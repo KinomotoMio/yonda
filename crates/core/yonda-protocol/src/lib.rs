@@ -57,6 +57,10 @@ pub enum Kind {
     Ping,
 }
 
+/// What a client writes to `yonda host watch` every so often: it is still there. The host makes
+/// nothing of what is written, only of when, so that there is room for more to say one day.
+pub const SIGN_OF_LIFE: &[u8] = b"\n";
+
 /// One line of the host → client stream (`yonda host watch`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HostMessage {
@@ -66,6 +70,10 @@ pub struct HostMessage {
     pub version: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hostname: Option<String>,
+    /// Said with the greeting: the host reads what the client writes, and wants a
+    /// [sign of life](SIGN_OF_LIFE). Version 0.2.0 does not say so, and never reads any.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub listens: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ports: Option<Vec<ListeningPort>>,
     /// The calls with a page. Version 0.2.0 loses the whole message over one without.
@@ -142,6 +150,7 @@ impl HostMessage {
             kind,
             version: None,
             hostname: None,
+            listens: false,
             ports: None,
             calls: None,
             asks: None,

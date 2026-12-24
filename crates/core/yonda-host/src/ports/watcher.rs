@@ -22,6 +22,8 @@ pub struct PortWatcher {
     /// With nothing to report for this long, a `ping` goes out — which is also how an
     /// orphaned watcher finds out nobody is listening any more.
     pub idle_limit: Duration,
+    /// Whether what the client writes is read here, which it is then told.
+    pub listens: bool,
     /// Where agents on this machine leave their calls, to be passed on too.
     pub calls: Option<Calls>,
     /// Where it is noted that an agent on this machine stopped or waits, likewise.
@@ -44,6 +46,7 @@ impl PortWatcher {
             hostname,
             interval: Duration::from_secs(1),
             idle_limit: Duration::from_secs(10),
+            listens: false,
             calls: None,
             notices: None,
         }
@@ -83,7 +86,11 @@ impl PortWatcher {
     /// likewise. That no notice stands is said at first, too: whoever was connected before may
     /// still show one. Returns when `emit` returns false, meaning the consumer is gone.
     pub fn run(&mut self, mut emit: impl FnMut(&HostMessage) -> bool) {
-        if !emit(&HostMessage::hello(self.hostname.clone())) {
+        let hello = HostMessage {
+            listens: self.listens,
+            ..HostMessage::hello(self.hostname.clone())
+        };
+        if !emit(&hello) {
             return;
         }
         let mut last: Option<Vec<ListeningPort>> = None;
