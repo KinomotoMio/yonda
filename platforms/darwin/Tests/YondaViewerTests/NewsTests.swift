@@ -25,7 +25,7 @@ private final class Scene {
     let told = Told()
     var time = Date(timeIntervalSince1970: 1_800_000_000)
     var front: String?
-    var isAway = false
+    var isAtTheScreen = true
     private let suite = "yonda-news-\(UUID().uuidString)"
     private(set) var news: AgentNews!
 
@@ -33,7 +33,7 @@ private final class Scene {
 
     /// The app starts, or starts again.
     func open() {
-        news = AgentNews(desk: desk, defaults: UserDefaults(suiteName: suite)!, isAway: { self.isAway }, now: { self.time })
+        news = AgentNews(desk: desk, defaults: UserDefaults(suiteName: suite)!, isAtTheScreen: { self.isAtTheScreen }, now: { self.time })
         news.notices = told
         news.inFront = { [unowned self] host in host == nil ? front : nil }
     }
@@ -105,12 +105,12 @@ struct NewsTests {
 
         // The window is in front, and the screen locked or the person at another device.
         scene.front = "terminal"
-        scene.isAway = true
+        scene.isAtTheScreen = false
         scene.stop("b")
         await scene.pass(6)
         #expect(scene.told.announced == [["b"]])
         // Back at the Mac, they have it before them.
-        scene.isAway = false
+        scene.isAtTheScreen = true
         await scene.pass(2)
         #expect(scene.news.all.count == 1, "they may only be passing through")
         await scene.pass(3)

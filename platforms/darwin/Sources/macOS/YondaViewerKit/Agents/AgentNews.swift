@@ -76,8 +76,8 @@ public final class AgentNews {
 
     @ObservationIgnored private let desk: (any NoticeDeskProtocol)?
     @ObservationIgnored private let defaults: UserDefaults
-    /// Nobody can have what is on this screen before them.
-    @ObservationIgnored private let isAway: () -> Bool
+    /// Whether somebody can have what is on this screen before them.
+    @ObservationIgnored private let isAtTheScreen: () -> Bool
     @ObservationIgnored private let now: () -> Date
     @ObservationIgnored private var here: [AgentNotice] = []
     @ObservationIgnored private var elsewhere: [AgentNotice] = []
@@ -91,12 +91,12 @@ public final class AgentNews {
     @ObservationIgnored private var hasLooked = false
 
     init(
-        desk: (any NoticeDeskProtocol)?, defaults: UserDefaults = .standard, isAway: @escaping () -> Bool = { !personIsAtTheScreen() },
+        desk: (any NoticeDeskProtocol)?, defaults: UserDefaults = .standard, isAtTheScreen: @escaping () -> Bool = personIsAtTheScreen,
         now: @escaping () -> Date = { Date() }
     ) {
         self.desk = desk
         self.defaults = defaults
-        self.isAway = isAway
+        self.isAtTheScreen = isAtTheScreen
         self.now = now
         projects = defaults.stringArray(forKey: Self.projectsKey) ?? []
         muted = Set(defaults.stringArray(forKey: Self.mutedKey) ?? [])
@@ -167,10 +167,10 @@ public final class AgentNews {
 
     /// Notes what the person sees for themselves.
     private func notice(_ standing: [AgentNotice], at now: Date) {
-        let away = isAway()
+        let isAtTheScreen = self.isAtTheScreen()
         let front = Dictionary(Set(standing.map(\.host)).map { ($0, inFront($0)) }, uniquingKeysWith: { first, _ in first })
         for item in standing {
-            guard noticeIsSeen(notice: item.notice, inFront: front[item.host] ?? nil, isAtTheScreen: !away) else {
+            guard noticeIsSeen(notice: item.notice, inFront: front[item.host] ?? nil, isAtTheScreen: isAtTheScreen) else {
                 with[item.id] = nil
                 continue
             }

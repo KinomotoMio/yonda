@@ -171,7 +171,7 @@ private func until(_ done: () -> Bool) async throws {
         let mirrors = TestMirrors()
         let defaults = try #require(UserDefaults(suiteName: "yonda-news-there"))
         defer { defaults.removePersistentDomain(forName: "yonda-news-there") }
-        let (servers, news) = (mirrors.servers(), AgentNews(desk: nil, defaults: defaults, isAway: { false }))
+        let (servers, news) = (mirrors.servers(), AgentNews(desk: nil, defaults: defaults, isAtTheScreen: { true }))
         news.follow(servers) { "studio" }
         news.inFront = { host in host == "studio" ? "editor" : "terminal" }
         servers.connect(host: "1", sshArgs: [], remoteYonda: nil)
