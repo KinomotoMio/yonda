@@ -412,6 +412,8 @@ from the one that listens for as long as each was started for this server alone,
 topmost and all below, that one first: if only the listener ends, npm or a watcher starts it
 again. It goes no further than the process group, and stops below a process with something else
 to look after, an application, an editor in a terminal, and the agent that started the server.
+Every process that listens on the port for the same project counts as this server, also where
+nothing leads from one to the other any more, as with workers whose master was killed.
 
 [Before anything is touched](../crates/core/yonda-host/src/ports/stopping.rs) it has to be the
 process that was seen, by its number and the time it was started; one that the mirroring policy

@@ -18,7 +18,8 @@ pub struct Stopped {
 pub enum Came {
     /// The server no longer listens there.
     Closed,
-    /// It closed, and a process started since listens there: something keeps it running.
+    /// It closed, and another process of the same project listens there since: something keeps
+    /// it running, or was waiting for the port.
     Again,
     /// It was asked to end, and still listens.
     Still,

@@ -61,7 +61,10 @@ fn sentence(stopped: &Stopped, forced: bool) -> String {
     let mut said = match stopped.came {
         Came::Closed => format!("Stopped the server on port {port}."),
         Came::Again => {
-            format!("The server on port {port} was stopped, and started again: something keeps it running.")
+            format!(
+                "The server on port {port} was stopped, and its project is served there again: \
+                 something keeps it running, or was waiting for the port."
+            )
         }
         Came::Still if forced => format!("The server on port {port} has not ended, not even by force."),
         Came::Still => format!(

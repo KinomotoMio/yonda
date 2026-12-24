@@ -115,9 +115,32 @@ fn last(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
 }
 
-/// The processes that go when `server` is to stop listening on `port`, the one that led to the
-/// others first: as far up as each was started for this server alone, and all there is below.
+/// The processes that go when `server` is to stop listening on `port`, each before what it led
+/// to: as far up as each was started for this server alone, and all there is below. The same for
+/// every other that shares the port: with the one that started them gone, nothing else tells that
+/// they belong together, and any of them keeps the page there.
 pub fn run_of(server: &Process, port: u16, all: &[Process]) -> Vec<Process> {
+    let mut run = Vec::new();
+    let sharing = all.iter().filter(|other| shares(other, server, port));
+    for one in std::iter::once(server).chain(sharing) {
+        if !run.iter().any(|known: &Process| known.is(one)) {
+            add(top_of(one, port, all), all, &mut run);
+        }
+    }
+    run
+}
+
+/// Whether the process is of the same server: the same program, on its port, for its project. A
+/// tunnel that somebody opened from the project's directory is not.
+fn shares(process: &Process, server: &Process, port: u16) -> bool {
+    process.listens.contains(&port)
+        && process.name == server.name
+        && process.folder.is_some()
+        && process.folder == server.folder
+}
+
+/// The one furthest up that was started for this server alone.
+fn top_of<'a>(server: &'a Process, port: u16, all: &'a [Process]) -> &'a Process {
     let mut top = server;
     // Of the nearest process so far that shows it.
     let mut said = &server.conversation;
@@ -143,8 +166,13 @@ pub fn run_of(server: &Process, port: u16, all: &[Process]) -> Vec<Process> {
         }
         top = parent;
     }
-    let mut run = vec![top.clone()];
-    let mut at = 0;
+    top
+}
+
+/// Adds the process and all below it.
+fn add(top: &Process, all: &[Process], run: &mut Vec<Process>) {
+    let mut at = run.len();
+    run.push(top.clone());
     while at < run.len() {
         let above = run[at].pid;
         let below = all
@@ -154,17 +182,13 @@ pub fn run_of(server: &Process, port: u16, all: &[Process]) -> Vec<Process> {
         run.extend(below);
         at += 1;
     }
-    run
 }
 
 /// Whether `parent` has a child beside the one that leads to `server`. Workers of the same
 /// server, which share its port, are no others.
 fn has_another_child(parent: &Process, child: &Process, server: &Process, port: u16, all: &[Process]) -> bool {
-    all.iter().any(|other| {
-        other.parent == parent.pid
-            && other.pid != child.pid
-            && !(other.listens.contains(&port) && other.folder.is_some() && other.folder == server.folder)
-    })
+    all.iter()
+        .any(|other| other.parent == parent.pid && other.pid != child.pid && !shares(other, server, port))
 }
 
 /// Whether an agent is at work inside the run, as in a terminal or a web page for agents that a
@@ -403,6 +427,33 @@ pub(super) mod tests {
         // The same number, for another project.
         without[2].folder = Some("/home/blog".to_string());
         assert_eq!(run(12, &without), [12]);
+    }
+
+    #[test]
+    fn those_that_share_the_port_go_together_though_nothing_leads_to_them_any_more() {
+        // Workers whose master was killed, and one that made itself a group of its own.
+        let mut all = vec![
+            serving(12, 1, "python"),
+            serving(13, 1, "python"),
+            process(14, 13, "tracker"),
+            Process {
+                group: 20,
+                ..serving(20, 1, "python")
+            },
+        ];
+        assert_eq!(run(13, &all), [13, 14, 12, 20]);
+        // One of them is started again and again.
+        all.push(process(9, 1, "sh"));
+        all[1].parent = 9;
+        assert_eq!(run(12, &all), [12, 9, 13, 14, 20]);
+        // At the other address the port has.
+        let mut beside = all.clone();
+        beside.push(serving(30, 1, "ssh"));
+        assert_eq!(run(12, &beside), [12, 9, 13, 14, 20]);
+        // An agent at work inside one is at work inside the server.
+        assert!(!inside(12, &all));
+        all.push(agent(15, 14));
+        assert!(inside(12, &all));
     }
 
     #[test]

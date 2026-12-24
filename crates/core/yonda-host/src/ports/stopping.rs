@@ -106,7 +106,7 @@ impl Stopping {
         let ended = run.iter().filter(|who| self.processes.end(who, forced).is_ok()).count();
         let came = match ended {
             0 => Came::Still,
-            _ => self.outcome(server, port, &run, &all),
+            _ => self.outcome(server, port, &run, &holders),
         };
         let offered = self.policy.filter(before);
         let after = self.source.scan(&mut self.resolver);
@@ -118,18 +118,18 @@ impl Stopping {
         }
     }
 
-    /// What became of the port after the processes of the `run` were told to end. `before` is
-    /// all there was until then.
-    fn outcome(&self, server: &Process, port: u16, run: &[Process], before: &[Process]) -> Came {
+    /// What became of the port after the processes of the `run` were told to end. `holders` are
+    /// all that listened there until then.
+    fn outcome(&self, server: &Process, port: u16, run: &[Process], holders: &[&Process]) -> Came {
         let listening = || {
             let mut all = self.processes.all();
             all.retain(|process| process.listens.contains(&port));
             all
         };
-        let is_known = |process: &Process, among: &[Process]| among.iter().any(|known| known.is(process));
+        let is_of_it = |process: &Process| run.iter().any(|known| known.is(process));
 
         let begun = (self.now)();
-        while listening().iter().any(|process| is_known(process, run)) {
+        while listening().iter().any(is_of_it) {
             if (self.now)() - begun >= PATIENCE {
                 return Came::Still;
             }
@@ -138,11 +138,13 @@ impl Stopping {
         let closed = (self.now)();
         loop {
             let listening = listening();
-            if listening.iter().any(|process| is_known(process, run)) {
+            if listening.iter().any(is_of_it) {
                 return Came::Still;
             }
-            // One that was there before is another server, and not to be spoken of.
-            let is_again = |process: &Process| !is_known(process, before) && process.folder == server.folder;
+            // One that listened there before is another server, and not to be spoken of. One that
+            // only waited for the port is.
+            let is_again =
+                |process: &Process| process.folder == server.folder && !holders.iter().any(|holder| holder.is(process));
             if listening.iter().any(is_again) {
                 return Came::Again;
             }
@@ -373,17 +375,37 @@ mod tests {
         machine.0.borrow_mut().coming = vec![(Duration::from_millis(900), again.clone())];
         assert_eq!(machine.stop(PORT, SEEN, false), came(Came::Again));
 
-        let machine = Shared::with(&[chain().to_vec(), vec![again.clone()]].concat());
-        assert_eq!(machine.stop(PORT, SEEN, false), came(Came::Closed));
+        // A second one of the same project was waiting for the number.
+        let waiting = Process {
+            listens: Vec::new(),
+            ..again.clone()
+        };
+        let machine = Shared::with(&[chain().to_vec(), vec![waiting]].concat());
+        machine.0.borrow_mut().coming = vec![(Duration::from_millis(200), again.clone())];
+        assert_eq!(machine.stop(PORT, SEEN, false), came(Came::Again));
+        assert_eq!(machine.told(), [10, 11]);
 
-        // Another project was waiting for the number.
-        let machine = Shared::with(&chain());
+        // Another project was there, or was waiting for it.
         let other = Process {
             folder: Some("/home/blog".to_string()),
             ..again
         };
+        let machine = Shared::with(&[chain().to_vec(), vec![other.clone()]].concat());
+        assert_eq!(machine.stop(PORT, SEEN, false), came(Came::Closed));
+        let machine = Shared::with(&chain());
         machine.0.borrow_mut().coming = vec![(Duration::from_millis(100), other)];
         assert_eq!(machine.stop(PORT, SEEN, false), came(Came::Closed));
+    }
+
+    #[test]
+    fn a_server_is_stopped_with_all_that_share_its_port() {
+        let machine = Shared::with(&[serving(11, 1, "python"), serving(12, 1, "python")]);
+        assert_eq!(machine.stop(PORT, SEEN, false), came(Came::Closed));
+        assert_eq!(machine.told(), [11, 12]);
+        // One of them does not end.
+        let machine = Shared::with(&[serving(11, 1, "python"), serving(12, 1, "python")]);
+        machine.0.borrow_mut().deaf = vec![12];
+        assert_eq!(machine.stop(PORT, SEEN, false), came(Came::Still));
     }
 
     #[test]
