@@ -476,13 +476,22 @@ expects nothing, and nothing in Yonda answers, allows or denies on the person's 
 [`Notices`](../crates/core/yonda-host/src/notices.rs) keeps at most one for each
 conversation, made by [`yonda hook`](../crates/apps/yonda-cli/src/hook.rs). A newer one
 takes its place, and it is taken back when the conversation goes on, as far as the agent's
-hooks say so, or after half a day. That its transcript grows is no sign of that: Claude Code
+hooks say so, or after half a day. That the person has answered or allowed shows once the tool
+the agent waited with was used (`PostToolUse`). An agent may use others beside it: one that ends
+within ten seconds of the question says nothing. Who waited is kept with a notice, since an agent
+that a conversation has at work may wait for a permission while the conversation itself goes on
+or stops. That its transcript grows is no sign of that: Claude Code
 adds to it minutes after it stopped. When an agent is reminded to
-call, what it said before that is held, and told when it stops again: what it says after a
-reminder is no news. An agent that stops while a call it made waits, or right after it told
+call, what it said before that is held, and told when it stops again in the same turn: what it
+says after a reminder is no news. An agent that stops while a call it made waits, or right after it told
 the person something with one, is not told of as well; nor is one that others still work for,
 or that the hook gives an answer to go on with. No notice is made of an agent that another one started, which shows in
-the variables its hook is given, or of one started to run without a person.
+the variables its hook is given, or of one started to run without a person. Such an agent is not
+reminded to call either: whoever started it reads its last words.
+
+Of a permission the words say what the agent says it is for. Without that they name the program
+or the site only: a command or an address may hold a key, and a notice is kept, sent on and shown
+on a locked screen.
 
 A notice names the application the agent runs in. The hook finds it among the processes that
 led to it ([`around_this`](../crates/adapters/yonda-unix/src/app.rs)). In a terminal
@@ -493,7 +502,9 @@ not known here. Whether the person sees for themselves what a notice tells
 the core decides from the application in front and whether they are away.
 
 On this machine an app reads the same files. To another one the `yonda host watch` that
-tells of ports and calls tells of these, in a message of its own that version 0.2.0 skips.
+tells of ports and calls tells of these, in a message of its own that version 0.2.0 skips. It
+says at first also that there are none, since the app shows those of an interrupted connection
+until it hears otherwise.
 They are as private as that connection: the agent's last words are in them.
 
 [`AgentNews`](../platforms/darwin/Sources/macOS/YondaViewerKit/Agents/AgentNews.swift) decides

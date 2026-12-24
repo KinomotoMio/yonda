@@ -43,14 +43,17 @@ directory that CLAUDE_CONFIG_DIR or CODEX_HOME names. Codex then wants it truste
       \"PreToolUse\": [{ \"matcher\": \"AskUserQuestion\",
         \"hooks\": [{ \"type\": \"command\", \"command\": \"yonda hook\", \"timeout\": 10 }] }],
       \"PermissionRequest\": [{ \"hooks\": [{ \"type\": \"command\", \"command\": \"yonda hook\", \"timeout\": 10 }] }],
-      \"UserPromptSubmit\": [{ \"hooks\": [{ \"type\": \"command\", \"command\": \"yonda hook\", \"timeout\": 10 }] }]
+      \"UserPromptSubmit\": [{ \"hooks\": [{ \"type\": \"command\", \"command\": \"yonda hook\", \"timeout\": 10 }] }],
+      \"PostToolUse\": [{ \"hooks\": [{ \"type\": \"command\", \"command\": \"yonda hook\", \"timeout\": 10 }] }]
     }
   }
 
 The first two are enough for calls and to hear that an agent stopped, and an earlier setup with
 only those goes on working. PreToolUse tells that Claude Code asks you something; Codex is not
 known to have that tool, so leave the entry out there. PermissionRequest tells that either
-waits for a permission. UserPromptSubmit takes a notice back once you go on in the conversation.
+waits for a permission. UserPromptSubmit takes a notice back once you go on in the conversation,
+and PostToolUse once you have answered or allowed what it told of: without that one it stands
+until the agent next stops.
 
 The agent needs `yonda` on its PATH. `yonda doctor`, run by the agent, says whether it finds it.";
 
@@ -80,9 +83,15 @@ enum Telling {
     Leave,
     /// It goes on, or the person hears of it in another way.
     TakeBack,
+    /// It waits for others of its own, and one of those may wait for the person.
+    TakeBackOwn,
+    /// A tool was used: whoever waited to use it goes on.
+    Used,
     /// It is to go on now, and to be told of this once it stops again.
     Hold(What),
     Post(What),
+    /// It was told to go on, and has now stopped after all.
+    PostAgain(What),
 }
 
 /// What the hook replies to the event an agent handed it, if anything, and what the person is
@@ -107,7 +116,7 @@ fn react(
         Some("Stop") => {
             // Not done: other agents of its own are still at it.
             if is_waiting_for_others(event) {
-                return (None, Telling::TakeBack);
+                return (None, Telling::TakeBackOwn);
             }
             // An agent that lists what it left running is woken when that ends.
             let is_woken = event.get("background_tasks").is_some();
@@ -124,23 +133,18 @@ fn react(
             let stopped = news::stopped(event);
             match servers {
                 Some(servers) => (go_on(reminder(&servers, is_woken)), Telling::Hold(stopped)),
+                None if is_told => (None, Telling::PostAgain(stopped)),
                 None => (None, Telling::Post(stopped)),
             }
         }
         Some("PreToolUse" | "PermissionRequest") => match news::waits(event) {
             Some(waits) => (None, Telling::Post(waits)),
-            None => (None, goes_on(event)),
+            None => (None, Telling::Leave),
         },
-        Some("UserPromptSubmit" | "PostToolUse" | "SessionEnd") => (None, goes_on(event)),
+        Some("PostToolUse") => (None, Telling::Used),
+        // What an agent of its own does is not the conversation going on.
+        Some("UserPromptSubmit" | "SessionEnd") if event.get("agent_id").is_none() => (None, Telling::TakeBack),
         _ => (None, Telling::Leave),
-    }
-}
-
-/// What an agent of its own does is not the conversation going on.
-fn goes_on(event: &Value) -> Telling {
-    match event.get("agent_id") {
-        Some(_) => Telling::Leave,
-        None => Telling::TakeBack,
     }
 }
 
@@ -213,34 +217,30 @@ fn tell(event: &Value, telling: Telling) {
     let Some(session) = event.get("session_id").and_then(Value::as_str) else {
         return;
     };
+    let text = |name: &str| event.get(name).and_then(Value::as_str);
+    let now = std::time::UNIX_EPOCH.elapsed().unwrap_or_default();
     let kept = notices::here();
-    let is_held = matches!(telling, Telling::Hold(_));
-    let what = match telling {
-        Telling::Leave => return,
-        Telling::TakeBack => {
-            let _ = kept.take_back(session);
-            return;
-        }
-        Telling::Hold(what) | Telling::Post(what) => what,
-    };
-    if is_unattended(variable, session) {
-        return;
-    }
-    let news = News {
+    let news = |what: What| News {
         session: session.to_string(),
         about: what.about,
         words: what.words,
         options: what.options,
-        project: event.get("cwd").and_then(Value::as_str).and_then(ports::known_as),
+        project: text("cwd").and_then(ports::known_as),
         agent: news::agent(event, session, variable),
         app: app::around_this(),
+        helper: text("agent_id").map(String::from),
+        tool: what.tool,
     };
-    let now = std::time::UNIX_EPOCH.elapsed().unwrap_or_default();
     // There is nobody here to tell why it could not be kept.
-    let _ = if is_held {
-        kept.hold(news, now)
-    } else {
-        kept.post(news, now)
+    let _ = match telling {
+        Telling::Leave => Ok(()),
+        Telling::TakeBack => kept.take_back(session),
+        Telling::TakeBackOwn => kept.take_back_own(session),
+        Telling::Used => kept.used(session, text("agent_id"), text("tool_name"), now),
+        _ if is_unattended(variable, session) => Ok(()),
+        Telling::Hold(what) => kept.hold(news(what), now),
+        Telling::Post(what) => kept.post(news(what), now),
+        Telling::PostAgain(what) => kept.post_again(news(what), now),
     };
 }
 
@@ -513,7 +513,7 @@ mod tests {
             "long enough for a night"
         );
         assert_eq!(hooks["hooks"]["PreToolUse"][0]["matcher"], "AskUserQuestion");
-        for event in ["PreToolUse", "PermissionRequest", "UserPromptSubmit"] {
+        for event in ["PreToolUse", "PermissionRequest", "UserPromptSubmit", "PostToolUse"] {
             assert_eq!(hooks["hooks"][event][0]["hooks"][0]["command"], "yonda hook", "{event}");
         }
     }
@@ -529,6 +529,7 @@ mod tests {
             about: NoticeAbout::Stopped,
             words: Some("It is fixed.".to_string()),
             options: Vec::new(),
+            tool: None,
         };
         let telling = |event: &Value, heard: Heard, servers: Option<Vec<ListeningPort>>| {
             react(event, |_, _| heard, |_, _| servers).1
@@ -545,13 +546,13 @@ mod tests {
         let again = last(json!({ "stop_hook_active": true }));
         assert!(matches!(
             telling(&again, Heard::Nothing, Some(Vec::new())),
-            Telling::Post(_)
+            Telling::PostAgain(_)
         ));
         for heard in [Heard::Called, Heard::Answer("Wider.".to_string())] {
             assert_eq!(telling(&last(json!({})), heard, None), Telling::TakeBack);
         }
         let others = last(json!({ "background_tasks": [{ "id": "1", "type": "subagent" }] }));
-        assert_eq!(telling(&others, Heard::Nothing, None), Telling::TakeBack);
+        assert_eq!(telling(&others, Heard::Nothing, None), Telling::TakeBackOwn);
         assert_eq!(
             react(&last(json!({})), |_, _| Heard::Called, |_, _| unreachable!()).0,
             None
@@ -581,11 +582,14 @@ mod tests {
     #[test]
     fn a_notice_is_taken_back_when_the_conversation_goes_on_and_not_by_a_helper() {
         let of = |event: Value| react(&event, nothing, nobody_away).1;
-        for name in ["UserPromptSubmit", "SessionStart", "PostToolUse", "SessionEnd"] {
+        for name in ["UserPromptSubmit", "SessionStart", "SessionEnd"] {
             assert_eq!(of(json!({ "hook_event_name": name })), Telling::TakeBack, "{name}");
         }
+        assert_eq!(of(json!({ "hook_event_name": "PostToolUse" })), Telling::Used);
         for event in [
-            json!({ "hook_event_name": "PostToolUse", "agent_id": "helper" }),
+            json!({ "hook_event_name": "UserPromptSubmit", "agent_id": "helper" }),
+            // It may be used beside the one that waits.
+            json!({ "hook_event_name": "PreToolUse", "tool_name": "Read" }),
             json!({ "hook_event_name": "SubagentStop" }),
             json!({ "hook_event_name": "Notification" }),
             json!({}),

@@ -67,4 +67,10 @@ pub struct Posted {
     /// is what the person is to hear when it stops again.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub held: bool,
+    /// Which agent of the conversation's own waits, if it is not the conversation itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub helper: Option<String>,
+    /// The tool that is waited with. Once it was used, the wait is over.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool: Option<String>,
 }

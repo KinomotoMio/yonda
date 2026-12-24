@@ -94,6 +94,8 @@ mod tests {
                 project: None,
                 agent: None,
                 app: None,
+                helper: None,
+                tool: None,
             };
             under(&state).post(news, Duration::from_secs(1)).unwrap();
         }

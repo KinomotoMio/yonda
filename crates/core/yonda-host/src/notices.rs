@@ -18,6 +18,10 @@ const STANDS_FOR: u64 = 12 * 60 * 60;
 /// An agent may announce one question by more than one of its hooks, seconds apart.
 const SAME_WITHIN: u64 = 60;
 
+/// An agent may use several tools at once, and one that waits for nobody ends while another waits
+/// for the person. What ends so many seconds later was begun after that wait.
+const AT_ONCE: u64 = 10;
+
 /// The words are cut to so many characters. A notification shows fewer, a list may show them all.
 const LONGEST_WORDS: usize = 1000;
 
@@ -45,12 +49,16 @@ pub struct News {
     pub project: Option<String>,
     pub agent: Option<String>,
     pub app: Option<AgentApp>,
+    /// The agent that waits, if that is one the conversation has at work for it.
+    pub helper: Option<String>,
+    /// The tool it waits with.
+    pub tool: Option<String>,
 }
 
 impl News {
     /// `now` is since 1970.
-    fn into_notice(self, now: Duration) -> Notice {
-        Notice {
+    fn posted(self, now: Duration, held: bool) -> Posted {
+        let notice = Notice {
             id: format!("{}-{}", self.session, now.as_millis()),
             session: self.session,
             at: now.as_secs(),
@@ -60,6 +68,12 @@ impl News {
             project: self.project,
             agent: self.agent,
             app: self.app,
+        };
+        Posted {
+            notice,
+            held,
+            helper: self.helper,
+            tool: self.tool,
         }
     }
 }
@@ -76,29 +90,27 @@ impl Notices {
 
     /// Tells it, in place of what was told of the same conversation. `now` is since 1970.
     pub fn post(&self, news: News, now: Duration) -> io::Result<()> {
-        let mut notice = news.into_notice(now);
-        match self.store.of(&notice.session)? {
-            // After a reminder an agent has little to say. What it said before is the news.
-            Some(before) if before.held && notice.about == NoticeAbout::Stopped => {
-                notice.words = before.notice.words.or(notice.words);
-            }
-            Some(before) if !before.held && is_same(&before.notice, &notice) => return Ok(()),
-            _ => {}
+        let posted = news.posted(now, false);
+        match self.store.of(&posted.notice.session)? {
+            Some(before) if !before.held && is_same(&before.notice, &posted.notice) => Ok(()),
+            _ => self.store.put(&posted),
         }
-        for old in self.store.all()? {
-            if is_over(&old.notice, now.as_secs()) {
-                self.store.remove(&old.notice.session)?;
-            }
+    }
+
+    /// The agent stopped again, after it was told to go on. It has little to say then: what it
+    /// said before, if that was held, is the news.
+    pub fn post_again(&self, mut news: News, now: Duration) -> io::Result<()> {
+        if let Some(before) = self.store.of(&news.session)?
+            && before.held
+        {
+            news.words = before.notice.words.or(news.words);
         }
-        self.store.put(&Posted { notice, held: false })
+        self.post(news, now)
     }
 
     /// Keeps it until the agent stops again, since it is about to be told to go on.
     pub fn hold(&self, news: News, now: Duration) -> io::Result<()> {
-        self.store.put(&Posted {
-            notice: news.into_notice(now),
-            held: true,
-        })
+        self.store.put(&news.posted(now, true))
     }
 
     /// The conversation goes on, or the person hears of it in another way.
@@ -106,15 +118,45 @@ impl Notices {
         self.store.remove(session)
     }
 
-    /// Those that stand, the latest first. `now` is in seconds since 1970.
+    /// The agent waits for others it has at work. What it waited with itself is over, and one of
+    /// those may still wait for the person.
+    pub fn take_back_own(&self, session: &str) -> io::Result<()> {
+        match self.store.of(session)? {
+            Some(before) if before.helper.is_none() => self.store.remove(session),
+            _ => Ok(()),
+        }
+    }
+
+    /// The agent, or the `helper` it has at work, has used `tool`: whoever waited goes on. `now`
+    /// is since 1970.
+    pub fn used(&self, session: &str, helper: Option<&str>, tool: Option<&str>, now: Duration) -> io::Result<()> {
+        let Some(before) = self.store.of(session)? else {
+            return Ok(());
+        };
+        // One that is held goes on because it was told to, and that is not news.
+        if before.held || before.helper.as_deref() != helper {
+            return Ok(());
+        }
+        let is_another = before.tool.is_some() && before.tool.as_deref() != tool;
+        if is_another && now.as_secs().saturating_sub(before.notice.at) < AT_ONCE {
+            return Ok(());
+        }
+        self.store.remove(session)
+    }
+
+    /// Those that stand, the latest first. `now` is in seconds since 1970. The others are not
+    /// kept any longer: they hold what an agent said.
     pub fn standing(&self, now: u64) -> io::Result<Vec<Notice>> {
-        let mut standing: Vec<Notice> = self
+        let (over, all): (Vec<_>, Vec<_>) = self
             .store
             .all()?
             .into_iter()
-            .filter(|posted| !posted.held && !is_over(&posted.notice, now))
-            .map(|posted| posted.notice)
-            .collect();
+            .partition(|posted| is_over(&posted.notice, now));
+        for old in over {
+            let _ = self.store.remove(&old.notice.session);
+        }
+        let all = all.into_iter().filter(|posted| !posted.held);
+        let mut standing: Vec<Notice> = all.map(|posted| posted.notice).collect();
         standing.sort_by(|a, b| (b.at, &b.id).cmp(&(a.at, &a.id)));
         Ok(standing)
     }
@@ -205,6 +247,8 @@ pub(crate) mod tests {
             project: Some("shop".to_string()),
             agent: None,
             app: None,
+            helper: None,
+            tool: None,
         }
     }
 
@@ -230,11 +274,7 @@ pub(crate) mod tests {
         notices.take_back("a").unwrap();
         assert_eq!(told(&notices, 30), ["two"]);
         assert!(told(&notices, 21 + STANDS_FOR).is_empty());
-        // And it does not lie there for good.
-        notices
-            .post(news("c", NoticeAbout::Stopped, "four"), at(21 + STANDS_FOR))
-            .unwrap();
-        assert_eq!(notices.store.all().unwrap().len(), 1);
+        assert!(notices.store.all().unwrap().is_empty(), "nor is it kept");
     }
 
     #[test]
@@ -245,13 +285,22 @@ pub(crate) mod tests {
             .unwrap();
         assert!(told(&notices, 1).is_empty());
         notices
-            .post(news("a", NoticeAbout::Stopped, "Nothing needed."), at(9))
+            .post_again(news("a", NoticeAbout::Stopped, "Nothing needed."), at(9))
             .unwrap();
         assert_eq!(told(&notices, 9), ["It is fixed."]);
         notices
             .post(news("a", NoticeAbout::Stopped, "And tested."), at(20))
             .unwrap();
         assert_eq!(told(&notices, 20), ["And tested."]);
+
+        // Nobody waited for the reminder to be followed, and it was given other work.
+        notices
+            .hold(news("a", NoticeAbout::Stopped, "Long ago."), at(21))
+            .unwrap();
+        notices
+            .post(news("a", NoticeAbout::Stopped, "Deployed."), at(25))
+            .unwrap();
+        assert_eq!(told(&notices, 25), ["Deployed."]);
 
         // It went on to ask something instead.
         notices
@@ -261,6 +310,50 @@ pub(crate) mod tests {
             .post(news("a", NoticeAbout::Asks, "Which one?"), at(31))
             .unwrap();
         assert_eq!(told(&notices, 31), ["Which one?"]);
+    }
+
+    #[test]
+    fn a_wait_is_over_once_whoever_waited_goes_on() {
+        let notices = Notices::new(Memory::default());
+        let waits = |helper: Option<&str>| {
+            let news = News {
+                helper: helper.map(String::from),
+                tool: Some("Bash".to_string()),
+                ..news("a", NoticeAbout::Permission, "Bash")
+            };
+            notices.post(news, at(100)).unwrap();
+        };
+        let stands_after = |helper, tool, now| {
+            notices.used("a", helper, Some(tool), at(now)).unwrap();
+            !told(&notices, now).is_empty()
+        };
+        waits(None);
+        assert!(stands_after(None, "Read", 101), "used beside it");
+        assert!(stands_after(Some("h"), "Bash", 200), "by another");
+        assert!(!stands_after(None, "Bash", 101));
+        waits(None);
+        assert!(
+            !stands_after(None, "Read", 100 + AT_ONCE),
+            "refused, it did something else"
+        );
+
+        waits(Some("h"));
+        notices.take_back_own("a").unwrap();
+        assert!(stands_after(None, "Bash", 200), "the one it works for is not it");
+        assert!(!stands_after(Some("h"), "Bash", 101));
+        waits(None);
+        notices.take_back_own("a").unwrap();
+        assert!(told(&notices, 100).is_empty());
+
+        // Woken without a word of the person, or told to go on by the hook.
+        notices.post(news("a", NoticeAbout::Stopped, "Done."), at(100)).unwrap();
+        assert!(!stands_after(None, "Bash", 101));
+        notices.hold(news("a", NoticeAbout::Stopped, "Done."), at(100)).unwrap();
+        notices.used("a", None, Some("Bash"), at(200)).unwrap();
+        notices
+            .post_again(news("a", NoticeAbout::Stopped, "Nothing."), at(201))
+            .unwrap();
+        assert_eq!(told(&notices, 201), ["Done."]);
     }
 
     #[test]
@@ -312,7 +405,7 @@ pub(crate) mod tests {
 
     #[test]
     fn it_is_seen_by_somebody_who_is_there_with_its_window_in_front() {
-        let mut notice = news("a", NoticeAbout::Stopped, "Done.").into_notice(at(1));
+        let mut notice = news("a", NoticeAbout::Stopped, "Done.").posted(at(1), false).notice;
         assert!(!is_seen(&notice, None, false), "where it runs is not known");
         notice.app = Some(AgentApp {
             name: "Terminal".to_string(),

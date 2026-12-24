@@ -132,6 +132,9 @@ if [ "$(uname)" = Darwin ]; then
   OUT="$(stops true)"; [ -z "$OUT" ] || die "the agent was reminded again: $OUT"
   OUT="$(cd "$TMP" && stops false)"
   case "$OUT" in *'"decision":"block"'*) ;; *) die "the agent was not reminded without a page: $OUT" ;; esac
+  # Whoever started such a run reads its last words.
+  OUT="$(printf '{"hook_event_name":"Stop","session_id":"r","cwd":"%s"}' "$PWD" | env -u CLAUDE_CODE_SESSION_ID -u CODEX_THREAD_ID CLAUDE_CODE_SESSION_ATTENDED=0 SSH_CONNECTION=elsewhere YONDA_HOME="$TMP/hook" "$BIN" hook)"
+  [ -z "$OUT" ] || die "a run with nobody at it was reminded: $OUT"
   YONDA_HOME="$TMP/hook" "$BIN" call "$PORT" "Does it work?" --no-wait --no-open > /dev/null || die "could not call"
   OUT="$(stops false)"; [ -z "$OUT" ] || die "the agent was reminded while a call waits: $OUT"
 
@@ -165,12 +168,19 @@ if [ "$(uname)" = Darwin ]; then
   watch_line() { tail -n 1 "$TMP/watch.log" | grep -q -- "$1"; }
   YONDA_HOME="$TMP/notices" "$BIN" host watch --interval 0.2 > "$TMP/watch.log" &
   WATCH_PID=$!
+  wait_until 5 watch_line '"notices":\[\]' || die "that there is no notice was not told"
   OUT="$(tells '"hook_event_name":"PreToolUse","tool_name":"AskUserQuestion","tool_input":{"questions":[{"question":"Which one?","options":[{"label":"Keep"}]}]}')"
   [ -z "$OUT" ] || die "the hook answered a question: $OUT"
   wait_until 5 watch_line '"about":"asks","words":"Which one?","options":\["Keep"\]' || die "the question was not told: $(cat "$TMP/watch.log")"
   OUT="$(tells '"hook_event_name":"PermissionRequest","tool_name":"Bash","tool_input":{"description":"Remove the build"}')"
   [ -z "$OUT" ] || die "the hook answered for the person: $OUT"
   wait_until 5 watch_line '"about":"permission","words":"Bash: Remove the build"' || die "the permission was not told"
+  tells '"hook_event_name":"PostToolUse","tool_name":"Bash"'
+  wait_until 5 watch_line '"notices":\[\]' || die "the notice outlived the permission"
+  # One that the agent has at work waits, and the agent stops to wait for it.
+  tells '"hook_event_name":"PermissionRequest","tool_name":"Bash","agent_id":"h","tool_input":{"description":"Remove it"}'
+  tells '"hook_event_name":"Stop","background_tasks":[{"id":"h","type":"subagent"}]'
+  [ -n "$(ls "$TMP/notices/notices")" ] || die "the notice went, and the permission still waits"
   tells '"hook_event_name":"UserPromptSubmit"'
   wait_until 5 watch_line '"notices":\[\]' || die "the notice was not taken back"
   kill "$WATCH_PID"; wait "$WATCH_PID" 2> /dev/null || true

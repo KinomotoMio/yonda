@@ -179,7 +179,7 @@ fn hook(check: &str, file: &Path, found: &Hooked, is_over_ssh: bool) -> Finding 
                 String::new()
             } else {
                 format!(
-                    " To hear also when an agent asks or waits, there can be more: yonda hook --help shows {}.",
+                    " To hear also when an agent asks or waits, and only for as long as it does, there can be more: yonda hook --help shows {}.",
                     absent.join(" and ")
                 )
             };

@@ -4,6 +4,9 @@
 use serde_json::Value;
 use yonda_protocol::notice::NoticeAbout;
 
+/// The tool of Claude Code that asks the person something.
+const ASKS: &str = "AskUserQuestion";
+
 /// A command can be long, and is recognised by how it begins.
 const LONGEST_DETAIL: usize = 200;
 
@@ -13,6 +16,8 @@ pub struct What {
     pub about: NoticeAbout,
     pub words: Option<String>,
     pub options: Vec<String>,
+    /// The tool it waits with.
+    pub tool: Option<String>,
 }
 
 /// It stopped, with the last it said.
@@ -21,6 +26,7 @@ pub fn stopped(event: &Value) -> What {
         about: NoticeAbout::Stopped,
         words: text(&event["last_assistant_message"]),
         options: Vec::new(),
+        tool: None,
     }
 }
 
@@ -29,7 +35,7 @@ pub fn stopped(event: &Value) -> What {
 /// waits for nobody.
 pub fn waits(event: &Value) -> Option<What> {
     let tool = event["tool_name"].as_str()?;
-    if tool == "AskUserQuestion" {
+    if tool == ASKS {
         return Some(asks(&event["tool_input"]));
     }
     (event["hook_event_name"] == "PermissionRequest").then(|| What {
@@ -39,6 +45,7 @@ pub fn waits(event: &Value) -> Option<What> {
             None => tool.to_string(),
         }),
         options: Vec::new(),
+        tool: Some(tool.to_string()),
     })
 }
 
@@ -52,6 +59,7 @@ fn asks(input: &Value) -> What {
         _ => &[],
     };
     What {
+        tool: Some(ASKS.to_string()),
         about: NoticeAbout::Asks,
         words: Some(words.join("\n")).filter(|words| !words.is_empty()),
         options: options.iter().filter_map(|option| text(&option["label"])).collect(),

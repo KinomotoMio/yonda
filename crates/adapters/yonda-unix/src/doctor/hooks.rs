@@ -12,9 +12,9 @@ use super::facts::{Around, first_on_path, is_program};
 /// What `yonda hook --help` says to add, and calls need.
 const EVENTS: [&str; 2] = ["SessionStart", "Stop"];
 
-/// What it says to add beside, so that the person hears that an agent waits. Version 0.2.0 had
-/// none of these, and a setup without them works as it did.
-const MORE: [&str; 3] = [ASKS, "PermissionRequest", "UserPromptSubmit"];
+/// What it says to add beside, so that the person hears that an agent waits, and no longer once
+/// it does not. Version 0.2.0 had none of these, and a setup without them works as it did.
+const MORE: [&str; 4] = [ASKS, "PermissionRequest", "UserPromptSubmit", "PostToolUse"];
 
 /// Of the tools of Claude Code, only one asks the person something. Codex is not known to have
 /// it.
@@ -460,6 +460,7 @@ mod tests {
             "PreToolUse": group("AskUserQuestion", "yonda hook"),
             "PermissionRequest": group("", "yonda hook"),
             "UserPromptSubmit": group("", "yonda hook"),
+            "PostToolUse": group("", "yonda hook"),
         }));
         assert_eq!(judge(&all, false, &around), present(&[]));
         assert_eq!(judge(&all, true, &around), present(&[]));
