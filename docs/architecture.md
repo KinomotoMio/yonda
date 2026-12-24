@@ -428,7 +428,7 @@ without an answer, the person has gone on some other way.
 *Not now* is not an answer. The call goes on waiting, and `later` beside it says when the
 person is to be told of it again: after an hour, unless they say how long. What they were
 only told keeps no agent from stopping; if they have something to say to it, the agent hears
-that when it next stops.
+that when it next stops. One that has stopped already is not woken for it, and the app says so.
 
 A call without a page has a [small window](../platforms/darwin/Sources/macOS/YondaViewerKit/Calls/AskView.swift)
 of its own, known by the number of the call; one that replaced it appears in the same window.

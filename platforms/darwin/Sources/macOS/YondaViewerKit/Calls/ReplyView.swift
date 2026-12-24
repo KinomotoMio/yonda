@@ -14,6 +14,8 @@ struct ReplyView: View {
     @State private var walk: Walk
     @State private var problem: String?
     @State private var sending = false
+    /// What stands in the field went to the agent from here.
+    @State private var hasSent = false
     /// What they chose, to be seen once it is sent.
     @State private var chosen: String?
     @State private var isAboutOpen = false
@@ -203,8 +205,7 @@ struct ReplyView: View {
                         }
                         .hidden()
                     }
-                    .hidden()
-                }
+            }
             if isAboutCut || isAboutOpen {
                 Button(isAboutOpen ? "Less" : "More") { isAboutOpen.toggle() }
                     .buttonStyle(.plain)
@@ -400,6 +401,7 @@ struct ReplyView: View {
                 TextField("Answer", text: $words, prompt: Text(prompt).foregroundStyle(.primary.opacity(0.6)), axis: .vertical)
                     .textFieldStyle(.plain)
                     .labelsHidden()
+                    .accessibilityLabel("Answer")
                     .font(.title3)
                     .lineLimit(1...4)
                     .focused($writing)
@@ -504,7 +506,7 @@ struct ReplyView: View {
                 .contentTransition(.symbolEffect(.replace))
             VStack(alignment: .leading, spacing: 3) {
                 if let chosen { Text(verbatim: chosen).font(.title3) }
-                if !said.isEmpty { Text(said).font(.title3).lineLimit(2) }
+                if hasSent, !said.isEmpty { Text(said).font(.title3).lineLimit(2) }
                 Text(outcomeText).foregroundStyle(.primary.opacity(0.75))
             }
         }
@@ -526,6 +528,8 @@ struct ReplyView: View {
     private var outcomeText: LocalizedStringKey {
         switch asked.state {
         case .waiting: ""
+        case .answered where asked.onlyTells && hasSent && !said.isEmpty:
+            "Sent. If \(asked.agentWithin) has stopped, it reads this once you go on with it."
         case .answered where asked.onlyTells, .taken where asked.onlyTells: "Seen"
         case .answered: "Sent. \(agent) has not read it yet."
         case .taken: "\(agent) has your answer. If it calls about this page again, the question appears here."
@@ -562,6 +566,7 @@ struct ReplyView: View {
 
     private func send(_ answer: Answer) {
         sending = true
+        hasSent = true
         problem = nil
         Task {
             defer { sending = false }
@@ -577,9 +582,10 @@ struct ReplyView: View {
                 page.forget()
                 guard asked.onlyTells else { return }
                 // Long enough to be seen. There is nothing more to do here.
-                try? await Task.sleep(for: .seconds(1))
+                try? await Task.sleep(for: .seconds(said.isEmpty ? 1 : 3))
                 dismiss()
             } catch {
+                hasSent = false
                 problem = String(localized: "Your answer was not sent: \(message(of: error))")
             }
         }

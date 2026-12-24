@@ -50,6 +50,8 @@ struct Asked: Equatable, Identifiable, Sendable {
         call.project ?? port.map { "localhost:\($0)" } ?? call.caller?.agent ?? String(localized: "The agent")
     }
     var agent: String { call.caller?.agent ?? String(localized: "The agent") }
+    /// The same within a sentence.
+    var agentWithin: String { call.caller?.agent ?? String(localized: "the agent") }
     /// Who is asking and what for, as far as they said.
     var caller: String? {
         let known = [call.caller?.agent, call.caller?.task].compactMap(\.self)

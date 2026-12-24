@@ -19,6 +19,7 @@
 "Stop pointing at %@" = "不再指着“%@”";
 "Stop pointing at this" = "不再指着它";
 "The agent" = "Agent";
+"the agent" = "Agent";
 "Sent. %@ has not read it yet." = "已送出，%@ 还没有读到。";
 "%@ has your answer. If it calls about this page again, the question appears here." = "%@ 收到了。它再为这个页面叫你时，问题会出现在这里。";
 "%@ took the question back." = "%@ 收回了这个问题。";
@@ -42,6 +43,7 @@
 "Got It" = "知道了";
 "Seen" = "看过了";
 "Sent to %@" = "已送给 %@";
+"Sent. If %@ has stopped, it reads this once you go on with it." = "已送出。如果 %@ 已经停下，等你让它接着做时才会读到。";
 "%@ has your answer" = "%@ 收到了";
 "Not Now" = "晚点再说";
 "Remind Me" = "到时候再叫我";

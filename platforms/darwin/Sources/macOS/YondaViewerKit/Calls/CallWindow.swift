@@ -63,10 +63,13 @@ struct CallView: View {
             coveredBelow: coveredBelow
         ) {
         } actions: {
-            BarGroup {
-                NotNowMenu(calls: calls, asked: asked) { dismiss() }
-                    .menuStyle(.button)
-                    .padding(.horizontal, 8)
+            // Nobody waits for the person to have seen something.
+            if asked?.onlyTells != true {
+                BarGroup {
+                    NotNowMenu(calls: calls, asked: asked) { dismiss() } failed: { if let asked { calls.unsent[asked.id] = $0 } }
+                        .menuStyle(.button)
+                        .padding(.horizontal, 8)
+                }
             }
         }
         .overlay(alignment: .bottom) {

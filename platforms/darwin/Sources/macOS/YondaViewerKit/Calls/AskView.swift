@@ -165,6 +165,7 @@ struct AskView: View {
             TextField("Answer", text: $words, prompt: Text(prompt(asked)).foregroundStyle(.secondary), axis: .vertical)
                 .textFieldStyle(.plain)
                 .labelsHidden()
+                .accessibilityLabel("Answer")
                 .font(.title3)
                 .lineLimit(1...6)
                 .focused($isWriting)
@@ -205,8 +206,9 @@ struct AskView: View {
     private func outcomeText(_ asked: Asked) -> LocalizedStringKey {
         switch asked.state {
         case .waiting: ""
-        case .answered: asked.onlyTells ? "Seen" : "Sent to \(asked.agent)"
-        case .taken: asked.onlyTells ? "Seen" : "\(asked.agent) has your answer"
+        case .answered where asked.onlyTells: hasWritten ? "Sent. If \(asked.agentWithin) has stopped, it reads this once you go on with it." : "Seen"
+        case .answered: "Sent to \(asked.agentWithin)"
+        case .taken: asked.onlyTells && !hasWritten ? "Seen" : "\(asked.agent) has your answer"
         case .withdrawn: "\(asked.agent) took the question back."
         case .replaced: "\(asked.agent) asked again."
         }
@@ -218,11 +220,12 @@ struct AskView: View {
         problem = nil
         Task {
             defer { isSending = false }
+            hasWritten = saying.words != nil
             do {
                 try await calls.answer(asked, with: saying.answer, picture: nil)
                 words = ""
                 // Long enough to be seen. There is nothing more to do here.
-                try? await Task.sleep(for: .seconds(1))
+                try? await Task.sleep(for: .seconds(asked.onlyTells && hasWritten ? 3 : 1))
                 if calls.current(at: place)?.state != .waiting { dismiss() }
             } catch {
                 problem = String(localized: "Your answer was not sent: \(message(of: error))")
