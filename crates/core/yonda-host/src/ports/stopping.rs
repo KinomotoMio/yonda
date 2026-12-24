@@ -9,7 +9,9 @@ use std::time::{Duration, Instant};
 use yonda_protocol::ListeningPort;
 use yonda_protocol::stop::{Came, Stopped};
 
-use super::tree::{Process, is_looked_after, is_written_inside, may_start_it_again, run_of, works_inside};
+use super::tree::{
+    Process, is_looked_after, is_written_inside, may_start_it_again, run_of, started_together, works_inside,
+};
 use super::{MirrorPolicy, PortSource, ProjectResolver};
 
 /// How long a server has to end properly, and whatever would start it again to do so.
@@ -122,7 +124,13 @@ impl Stopping {
         };
         let offered = self.policy.filter(before);
         let after = self.source.scan(&mut self.resolver);
-        let is_closed = |offered: &u16| *offered != port && !after.iter().any(|port| port.port == *offered);
+        // Another program may have ended at the same time, and that is not of this.
+        let together: Vec<u16> = started_together(&run, &all)
+            .flat_map(|one| one.listens.clone())
+            .collect();
+        let is_closed = |offered: &u16| {
+            *offered != port && together.contains(offered) && !after.iter().any(|port| port.port == *offered)
+        };
         Stopped {
             port,
             came,
@@ -517,6 +525,11 @@ mod tests {
         ]);
         // As pnpm does it, which has others to look after and is not ended itself.
         machine.0.borrow_mut().follow = vec![(12, 11), (13, 11)];
+        // Somebody else's test run, which ends in the same second.
+        let mut elsewhere = beside(41, 28790, "/home/blog");
+        (elsewhere.parent, elsewhere.group) = (40, 40);
+        machine.0.borrow_mut().processes.push(elsewhere);
+        machine.0.borrow_mut().follow.push((41, 11));
         let stopped = machine.stop(PORT, SEEN, false);
         assert_eq!((stopped.came, stopped.also), (Came::Closed, vec![24678, 8787]));
         assert_eq!(machine.told(), [11]);

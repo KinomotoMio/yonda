@@ -291,6 +291,15 @@ pub fn may_start_it_again<'a>(run: &'a [Process], port: u16, there: &[Process]) 
     left
 }
 
+/// All that was started with the run by the same command, the run included: what is in one of its
+/// groups. A launcher that was left alone ends those as well, or they end with it.
+pub fn started_together<'a>(run: &'a [Process], all: &'a [Process]) -> impl Iterator<Item = &'a Process> {
+    all.iter().filter(|process| {
+        run.iter()
+            .any(|known| known.is(process) || known.group == process.group)
+    })
+}
+
 /// Whether something that led to the run was left alone and is still `there`: it has others to
 /// look after, and may be about to start this one again. What is in a group of its own, as the
 /// person's shell is, does not.
