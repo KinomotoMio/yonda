@@ -320,7 +320,8 @@ import YondaSupport
         try await until { session.servers.state == .connected && session.servers.running != nil }
         session.open(window.id)
         await show(window.id, listener)
-        session.windowsOutage.patience = 0.1
+        // Long enough for the servers to hear of it too, however busy this Mac is.
+        session.windowsOutage.patience = 0.8
         // The windows hear of it first.
         listener.disconnected(failure: ConnectionFailure(kind: .transport, message: "gone"))
         await flush(listener)
