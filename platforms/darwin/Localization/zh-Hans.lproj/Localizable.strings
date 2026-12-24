@@ -207,6 +207,7 @@
 "Back to all that is running" = "回到正在运行的一切";
 "this Mac" = "这台 Mac";
 "Windows on %@" = "%@ 上的窗口";
+"%@ is locked. Its windows can be used once it is unlocked." = "%@ 已锁屏，解锁后才能使用它的窗口。";
 "Nothing Is Running" = "现在没有东西在跑";
 "A page an agent serves on this Mac appears here." = "Agent 在这台 Mac 上跑起来的页面，会出现在这里。";
 "Connect to a Mac to see what is running there." = "连上一台 Mac，看看那边在跑什么。";

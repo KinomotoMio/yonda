@@ -53,6 +53,9 @@ public final class Session {
         }
     }
     public internal(set) var windows: [WindowInfo] = []
+    /// Whether the other Mac's screen is locked, as far as it says.
+    private(set) var isLocked = false
+    var lockedNote: String { String(localized: "\(hostLabel) is locked. Its windows can be used once it is unlocked.") }
     /// The window being shown, and the one asked for but not yet shown.
     public var openWindow: UInt32? { viewer.openWindow }
     public var opening: UInt32? { viewer.opening }
@@ -299,6 +302,7 @@ public final class Session {
             interrupted = nil
             if let found = sought.among(windows) {
                 open(found.id)
+                noteLocked()
             } else {
                 problem = String(localized: "\(sought.name) has no window on \(hostLabel) that can be shown.")
             }
@@ -306,7 +310,23 @@ public final class Session {
         }
         guard let interrupted else { return }
         self.interrupted = nil
-        if windows.contains(where: { $0.id == interrupted }) { open(interrupted) }
+        if windows.contains(where: { $0.id == interrupted }) {
+            open(interrupted)
+            noteLocked()
+        }
+    }
+
+    /// Said each time the windows are listed. Over a window that is shown it is noted once, and
+    /// that is taken back when it is no longer so.
+    func locked(_ isLocked: Bool) {
+        guard isLocked != self.isLocked else { return }
+        self.isLocked = isLocked
+        if isLocked { noteLocked() } else if notice == lockedNote { problem = nil }
+    }
+
+    /// For somebody who does not have the list of windows before them, where it says so.
+    private func noteLocked() {
+        if isLocked, selection != nil { problem = lockedNote }
     }
 
     private func releaseConnection() {
@@ -319,6 +339,7 @@ public final class Session {
         soundProblem = nil
         windowsHostname = nil
         clipboard.forget()
+        isLocked = false
         windows = []
         clearPicture()
     }

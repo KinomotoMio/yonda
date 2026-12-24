@@ -164,6 +164,8 @@ forwarding have separate controls.
   link.
 - Each viewer shows one window or display at a time. Resizing a window on the host
   keeps the original stream dimensions. Pointer shape is unavailable.
+- When the host has locked its screen, Yonda says so. Its windows can be used again once
+  it is unlocked. Its pages work either way.
 - You hear what plays there. A window brings the sound of its whole application, a
   display that of its Mac, notifications included. Switch it off with the speaker in the
   toolbar, and nothing is sent; Yonda remembers that. The host's own speakers stay as they
