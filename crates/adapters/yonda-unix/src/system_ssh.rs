@@ -14,6 +14,7 @@ use yonda_protocol::stop::Stopped;
 use yonda_protocol::{HostMessage, Kind, SIGN_OF_LIFE};
 
 use yonda_client::session::SIGN_OF_LIFE_EVERY;
+use yonda_client::trouble::wait_after;
 use yonda_client::{MirrorEvent, MirrorSession, Trouble};
 
 use crate::connect_failure;
@@ -32,9 +33,13 @@ pub struct Options {
     pub settle_for_another_port: bool,
     /// For the app, where nobody sees that `ssh` is still waiting: see [`SshControl::giving_up`].
     pub gives_up: bool,
+    /// The host was reached before. A first connection that fails is then made again for as long
+    /// as what stands in the way [may pass](Trouble::may_pass).
+    pub keeps_trying: bool,
 }
 
-/// Why the first connection could not be made. After one success, failures are retried.
+/// Why the first connection could not be made, and is not tried again. After one success,
+/// failures are retried.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Failure {
     StateDirectory(String),
@@ -153,6 +158,14 @@ impl SystemSshMirror {
         self.running.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// Waits for so long, or until it is stopped.
+    fn pause(&self, delay: Duration) {
+        let waiting = self
+            .stopped
+            .wait_timeout_while(self.running(), delay, |running| !running.stop);
+        drop(waiting);
+    }
+
     /// Runs until it is stopped, or returns because the host could not be reached at all.
     /// `on_diagnostic` receives ssh's own messages and runs on another thread.
     pub fn run(
@@ -171,6 +184,7 @@ impl SystemSshMirror {
         let remote_command = host_command(self.options.remote_yonda.as_deref(), arguments);
         let on_diagnostic = Arc::new(on_diagnostic);
         let mut ever_connected = false;
+        let mut failures = 0;
         let mut delay = Duration::from_secs(1);
 
         loop {
@@ -251,16 +265,28 @@ impl SystemSshMirror {
                 return Err(Failure::Stopped);
             }
             if !ever_connected {
-                return Err(first_failure(status, &last));
+                let failure = first_failure(status, &last);
+                let Failure::ConnectFailed { trouble, said, .. } = &failure else {
+                    return Err(failure);
+                };
+                if !self.options.keeps_trying || !trouble.may_pass() {
+                    return Err(failure);
+                }
+                failures += 1;
+                let after = wait_after(failures);
+                on_event(MirrorEvent::Unreached {
+                    trouble: *trouble,
+                    said: said.clone(),
+                    after,
+                });
+                self.pause(after);
+                continue;
             }
             if connected {
                 session.connection_lost().into_iter().for_each(&mut on_event);
             }
             on_event(MirrorEvent::Reconnecting { after: delay });
-            let waiting = self
-                .stopped
-                .wait_timeout_while(self.running(), delay, |running| !running.stop);
-            drop(waiting);
+            self.pause(delay);
             delay = (delay * 2).min(Duration::from_secs(10));
         }
     }
@@ -490,6 +516,56 @@ mod tests {
         mirror.stop();
         let ended = mirror.run(|event| panic!("{event:?}"), |line| panic!("{line}"));
         assert_eq!(ended, Err(Failure::Stopped));
+        let _ = std::fs::remove_dir_all(state);
+    }
+
+    #[test]
+    fn only_a_host_that_was_reached_before_is_tried_again() {
+        let state = std::env::temp_dir().join(format!("yonda-again-{}", std::process::id()));
+        // Where nothing listens, so that ssh is done at once.
+        let mirror = |keeps_trying| {
+            let mut mirror = SystemSshMirror::new(Options {
+                host: "127.0.0.1".to_string(),
+                ssh_args: ["-F", "/dev/null", "-p", "1"].map(str::to_string).to_vec(),
+                keeps_trying,
+                ..Options::default()
+            });
+            mirror.control.control_path = state.join("cm");
+            mirror
+        };
+        let ended = mirror(false).run(|event| panic!("{event:?}"), |_| {});
+        assert!(
+            matches!(&ended, Err(Failure::ConnectFailed { trouble: Trouble::Refused, said, .. }) if said.contains("refused")),
+            "{ended:?}"
+        );
+
+        let known = Arc::new(mirror(true));
+        let (stopper, began) = (Arc::clone(&known), std::time::Instant::now());
+        let mut waits = Vec::new();
+        let ended = known.run(
+            |event| {
+                let MirrorEvent::Unreached {
+                    trouble: Trouble::Refused,
+                    after,
+                    ..
+                } = event
+                else {
+                    panic!("{event:?}");
+                };
+                waits.push(after.as_secs());
+                // While it waits for the second time.
+                if waits.len() == 2 {
+                    let stopper = Arc::clone(&stopper);
+                    std::thread::spawn(move || {
+                        std::thread::sleep(Duration::from_millis(100));
+                        stopper.stop();
+                    });
+                }
+            },
+            |_| {},
+        );
+        assert_eq!((ended, waits), (Err(Failure::Stopped), vec![2, 5]));
+        assert!(began.elapsed() < Duration::from_secs(6), "it did not wait to the end");
         let _ = std::fs::remove_dir_all(state);
     }
 

@@ -79,6 +79,8 @@ pub trait ServerObserver: Send + Sync {
     fn noticing(&self, notices: Vec<Notice>);
     /// The connection was lost and is being made again. Nothing is mirrored meanwhile.
     fn interrupted(&self);
+    /// It was not reached yet and is tried again after a while.
+    fn unreached(&self, problem: ServerFailure);
     /// It is over. `problem` says why, unless this side stopped it.
     fn ended(&self, problem: Option<ServerFailure>);
 }
@@ -161,12 +163,15 @@ pub struct ServerMirror {
 #[uniffi::export]
 impl ServerMirror {
     /// Connects through the system `ssh`. `host` is anything `ssh <host>` accepts. Returns
-    /// once ssh has read its settings, which is soon but not a matter of course. A port in use on this machine is replaced by another one.
+    /// once ssh has read its settings, which is soon but not a matter of course. A port in use on this machine is replaced by another one. A
+    /// `known` host was reached before, and is tried again until it answers, unless a person has
+    /// to change something first.
     #[uniffi::constructor]
     pub fn start(
         host: String,
         ssh_args: Vec<String>,
         remote_yonda: Option<String>,
+        known: bool,
         observer: Arc<dyn ServerObserver>,
     ) -> Result<Arc<Self>, YondaError> {
         #[cfg(unix)]
@@ -182,6 +187,7 @@ impl ServerMirror {
                 offset: 0,
                 settle_for_another_port: true,
                 gives_up: true,
+                keeps_trying: known,
             }));
             let session = Arc::clone(&mirror);
             let running = std::thread::spawn(move || {
@@ -193,6 +199,7 @@ impl ServerMirror {
                         MirrorEvent::Calling { calls } => told.calling(calls),
                         MirrorEvent::Noticing { notices } => told.noticing(notices),
                         MirrorEvent::Disconnected { .. } => told.interrupted(),
+                        MirrorEvent::Unreached { trouble, said, .. } => told.unreached(ServerFailure { trouble, said }),
                         _ => {}
                     },
                     |_| {},
@@ -210,7 +217,7 @@ impl ServerMirror {
         }
         #[cfg(not(unix))]
         {
-            let _ = (host, ssh_args, remote_yonda, observer);
+            let _ = (host, ssh_args, remote_yonda, known, observer);
             Err(YondaError::new("connecting is not available on this platform yet"))
         }
     }

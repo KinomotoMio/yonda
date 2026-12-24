@@ -17,8 +17,12 @@ final class TestMirrors: Sendable {
     }
     let made = Mutex<[(observer: any ServerObserver, mirror: Mirror)]>([])
 
+    /// Whether each was said to have been reached before.
+    let known = Mutex<[Bool]>([])
+
     func servers() -> HostServers {
-        HostServers { _, _, _, observer in
+        HostServers { _, _, _, isKnown, observer in
+            self.known.withLock { $0.append(isKnown) }
             let mirror = Mirror()
             self.made.withLock { $0.append((observer, mirror)) }
             return mirror
@@ -89,6 +93,30 @@ private func until(_ done: () -> Bool) async throws {
         observer.ended(problem: ServerFailure(trouble: .other, said: "gone"))
         try await until { servers.state == .failed(ServerFailure(trouble: .other, said: "gone")) }
         #expect(servers.running == nil && !servers.outage.isOn)
+    }
+
+    @Test func aHostThatDoesNotAnswerIsStillBeingConnectedTo() async throws {
+        let mirrors = TestMirrors(), servers = mirrors.servers()
+        servers.connect(host: "1", sshArgs: [], remoteYonda: nil, isKnown: true)
+        let (observer, mirror) = try await mirrors.latest(1)
+        #expect(mirrors.known.withLock { $0 } == [true])
+        let asleep = ServerFailure(trouble: .unreachable, said: "Operation timed out")
+        observer.unreached(problem: asleep)
+        try await until { servers.unreached == asleep }
+        #expect(servers.state == .connecting && !servers.outage.isOn, "there is nothing to stand meanwhile")
+        observer.connected(hostname: "studio")
+        try await until { servers.state == .connected }
+        #expect(servers.unreached == nil)
+        servers.disconnect()
+        try await until { mirror.stopped.withLock { $0 } }
+
+        servers.connect(host: "1", sshArgs: [], remoteYonda: nil)
+        let again = try await mirrors.latest(2).observer
+        #expect(mirrors.known.withLock { $0 } == [true, false])
+        again.unreached(problem: asleep)
+        try await until { servers.unreached != nil }
+        servers.disconnect()
+        #expect(servers.unreached == nil && servers.state == .off)
     }
 
     @Test func aBlinkOfTheNetworkIsNotSpokenOf() async throws {

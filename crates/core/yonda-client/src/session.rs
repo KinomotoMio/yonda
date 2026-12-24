@@ -7,6 +7,7 @@ use yonda_protocol::notice::Notice;
 use yonda_protocol::{HostMessage, Kind, ListeningPort};
 
 use crate::forward::{Forward, ForwardPlan};
+use crate::trouble::Trouble;
 
 /// Makes one host port reachable on this device, and takes it away again.
 ///
@@ -64,6 +65,13 @@ pub enum MirrorEvent {
         dropped_forwards: usize,
     },
     Reconnecting {
+        after: Duration,
+    },
+    /// The host was not reached yet, and is tried again. Not said of one that was connected.
+    Unreached {
+        trouble: Trouble,
+        /// What the transport said last. May be empty.
+        said: String,
         after: Duration,
     },
     /// All that is running on the host now, after any of it changed. The events above say

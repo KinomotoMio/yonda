@@ -20,6 +20,7 @@ pub fn run(host: &str, ssh_args: &[String], remote_yonda: Option<&str>, include_
         // Whoever types a command can also give an offset, and is told why.
         settle_for_another_port: false,
         gives_up: false,
+        keeps_trying: false,
     }));
 
     let stopper = Arc::clone(&mirror);
@@ -80,6 +81,8 @@ fn show(host: &str, event: &MirrorEvent) {
             say(&format!("yonda: connection to {host} lost"));
         }
         MirrorEvent::Reconnecting { after } => say(&format!("yonda: retrying in {}s", after.as_secs())),
+        // Only an app asks for that.
+        MirrorEvent::Unreached { .. } => {}
         // Each change to it was printed as it happened.
         MirrorEvent::Serving { .. } => {}
         // For whoever left. Somebody reading this is there.

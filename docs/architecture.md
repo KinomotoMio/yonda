@@ -340,6 +340,9 @@ which [one place](../crates/adapters/yonda-unix/src/connect_failure.rs) reads fr
 for `yonda doctor` too. The first connection of the servers ends with the same and the last lines
 of `ssh`. For the app a host that does not answer is given up on after ten seconds, unless the
 person's own ssh settings name a time (`ssh -G` says so); the command line waits as `ssh` does.
+A host that was reached before is tried again meanwhile, after 2, 5 and 10 seconds and then every
+30, as long as what stands in the way may pass by itself. An unknown name counts as that too: without
+a network no name is known. A key, a password or a missing helper is for a person to see to.
 No sentence for a person is made in Rust, except by the command line for its own.
 The category is local to the client and independent of the message shown
 to the user. Existing observers in a fork need to accept the optional

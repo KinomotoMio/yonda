@@ -161,7 +161,7 @@ public final class Session {
         guard let listener = first.beginConnection() else { return }
         for other in others where other.host != host { end(other) }
         turnsTo(host)
-        servers.connect(host: host, sshArgs: sshArgs, remoteYonda: remoteYonda)
+        servers.connect(host: host, sshArgs: sshArgs, remoteYonda: remoteYonda, isKnown: recentHosts.contains(host))
         first.connect(listener)
     }
 

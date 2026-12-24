@@ -63,7 +63,7 @@ import YondaSupport
     }
 
     @Test func leavingAPageStopsItAndSoDoesGoingToAnother() async throws {
-        let servers = HostServers { _, _, _, _ in throw YondaError.Failed(message: "not here") }
+        let servers = HostServers { _, _, _, _, _ in throw YondaError.Failed(message: "not here") }
         let session = Session(arguments: Arguments(["--host", "studio"]), servers: servers, clipboard: SharedClipboard(pasteboard: .withUniqueName()), player: TestPlayer())
         let pages = ServerPages { Told() }
         func stops(_ port: UInt16) -> Int { (pages.page(of: PageKey(host: "studio", port: port)) as? Told)?.stops ?? -1 }

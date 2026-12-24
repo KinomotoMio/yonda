@@ -17,6 +17,8 @@ public final class HostServers {
     }
 
     private(set) var state = State.off
+    /// Why the host was not reached so far, while it is tried again.
+    private(set) var unreached: ServerFailure?
     private(set) var hostname: String?
     /// Nil until the host has said what is running, which may be nothing. While it cannot be
     /// reached this is what it said last.
@@ -53,19 +55,20 @@ public final class HostServers {
     @ObservationIgnored private let work = DispatchQueue(label: "yonda.viewer.servers", qos: .userInitiated)
     @ObservationIgnored private let start: Start
 
-    typealias Start = @Sendable (_ host: String, _ sshArgs: [String], _ remoteYonda: String?, _ observer: any ServerObserver) throws -> any ServerMirrorProtocol
+    typealias Start = @Sendable (_ host: String, _ sshArgs: [String], _ remoteYonda: String?, _ isKnown: Bool, _ observer: any ServerObserver) throws -> any ServerMirrorProtocol
 
-    init(start: @escaping Start = { try ServerMirror.start(host: $0, sshArgs: $1, remoteYonda: $2, observer: $3) }) {
+    init(start: @escaping Start = { try ServerMirror.start(host: $0, sshArgs: $1, remoteYonda: $2, known: $3, observer: $4) }) {
         self.start = start
     }
 
-    func connect(host: String, sshArgs: [String], remoteYonda: String?) {
+    /// One that `isKnown` was reached before, and is tried again until it answers.
+    func connect(host: String, sshArgs: [String], remoteYonda: String?, isKnown: Bool = false) {
         disconnect()
         let observer = Observer(servers: self)
         self.observer = observer
         state = .connecting
         work.async { [start] in
-            let result = Result { try start(host, sshArgs, remoteYonda, observer) }
+            let result = Result { try start(host, sshArgs, remoteYonda, isKnown, observer) }
             DispatchQueue.main.async { self.started(result, for: observer) }
         }
     }
@@ -87,6 +90,7 @@ public final class HostServers {
         observer?.servers = nil
         observer = nil
         state = .off
+        unreached = nil
         hostname = nil
         forget()
         guard let mirror else { return }
@@ -126,6 +130,7 @@ public final class HostServers {
 
     fileprivate func connected(hostname: String?) {
         self.hostname = hostname
+        unreached = nil
         state = .connected
         onConnected?()
     }
@@ -156,6 +161,8 @@ public final class HostServers {
         calls = (cut, true)
     }
 
+    fileprivate func unreached(_ problem: ServerFailure) { unreached = problem }
+
     private func forget() {
         outage.end()
         running = nil
@@ -166,6 +173,7 @@ public final class HostServers {
     fileprivate func ended(problem: ServerFailure?) {
         mirror = nil
         observer = nil
+        unreached = nil
         forget()
         state = problem.map(State.failed) ?? .off
         onEnded?()
@@ -187,6 +195,7 @@ public final class HostServers {
         func calling(calls: [HostCall]) { onMain { $0.calling(calls) } }
         func noticing(notices: [Notice]) { onMain { $0.noticing(notices) } }
         func interrupted() { onMain { $0.interrupted() } }
+        func unreached(problem: ServerFailure) { onMain { $0.unreached(problem) } }
         func ended(problem: ServerFailure?) { onMain { $0.ended(problem: problem) } }
     }
 }
