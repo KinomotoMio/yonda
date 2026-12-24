@@ -76,6 +76,7 @@ public final class AgentNews {
 
     @ObservationIgnored private let desk: (any NoticeDeskProtocol)?
     @ObservationIgnored private let defaults: UserDefaults
+    /// Nobody can have what is on this screen before them.
     @ObservationIgnored private let isAway: () -> Bool
     @ObservationIgnored private let now: () -> Date
     @ObservationIgnored private var here: [AgentNotice] = []
@@ -90,7 +91,7 @@ public final class AgentNews {
     @ObservationIgnored private var hasLooked = false
 
     init(
-        desk: (any NoticeDeskProtocol)?, defaults: UserDefaults = .standard, isAway: @escaping () -> Bool = { personIsAway() },
+        desk: (any NoticeDeskProtocol)?, defaults: UserDefaults = .standard, isAway: @escaping () -> Bool = { !personIsAtTheScreen() },
         now: @escaping () -> Date = { Date() }
     ) {
         self.desk = desk
@@ -169,7 +170,7 @@ public final class AgentNews {
         let away = isAway()
         let front = Dictionary(Set(standing.map(\.host)).map { ($0, inFront($0)) }, uniquingKeysWith: { first, _ in first })
         for item in standing {
-            guard noticeIsSeen(notice: item.notice, inFront: front[item.host] ?? nil, isAway: away) else {
+            guard noticeIsSeen(notice: item.notice, inFront: front[item.host] ?? nil, isAtTheScreen: !away) else {
                 with[item.id] = nil
                 continue
             }

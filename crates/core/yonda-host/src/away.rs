@@ -4,48 +4,49 @@
 //! That it stopped, a [notice](crate::notices) tells. The reminder is for what an agent would
 //! otherwise leave in the conversation, for somebody who is not there to read it: something
 //! only they can settle, with or without a page to look at.
-
-use std::time::Duration;
+//!
+//! The reminder is words put into their conversation, so it is not given on a guess. Somebody
+//! who touches nothing may be reading, and a locked screen or an agent started over SSH says
+//! nothing of where they are. That they are connected from another device does.
 
 use yonda_protocol::call::{CallState, Kept, Verdict, Wants, state};
-
-/// Nobody has touched this machine for so long: they are not waiting in front of it. Short,
-/// because an agent stops only once, and somebody who left two minutes before that would
-/// otherwise never hear of it. Somebody who only sat still gets a notification.
-const AWAY_AFTER: Duration = Duration::from_secs(2 * 60);
 
 /// How long the agents of a project leave the person alone after they set a call from one
 /// aside, in seconds.
 const LEFT_ALONE_FOR: u64 = 60 * 60;
 
-/// Whether the person is at this machine, as far as a machine can tell.
+/// Where the person is, as far as this machine can tell.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Presence {
-    locked: bool,
-    elsewhere: bool,
-    idle: Duration,
+    is_connected: bool,
+    is_locked: bool,
 }
 
 impl Presence {
-    /// `locked`: the screen is, or somebody else's session is on it. `elsewhere`: the agent was
-    /// started from another machine. `idle`: since a key, a button or the pointer last moved.
+    /// `is_connected`: a client on another device is, right now. `is_locked`: the screen here
+    /// is, or somebody else's session is on it.
     ///
     /// Seam (entry): a platform says whether somebody is at the machine.
-    pub fn new(locked: bool, elsewhere: bool, idle: Duration) -> Self {
+    pub fn new(is_connected: bool, is_locked: bool) -> Self {
         Presence {
-            locked,
-            elsewhere,
-            idle,
+            is_connected,
+            is_locked,
         }
     }
 
+    /// The person is at another device, connected to this one.
     pub fn is_away(self) -> bool {
-        self.locked || self.elsewhere || self.idle >= AWAY_AFTER
+        self.is_connected
+    }
+
+    /// The person can have what is on the screen here before them.
+    pub fn is_at_the_screen(self) -> bool {
+        !self.is_locked && !self.is_away()
     }
 }
 
 /// Whether an agent that works in `project`, in the conversation `session`, and is about to
-/// stop may call a person who is away. `now` is in seconds since 1970.
+/// stop is reminded that it can call the person: they are away. `now` is in seconds since 1970.
 pub fn may_be_called(
     project: Option<&str>,
     session: Option<&str>,
@@ -95,7 +96,7 @@ mod tests {
     const NOW: u64 = 1_000_000;
 
     fn away() -> Presence {
-        Presence::new(false, false, AWAY_AFTER)
+        Presence::new(true, false)
     }
 
     /// A call from the project `shop`, made in the conversation `a`.
@@ -119,19 +120,28 @@ mod tests {
     }
 
     #[test]
-    fn somebody_is_away_once_the_screen_is_locked_or_nothing_was_touched_for_a_while() {
-        assert!(!Presence::new(false, false, Duration::from_secs(119)).is_away());
-        assert!(Presence::new(false, false, Duration::from_secs(120)).is_away());
-        assert!(Presence::new(true, false, Duration::ZERO).is_away());
-        assert!(Presence::new(false, true, Duration::ZERO).is_away());
+    fn somebody_is_away_only_while_connected_from_another_device() {
+        assert!(!Presence::new(false, false).is_away());
+        assert!(!Presence::new(false, true).is_away());
+        assert!(Presence::new(true, false).is_away() && Presence::new(true, true).is_away());
+    }
+
+    #[test]
+    fn the_screen_is_before_nobody_who_is_away_or_has_locked_it() {
+        assert!(Presence::new(false, false).is_at_the_screen());
+        for (is_connected, is_locked) in [(true, false), (false, true), (true, true)] {
+            assert!(!Presence::new(is_connected, is_locked).is_at_the_screen());
+        }
     }
 
     #[test]
     fn whoever_is_away_may_be_called_and_nobody_who_is_there() {
         assert!(may_be_called(Some("shop"), None, away(), &[], NOW));
         assert!(may_be_called(None, None, away(), &[], NOW));
-        let here = Presence::new(false, false, Duration::ZERO);
-        assert!(!may_be_called(Some("shop"), None, here, &[], NOW));
+        for is_locked in [false, true] {
+            let here = Presence::new(false, is_locked);
+            assert!(!may_be_called(Some("shop"), None, here, &[], NOW));
+        }
     }
 
     #[test]

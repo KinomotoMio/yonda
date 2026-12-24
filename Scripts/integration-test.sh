@@ -125,8 +125,29 @@ serve
 wait_until 15 fetch || die "port was not mirrored again"
 
 if [ "$(uname)" = Darwin ]; then
-  step "hook: an agent that stops while nobody is here is reminded to call, once"
+  # An older one does not say who is connected.
+  if [ "$REMOTE_BIN" = "$BIN" ]; then
+    step "hook: only while somebody is connected does an agent on the host hear of it when it stops"
+    # On the host, where the command run over SSH keeps its things.
+    says() { printf '{"hook_event_name":"Stop","cwd":"%s"}' "$PWD" | SSH_CONNECTION=elsewhere YONDA_HOME="$TMP/home/.yonda" "$BIN" hook; }
+    reminds() { case "$(says)" in *'"decision":"block"'*) ;; *) return 1 ;; esac; }
+    silent() { [ -z "$(says)" ]; }
+    reminds || die "the agent was not reminded while somebody is connected"
+    # As with a closed lid: the connection is there, and nobody at the other end of it.
+    kill -STOP "$UP_PID"
+    sleep 20
+    reminds || die "somebody who was heard a moment ago was given up"
+    wait_until 15 silent || die "somebody who has not been heard for long still counts as connected"
+    kill -CONT "$UP_PID"
+    wait_until 10 reminds || die "somebody who is heard again does not count as connected"
+  fi
+
+  step "hook: an agent that stops while somebody is connected is reminded to call, once"
   stops() { printf '{"hook_event_name":"Stop","stop_hook_active":%s,"cwd":"%s"}' "$1" "$PWD" | SSH_CONNECTION=elsewhere YONDA_HOME="$TMP/hook" "$BIN" hook; }
+  OUT="$(stops false)"; [ -z "$OUT" ] || die "the agent was reminded with nobody connected: $OUT"
+  SSH_CONNECTION=elsewhere YONDA_HOME="$TMP/hook" "$BIN" host watch < /dev/null > "$TMP/connected.log" &
+  WATCH_PID=$!
+  wait_until 5 test -s "$TMP/connected.log" || die "the command a client runs did not start"
   OUT="$(stops false)"
   case "$OUT" in *'"decision":"block"'*"http://localhost:$PORT"*) ;; *) die "the agent was not reminded: $OUT" ;; esac
   OUT="$(stops true)"; [ -z "$OUT" ] || die "the agent was reminded again: $OUT"
@@ -137,6 +158,8 @@ if [ "$(uname)" = Darwin ]; then
   [ -z "$OUT" ] || die "a run with nobody at it was reminded: $OUT"
   YONDA_HOME="$TMP/hook" "$BIN" call "$PORT" "Does it work?" --no-wait --no-open > /dev/null || die "could not call"
   OUT="$(stops false)"; [ -z "$OUT" ] || die "the agent was reminded while a call waits: $OUT"
+  kill "$WATCH_PID"; wait "$WATCH_PID" 2> /dev/null || true
+  WATCH_PID=""
 
   step "hook: waits for the answer to the agent's own call and hands it over, unless it is ended"
   held() { YONDA_HOME="$TMP/held" CODEX_THREAD_ID=it "$BIN" "$@"; }
@@ -197,9 +220,10 @@ ask_doctor() {  # <expected exit statuses> <words the answer holds> <arguments..
   case "$OUT" in *yonda-it*|*127.0.0.1*) die "the report names the host: $OUT" ;; esac
 }
 if "$REMOTE_BIN" help | grep -q "yonda doctor"; then
+  BEFORE="$(find "$TMP/home")"
   ask_doctor "0 1 3" '"fact":"reached"' --remote-yonda "$REMOTE_BIN"
   case "$OUT" in *'"there":{"doctor":'*'"check":"calls","state":"ok"'*) ;; *) die "the host's own report is missing: $OUT" ;; esac
-  [ ! -e "$TMP/home/.yonda" ] || die "doctor made a directory on the host"
+  [ "$(find "$TMP/home")" = "$BEFORE" ] || die "doctor made something on the host"
 else
   ask_doctor 3 '"fact":"older"' --remote-yonda "$REMOTE_BIN"
 fi
@@ -386,9 +410,21 @@ else
 fi
 
 step "connection dies -> yonda reconnects and restores the mirror"
-pkill -KILL -f -- "-M -S $STATE" || die "could not find the ssh master"
+if [ "$(uname)" = Darwin ] && [ "$REMOTE_BIN" = "$BIN" ]; then
+  reminds || die "the agent was not reminded before the connection died"
+  # It must not come back at once.
+  kill -STOP "$UP_PID"
+  pkill -KILL -f -- "-M -S $STATE" || die "could not find the ssh master"
+  wait_until 5 silent || die "somebody whose connection died still counts as connected"
+  kill -CONT "$UP_PID"
+else
+  pkill -KILL -f -- "-M -S $STATE" || die "could not find the ssh master"
+fi
 wait_until 10 grep -q "connection to yonda-it lost" "$TMP/up.log" || die "lost connection was not noticed"
 wait_until 20 fetch || die "mirror was not restored after reconnecting"
+if [ "$(uname)" = Darwin ] && [ "$REMOTE_BIN" = "$BIN" ]; then
+  reminds || die "somebody who connected again does not count as connected"
+fi
 
 step "yonda drop copies a file and prints its path on the host"
 DROPPED="$("$BIN" drop yonda-it --no-copy --ssh-arg -F --ssh-arg "$TMP/ssh_config" "Tests/Fixtures/site/marker.txt")"

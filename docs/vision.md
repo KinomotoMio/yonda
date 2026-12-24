@@ -37,7 +37,8 @@ of that work to the developer to make the next decision.
   something without them, whether or not there is anything to look at. A page, a choice or
   a place in the page is something it may bring along. One thing is asked at a time. What the
   person says goes back to the agent in a form it can act on, “not now” is an answer they can
-  give, and silence is never taken for a yes.
+  give, and silence is never taken for a yes. An agent is reminded that it can call only while
+  they are connected from another device: whoever sits still is not taken to have left.
 - **Keep the work running.** Leaving a view should leave the build, the
   conversation and the application running. If the target has changed,
   say so before showing a different result.

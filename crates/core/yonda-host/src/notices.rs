@@ -202,12 +202,12 @@ pub fn is_unattended(variable: impl Fn(&str) -> Option<String>, session: &str) -
     is_headless || AGENTS.iter().any(is_of_another)
 }
 
-/// Whether the person sees for themselves what the notice tells: they are there, and the
-/// application the agent runs in is in front. `in_front` is what the system knows it by, for a
+/// Whether the person sees for themselves what the notice tells: they are at the screen here, and
+/// the application the agent runs in is in front. `in_front` is what the system knows it by, for a
 /// window of another machine as for one here.
-pub fn is_seen(notice: &Notice, in_front: Option<&str>, is_away: bool) -> bool {
+pub fn is_seen(notice: &Notice, in_front: Option<&str>, is_at_the_screen: bool) -> bool {
     let of = notice.app.as_ref().and_then(|app| app.bundle.as_deref());
-    !is_away && of.is_some() && of == in_front
+    is_at_the_screen && of.is_some() && of == in_front
 }
 
 #[cfg(test)]
@@ -406,14 +406,14 @@ pub(crate) mod tests {
     #[test]
     fn it_is_seen_by_somebody_who_is_there_with_its_window_in_front() {
         let mut notice = news("a", NoticeAbout::Stopped, "Done.").posted(at(1), false).notice;
-        assert!(!is_seen(&notice, None, false), "where it runs is not known");
+        assert!(!is_seen(&notice, None, true), "where it runs is not known");
         notice.app = Some(AgentApp {
             name: "Terminal".to_string(),
             bundle: Some("com.apple.Terminal".to_string()),
             pid: Some(1),
         });
-        assert!(is_seen(&notice, Some("com.apple.Terminal"), false));
-        assert!(!is_seen(&notice, Some("com.apple.Terminal"), true));
-        assert!(!is_seen(&notice, Some("com.apple.Safari"), false) && !is_seen(&notice, None, false));
+        assert!(is_seen(&notice, Some("com.apple.Terminal"), true));
+        assert!(!is_seen(&notice, Some("com.apple.Terminal"), false));
+        assert!(!is_seen(&notice, Some("com.apple.Safari"), true) && !is_seen(&notice, None, true));
     }
 }

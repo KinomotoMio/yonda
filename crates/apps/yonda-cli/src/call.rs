@@ -23,9 +23,10 @@ other agents at work: --task tells them in a few words whose question it is.
   yonda call \"The import runs until noon; the page is slow meanwhile\" --tell
 
 When to call
-  When they are not here and only they can settle it: a decision, something only they know,
+  When only they can settle it and they are not with you in the conversation, as when they are
+  connected to this machine from another device: a decision, something only they know,
   something their hands have to do or somebody else has to be asked, a change of direction,
-  how a thing looks or feels. While they are here, ask in the conversation instead.
+  how a thing looks or feels. While they are with you, ask in the conversation instead.
   Not to say that you are done: Yonda tells them that you stopped. Not for what you can find
   out or check yourself. Ask one thing at a time, in their language.
   Never ask for a password, a key or a code. Have them enter it where it belongs, with --do.

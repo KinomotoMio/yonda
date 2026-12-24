@@ -103,7 +103,7 @@ struct NewsTests {
         await scene.pass(6)
         #expect(scene.told.announced.isEmpty)
 
-        // The window is in front, and nobody is there.
+        // The window is in front, and the screen locked or the person at another device.
         scene.front = "terminal"
         scene.isAway = true
         scene.stop("b")

@@ -22,10 +22,10 @@ yonda hook — for the hooks of a coding agent: Claude Code and Codex.
 
   When a session starts, the agent is told in a few sentences that `yonda call` is there.
   When it is about to stop, it is reminded once that it can call you if there is something
-  only you can settle. That is only if you are away: the screen is locked, nothing was touched
-  for two minutes, or the agent was started over SSH. And only if no call from it or its
-  project is waiting for you, and you set none aside in the last hour. An agent that runs by
-  itself, or that another one started, is not reminded.
+  only you can settle. That is only while you are connected to this machine from another device
+  with Yonda. And only if no call from it or its project is waiting for you, and you set none
+  aside in the last hour. An agent that runs by itself, or that another one started, is not
+  reminded.
   When it stops with a call of its own waiting, and nothing would wake it once you answer, the
   hook waits in its place, for as long as its timeout says, and hands it your answer. Until
   then the conversation shows as busy. Interrupt it to go on there instead. That is Codex;
@@ -58,11 +58,11 @@ until the agent next stops.
 The agent needs `yonda` on its PATH. `yonda doctor`, run by the agent, says whether it finds it.";
 
 const INTRODUCTION: &str = "\
-`yonda call \"<what you need>\"` reaches the person when they are not here, and prints what they answer. It is for what \
+`yonda call \"<what you need>\"` reaches the person on the device they are at, and prints what they answer. It is for what \
 only they can settle: a decision, something only they know, something their hands have to do, how a thing you made looks \
-or feels. It can bring a page you serve, a choice, or versions to compare. While they are here, ask in the conversation. \
-Being done is no reason to call: they are told that you stopped. You are reminded of this when you are about to stop and \
-they have left. `yonda call --help` says how.";
+or feels. It can bring a page you serve, a choice, or versions to compare. While they are with you, ask in the \
+conversation. Being done is no reason to call: they are told that you stopped. You are reminded of this if you are about \
+to stop while they are connected from another device. `yonda call --help` says how.";
 
 /// What an agent that is about to stop hears of the calls it made.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -160,29 +160,24 @@ fn is_waiting_for_others(event: &Value) -> bool {
 fn reminder(servers: &[ListeningPort], is_woken: bool) -> String {
     let pages: Vec<_> = servers
         .iter()
-        .map(|server| format!("http://localhost:{}", server.port))
+        .map(|server| format!("`--page http://localhost:{}`", server.port))
         .collect();
-    let pages = if pages.is_empty() {
-        String::new()
-    } else {
-        format!(
-            " If it is about how something looks or feels, bring the page with --page: this project is serving {}.",
-            pages.join(" and ")
-        )
+    let page = match pages.is_empty() {
+        true => String::new(),
+        false => format!(" ({} brings the page)", pages.join(" or ")),
     };
-    let how = if is_woken {
-        "`, in the background if your tool can do that, and act on the answer."
+    let (no_wait, then) = if is_woken {
+        (
+            "",
+            ", in the background if your tool can do that, and act on the answer",
+        )
     } else {
-        " --no-wait`, and stop. Do not wait for them yourself: their answer is brought to you when they give it, be \
-         it tomorrow."
+        (" --no-wait", ", and stop: the answer is brought to you")
     };
     format!(
-        "The person is not at this machine. They are told that you stopped, and cannot answer you here.\n\
-         If there is something only they can settle before you can go on well (a decision, something only they know, \
-         something their hands have to do, how what you made looks or feels), call them now with one question: \
-         `yonda call \"<what you need>\" --task \"<what you were asked to do, in a few words>\"{how}{pages}\n\
-         Being done is no reason to call. If you need nothing of them, or another agent gave you this work, do not \
-         call. Then stop, without repeating what you said."
+        "The person is connected from another device. If something remains that only they can settle, call them with one \
+         question: `yonda call \"<what you need>\" --task \"<what you were asked to do>\"{no_wait}`{page}{then}. \
+         Otherwise stop, without repeating yourself."
     )
 }
 
@@ -328,8 +323,8 @@ fn may_call(directory: &str, session: Option<&str>) -> Option<Vec<ListeningPort>
     if session.is_some_and(|session| is_unattended(|name| std::env::var(name).ok(), session)) {
         return None;
     }
-    let presence = presence::here()?;
-    // The rest takes a moment, and most of the time somebody is there.
+    let presence = presence::here();
+    // The rest takes a moment, and most of the time nobody is connected.
     if !presence.is_away() {
         return None;
     }
@@ -433,11 +428,19 @@ mod tests {
             assert_eq!(reply["decision"], "block");
             reply["reason"].as_str().map(String::from)
         };
-        assert!(reason(shop("", None)).unwrap().contains("http://localhost:5173."));
+        assert!(
+            reason(shop("", None))
+                .unwrap()
+                .contains("--page http://localhost:5173`")
+        );
         let without = reason(Some(Vec::new())).unwrap();
         assert!(
             without.contains("only they can settle") && !without.contains("--page"),
             "{without}"
+        );
+        assert!(
+            without.split(". ").count() <= 3,
+            "it stands in their conversation: {without}"
         );
         assert_eq!(reason(None), None);
     }
@@ -478,7 +481,7 @@ mod tests {
     #[test]
     fn an_agent_nothing_would_wake_is_told_not_to_wait_itself() {
         let reason = |more: Value| reply(&stop(more), nothing, shop).unwrap()["reason"].to_string();
-        assert!(reason(json!({})).contains("--no-wait`, and stop"));
+        assert!(reason(json!({})).contains("--no-wait` (`--page"));
         let woken = reason(json!({ "background_tasks": [] }));
         assert!(
             woken.contains("in the background") && !woken.contains("--no-wait"),

@@ -2,34 +2,24 @@
 
 use yonda_host::away::Presence;
 
-/// `None` where there is no telling: another system than macOS, so far.
-pub fn here() -> Option<Presence> {
-    let elsewhere = crate::system::is_over_ssh();
+/// Whether the screen is locked cannot be told on another system than macOS, so far, nor
+/// without a session that has one, as over SSH. It is then taken not to be.
+pub fn here() -> Presence {
     #[cfg(target_os = "macos")]
-    {
-        let idle = macos::idle();
-        match macos::is_locked() {
-            Some(locked) => Some(Presence::new(locked, elsewhere, idle)),
-            // No session with a screen, as over SSH.
-            None => elsewhere.then(|| Presence::new(false, true, idle)),
-        }
-    }
+    let is_locked = macos::is_locked().unwrap_or(false);
     #[cfg(not(target_os = "macos"))]
-    {
-        elsewhere.then(|| Presence::new(false, true, std::time::Duration::ZERO))
-    }
+    let is_locked = false;
+    Presence::new(crate::connected::is_anybody(), is_locked)
 }
 
 #[cfg(target_os = "macos")]
 mod macos {
     use std::ffi::{CStr, c_char, c_void};
-    use std::time::Duration;
 
     type Reference = *const c_void;
 
     #[link(name = "CoreGraphics", kind = "framework")]
     unsafe extern "C" {
-        fn CGEventSourceSecondsSinceLastEventType(state: i32, event: u32) -> f64;
         fn CGSessionCopyCurrentDictionary() -> Reference;
     }
 
@@ -41,16 +31,6 @@ mod macos {
         fn CFBooleanGetTypeID() -> usize;
         fn CFBooleanGetValue(value: Reference) -> u8;
         fn CFRelease(value: Reference);
-    }
-
-    /// Since the last input to this login session. What somebody does here from another Mac
-    /// counts: they see the screen.
-    pub fn idle() -> Duration {
-        const COMBINED_SESSION: i32 = 0;
-        const ANY_INPUT: u32 = !0;
-        // SAFETY: takes two numbers and returns one.
-        let seconds = unsafe { CGEventSourceSecondsSinceLastEventType(COMBINED_SESSION, ANY_INPUT) };
-        Duration::try_from_secs_f64(seconds).unwrap_or_default()
     }
 
     /// Whether the screen is locked or shows somebody else's session. `None` without a session.

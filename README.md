@@ -198,11 +198,10 @@ for a decision, for something only you know or can do, or to try what it made. S
 
 > Run `yonda hook --help` and add Yonda's hook to your settings.
 
-From then on Claude Code or Codex knows it can call you. While you are here it tells you in
-the conversation, as ever. When it is about to stop and you have left, it is reminded to call
-you if there is something only you can settle. You are taken to have
-left when the screen is locked, when nothing was touched for two minutes, or when the agent
-runs over SSH.
+From then on Claude Code or Codex knows it can call you. While you are with it, it tells you in
+the conversation, as ever. When it is about to stop while you are connected to its Mac from
+another device with Yonda, it is reminded to call you if there is something only you can settle.
+Without such a connection it is not reminded, however long you touch nothing.
 
 Beside calls, you are notified when an agent stops, with its last words, when Claude Code asks
 you something with options, and when either waits for a permission: on this Mac and from the
@@ -266,7 +265,7 @@ Replace the placeholders before running these commands.
 |---|---|
 | `yonda call "<what it needs>" --task "<words>"` | For an agent: reach the person when only they can settle something, and wait for the answer. `--page` brings a page to try; `yonda call --help` has the rest. |
 | `yonda calls` | List the calls of the last week. Add a number to read one and its answer. |
-| `yonda hook` | For an agent's own hooks: tells it of calls, reminds it to make one when you are away, and notes for you that it stopped or waits. `yonda hook --help` says how to add it. |
+| `yonda hook` | For an agent's own hooks: tells it of calls, reminds it to make one while you are connected from another device, and notes for you that it stopped or waits. `yonda hook --help` says how to add it. |
 | `yonda doctor [<host>]` | Say what does not work on this Mac, or on the way to the host and there, and what to do about it. For programs there are `--json` and an [exit status](docs/platforms.md#installation-and-diagnostics). |
 | `yonda up <host>` | Mirror project ports on the client. Keep it running to follow new servers and reconnect after interruptions. Press Control-C to stop. |
 | `yonda drop <host> <file>` | Copy a file into `~/.yonda/drops` on the host and put the remote path on the client clipboard. Add `--no-copy` to print it only. |

@@ -13,7 +13,7 @@
 //! | a home directory, a host name, where system ports begin | [`system`] |
 //! | `calls::CallStore` | [`calls`] |
 //! | `notices::NoticeStore` | [`notices`] |
-//! | whether somebody is at the machine | [`presence`] (macOS so far) |
+//! | whether somebody is at the machine | [`presence`] |
 //! | when a connected client was heard, and telling other programs of it | [`connected`], with [`marks`] |
 //! | `PortForwarder` | [`ssh_control`], kept alive by [`system_ssh`] |
 //! | the two-way stream a window channel runs over | [`connect`] (client), [`attach`] (host) |

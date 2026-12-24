@@ -72,16 +72,16 @@ impl NoticeDesk {
 /// identifier of the application in front here or, for a notice of another machine, of the one
 /// whose window of that machine they are working in.
 #[uniffi::export]
-pub fn notice_is_seen(notice: Notice, in_front: Option<String>, is_away: bool) -> bool {
-    yonda_host::notices::is_seen(&notice, in_front.as_deref(), is_away)
+pub fn notice_is_seen(notice: Notice, in_front: Option<String>, is_at_the_screen: bool) -> bool {
+    yonda_host::notices::is_seen(&notice, in_front.as_deref(), is_at_the_screen)
 }
 
-/// Whether nobody is at this machine: the screen is locked, or nothing was touched for a
-/// while. Where that cannot be told, somebody is.
+/// Whether the person can have what is on the screen here before them: it is not locked, and they
+/// are not connected to this machine from another device. Where that cannot be told, they can.
 #[uniffi::export]
-pub fn person_is_away() -> bool {
+pub fn person_is_at_the_screen() -> bool {
     #[cfg(unix)]
-    return yonda_unix::presence::here().is_some_and(yonda_host::away::Presence::is_away);
+    return yonda_unix::presence::here().is_at_the_screen();
     #[cfg(not(unix))]
-    false
+    true
 }
