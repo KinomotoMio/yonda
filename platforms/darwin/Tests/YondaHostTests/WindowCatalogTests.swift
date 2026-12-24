@@ -39,13 +39,28 @@ import Testing
         #expect(reusedLater.isEmpty)
     }
 
+    @Test func aClosedWindowThatItsAppKeepsIsNotListedUntilItIsThereAgain() {
+        var catalog = WindowCatalog()
+        _ = catalog.update([window(1), window(2), window(3, process: 20)], canControl: true) { _ in [] }
+        catalog.forget { $0 == .init(process: 10, window: 1) }
+        // The system still has it, in the same place as another window of the app.
+        let kept = [window(1, visible: false), window(2, visible: false), window(3, process: 20)]
+        let other = AccessibilityWindows.Described(number: 2, frame: bounds, title: nil)
+        #expect(catalog.update(kept, canControl: true) { _ in [other] }.map(\.id.window) == [2, 3])
+        #expect(catalog.update(kept, canControl: true) { _ in [other] }.map(\.id.window) == [2, 3])
+        let again = AccessibilityWindows.Described(number: 1, frame: .null, title: nil)
+        #expect(catalog.update(kept, canControl: true) { _ in [other, again] }.map(\.id.window) == [2, 3, 1])
+        catalog.forget { $0.window == 1 }
+        #expect(catalog.update([window(1)], canControl: true) { _ in [] }.map(\.id.window) == [1])
+    }
+
     @Test func discoveryStillNeedsAccessibilityAndQueriesEachProcessOnce() {
         var catalog = WindowCatalog()
         var queries: [pid_t] = []
         let candidates = [window(1, visible: false), window(2, visible: false), window(3, process: 20)]
         let result = catalog.update(candidates, canControl: true) { process in
             queries.append(process)
-            return [bounds]
+            return [.init(number: nil, frame: bounds, title: nil)]
         }
         #expect(queries == [10])
         #expect(result.map(\.id.window) == [3, 1, 2])

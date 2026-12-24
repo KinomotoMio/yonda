@@ -22,10 +22,10 @@ struct WindowCatalog {
     private var order: [Identity] = []
 
     mutating func update(
-        _ candidates: [Candidate], canControl: Bool, frames: (pid_t) -> [CGRect]
+        _ candidates: [Candidate], canControl: Bool, known: (pid_t) -> [AccessibilityWindows.Described]
     ) -> [Candidate] {
-        let known = Set(order)
-        var reachable: [pid_t: [CGRect]] = [:]
+        let listed = Set(order)
+        var reachable: [pid_t: [AccessibilityWindows.Described]] = [:]
         var current: [Identity: Candidate] = [:]
         var visible: [Identity] = []
         var offscreen: [Identity] = []
@@ -36,18 +36,24 @@ struct WindowCatalog {
                 guard canControl else { continue }
                 // AX can omit an entire desktop while a full-screen Space is active.
                 // Only new offscreen candidates need independent confirmation.
-                if !known.contains(id) {
-                    if reachable[id.process] == nil { reachable[id.process] = frames(id.process) }
-                    guard reachable[id.process]?.contains(where: { AccessibilityWindows.isSame($0, window.frame) }) == true
-                    else { continue }
+                if !listed.contains(id) {
+                    let windows = reachable[id.process] ?? known(id.process)
+                    reachable[id.process] = windows
+                    guard AccessibilityWindows.has(id.window, at: window.frame, among: windows) else { continue }
                 }
             }
             current[id] = window
-            if !known.contains(id) {
+            if !listed.contains(id) {
                 if window.isOnScreen { visible.append(id) } else { offscreen.append(id) }
             }
         }
         order = order.filter { current[$0] != nil } + visible + offscreen
         return order.compactMap { current[$0] }
+    }
+
+    /// These closed. An app may keep a closed window out of sight, and then the system still has
+    /// it: it is listed again once it is on screen or accessibility has it.
+    mutating func forget(where isOver: (Identity) -> Bool) {
+        order.removeAll(where: isOver)
     }
 }

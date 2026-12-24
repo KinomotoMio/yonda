@@ -1,8 +1,10 @@
 import AppKit
 import CoreMedia
 import Foundation
+import OSLog
 import ScreenCaptureKit
 import YondaCore
+import YondaSupport
 import YondaVideo
 
 /// This Mac's real windows and displays: listed and captured with ScreenCaptureKit, encoded with
@@ -26,6 +28,25 @@ public final class ScreenWindowProvider: WindowProvider, @unchecked Sendable {
 
     /// Keep concurrent viewers' snapshots in order without blocking capture or input.
     public func listWindows() throws -> [WindowInfo] {
+        let (displays, windows) = try listed()
+        // Looked up once for each application.
+        var offered: [pid_t: [String]] = [:]
+        return displays
+            + windows.map { window in
+                let deeds = offered[window.id.process] ?? Self.offered(to: window).map(\.rawValue)
+                offered[window.id.process] = deeds
+                return WindowInfo(
+                    id: window.id.window, title: window.title, app: window.app, bundle: window.bundle,
+                    width: UInt32(window.frame.width), height: UInt32(window.frame.height), kind: .window, deeds: deeds)
+            }
+    }
+
+    private static func offered(to window: WindowCatalog.Candidate) -> [WindowDeeds.Deed] {
+        WindowDeeds.offered(
+            to: .init(process: window.id.process, bundle: window.bundle), canControl: InputInjector.isAllowed)
+    }
+
+    private func listed() throws -> (displays: [WindowInfo], windows: [WindowCatalog.Candidate]) {
         listing.lock()
         defer { listing.unlock() }
         let content = try shareableContent()
@@ -45,15 +66,13 @@ public final class ScreenWindowProvider: WindowProvider, @unchecked Sendable {
             else { return nil }
             return WindowCatalog.Candidate(
                 id: .init(process: owner.processID, window: window.windowID),
-                title: title, app: owner.applicationName, bundle: owner.bundleIdentifier, frame: window.frame, isOnScreen: window.isOnScreen)
+                title: title, app: owner.applicationName,
+                // Empty for a program that is not in a bundle.
+                bundle: owner.bundleIdentifier.isEmpty ? nil : owner.bundleIdentifier,
+                frame: window.frame, isOnScreen: window.isOnScreen)
         }
-        let windows = catalog.update(candidates, canControl: InputInjector.isAllowed, frames: AccessibilityWindows.frames)
-            .map { window in
-                WindowInfo(
-                    id: window.id.window, title: window.title, app: window.app, bundle: window.bundle,
-                    width: UInt32(window.frame.width), height: UInt32(window.frame.height), kind: .window)
-            }
-        return displayEntries + windows
+        let windows = catalog.update(candidates, canControl: InputInjector.isAllowed, known: AccessibilityWindows.known)
+        return (displayEntries, windows)
     }
 
     /// The id a display is listed under. Displays and windows are numbered by the system
@@ -80,6 +99,7 @@ public final class ScreenWindowProvider: WindowProvider, @unchecked Sendable {
         let filter: SCContentFilter
         let size: CGSize
         let target: InputInjector.Target
+        var shown: WindowCatalog.Identity?
         let sounding: ScreenSound.What?
         if let displayID = lock.withLock({ displayEntries[window] }) {
             guard let display = content.displays.first(where: { $0.displayID == displayID }) else {
@@ -98,6 +118,7 @@ public final class ScreenWindowProvider: WindowProvider, @unchecked Sendable {
             size = found.frame.size
             target = .window(found.windowID, process: found.owningApplication?.processID ?? 0)
             let isOwn = found.owningApplication.map { ScreenSound.isYonda(process: $0.processID, bundle: $0.bundleIdentifier) }
+            shown = found.owningApplication.map { .init(process: $0.processID, window: found.windowID) }
             sounding = isOwn == true ? nil : .window(filter)
         }
 
@@ -130,7 +151,7 @@ public final class ScreenWindowProvider: WindowProvider, @unchecked Sendable {
         else { throw YondaError.Failed(message: "could not start the video encoder") }
 
         let state = Capture(
-            encoder: encoder, handedOver: handedOver, sink: sink,
+            window: shown, encoder: encoder, handedOver: handedOver, sink: sink,
             injector: InputInjector(target: target, front: front), sounding: sounding, awake: awake)
         let stream = SCStream(filter: filter, configuration: configuration, delegate: state)
         state.stream = stream
@@ -165,8 +186,49 @@ public final class ScreenWindowProvider: WindowProvider, @unchecked Sendable {
         try inputQueue.sync { try state.injector.handle(event) }
     }
 
+    private static let log = Logger(subsystem: "yonda", category: "deeds")
+
     public func act(window: UInt32, app: String, what: String, sure: Bool) throws -> Acted {
-        throw YondaError.Failed(message: "this host cannot \(what) a window")
+        do {
+            let acted = try carryOut(what, on: window, of: app, sure: sure)
+            Self.log.notice("\(what, privacy: .public) \(app, privacy: .public): \("\(acted.came)", privacy: .public)")
+            return acted
+        } catch {
+            Self.log.notice("\(what, privacy: .public) \(app, privacy: .public): not done, \(message(of: error), privacy: .public)")
+            throw error
+        }
+    }
+
+    private func carryOut(_ what: String, on window: UInt32, of app: String, sure: Bool) throws -> Acted {
+        // As the client was shown it, looked at now.
+        guard let listed = try listed().windows.first(where: { $0.id.window == window }), (listed.bundle ?? listed.app) == app
+        else { return Acted(came: .gone) }
+        guard InputInjector.isAllowed else { throw InputInjector.notAllowed }
+        guard let deed = WindowDeeds.Deed(rawValue: what), Self.offered(to: listed).contains(deed) else {
+            throw YondaError.Failed(message: "Yonda does not \(what) this one.")
+        }
+        let process = listed.id.process
+        // Looked for now, so one that is busy and has left no notice counts too. In which window
+        // of the application it works cannot be told.
+        let agents = sure ? [] : agentsBelow(pid: process)
+        if !agents.isEmpty { return Acted(came: .agent, message: agents.joined(separator: ", ")) }
+        let came = try deed == .close ? WindowDeeds.close(window, of: process) : WindowDeeds.quit(process)
+        if came == .done {
+            // As long as it is on screen, fading out, it would be listed again.
+            let deadline = ContinuousClock.now + .milliseconds(500)
+            while AccessibilityWindows.isOnScreen(window), ContinuousClock.now < deadline { usleep(20_000) }
+            isOver { deed == .quit ? $0.process == process : $0 == listed.id }
+        }
+        return Acted(came: came)
+    }
+
+    /// These windows closed, whether or not their application keeps them somewhere.
+    private func isOver(_ isOver: @escaping (WindowCatalog.Identity) -> Bool) {
+        let shown = lock.withLock { captures.values.filter { $0.window.map(isOver) == true } }
+        for state in shown {
+            state.end(because: "the window was closed")
+        }
+        listing.withLock { catalog.forget(where: isOver) }
     }
 
     public func setRate(capture: UInt64, bitrate: UInt32, framesPerSecond: UInt32) {
@@ -269,6 +331,8 @@ public final class ScreenWindowProvider: WindowProvider, @unchecked Sendable {
 /// One window being captured. Frames arrive on `queue`, where all its state lives.
 private final class Capture: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
     let queue = DispatchQueue(label: "yonda.host.capture")
+    /// Nil for a display.
+    let window: WindowCatalog.Identity?
     let encoder: H264Encoder
     let handedOver: HandedOver
     let sink: FrameSink
@@ -285,7 +349,11 @@ private final class Capture: NSObject, SCStreamOutput, SCStreamDelegate, @unchec
     var mend = false
     var stopped = false
 
-    init(encoder: H264Encoder, handedOver: HandedOver, sink: FrameSink, injector: InputInjector, sounding: ScreenSound.What?, awake: Awake?) {
+    init(
+        window: WindowCatalog.Identity?, encoder: H264Encoder, handedOver: HandedOver, sink: FrameSink, injector: InputInjector,
+        sounding: ScreenSound.What?, awake: Awake?
+    ) {
+        self.window = window
         self.encoder = encoder
         self.handedOver = handedOver
         self.sink = sink
@@ -315,10 +383,14 @@ private final class Capture: NSObject, SCStreamOutput, SCStreamDelegate, @unchec
     }
 
     func stream(_ stream: SCStream, didStopWithError error: Error) {
+        end(because: "the window can no longer be captured (\(error.localizedDescription))")
+    }
+
+    func end(because reason: String) {
         queue.async {
             guard !self.stopped else { return }
             self.stopped = true
-            self.sink.ended(reason: "the window can no longer be captured (\(error.localizedDescription))")
+            self.sink.ended(reason: reason)
         }
     }
 }

@@ -33,11 +33,16 @@ enum AccessibilityWindows {
     /// wait for several.
     static let patience: Float = 1
 
-    /// Where each of the app's windows is. Empty if this program may not ask, or the app does
-    /// not answer promptly.
-    static func frames(of process: pid_t) -> [CGRect] {
+    /// The app's windows. Empty if this program may not ask, or the app does not answer promptly.
+    static func known(of process: pid_t) -> [Described] {
         // An app that is busy must not hold up the list for everything else.
-        (elements(of: application(process, patience: 0.3), patience: 0.3) ?? []).compactMap(frame)
+        (elements(of: application(process, patience: 0.3), patience: 0.3) ?? []).map(described)
+    }
+
+    /// Whether accessibility has the window that the window list has under this number and at
+    /// this place.
+    static func has(_ window: CGWindowID, at frame: CGRect, among known: [Described]) -> Bool {
+        known.contains { $0.number.map { $0 == window } ?? isSame($0.frame, frame) }
     }
 
     /// The window list and accessibility have no documented identifier in common; without one,
@@ -66,8 +71,7 @@ enum AccessibilityWindows {
         let choice = choose(reading: {
             guard let wanted = listed(window), let elements = elements(of: application, patience: patience) else { return nil }
             last = elements
-            // Without the numbers there is only what they look like, which takes longer to ask.
-            return (wanted, elements.map { described($0) })
+            return (wanted, elements.map(described))
         })
         switch choice {
         case .at(let index)?: return .window(last[index])
@@ -103,6 +107,10 @@ enum AccessibilityWindows {
         (CGWindowListCopyWindowInfo([.optionIncludingWindow], window) as? [[CFString: Any]])?.first
     }
 
+    static func isOnScreen(_ window: CGWindowID) -> Bool {
+        entry(window)?[kCGWindowIsOnscreen] as? Bool == true
+    }
+
     static func application(_ process: pid_t, patience: Float = patience) -> AXUIElement {
         let application = AXUIElementCreateApplication(process)
         AXUIElementSetMessagingTimeout(application, patience)
@@ -122,6 +130,7 @@ enum AccessibilityWindows {
         return AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success ? value : nil
     }
 
+    /// Its place and title only where it has no number: asking takes longer.
     private static func described(_ window: AXUIElement) -> Described {
         if let number = number(of: window) { return Described(number: number, frame: .null) }
         return Described(frame: frame(window) ?? .null, title: value(window, kAXTitleAttribute) as? String)

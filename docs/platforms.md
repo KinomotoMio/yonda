@@ -220,7 +220,7 @@ when porting a viewer. The native boundary sits at the ends of each path.
 
 | Path | Shared contract | Platform responsibility |
 |---|---|---|
-| Control | List, open and close over SSH. One active stream per window connection. Closing the stream leaves the host window open. | Authenticate, reach the running host, enumerate accessible windows and present the results. |
+| Control | List, open and close over SSH. One active stream per window connection. Closing the stream leaves the host window open; closing that is [asked for on its own](architecture.md#closing-a-window-on-the-host). | Authenticate, reach the running host, enumerate accessible windows, close one as a person would and present the results. |
 | Video | Encoded frames travel as QUIC datagrams when possible and through SSH otherwise. Rust handles assembly, pacing and loss feedback. | Capture, encode, decode and present frames. Report progress and decoder failures. |
 | Sound | Opus packets of 20 ms travel as QUIC datagrams when possible and through SSH otherwise. Rust leaves silence out, takes the bits from the video and says when to play each packet. | Capture, encode, decode and play, asking for each packet when it is about to be needed. |
 | Input | Pointer positions are fractions of the picture. Keys use USB HID usages. Composed text travels as text. Input and feedback use a direct stream or fall back to SSH. | Map native events, compose text, check permissions and deliver input on the host. |

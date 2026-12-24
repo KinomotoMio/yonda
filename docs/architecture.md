@@ -195,7 +195,8 @@ for the lifetime of sharing. Each refresh starts from current, eligible
 ScreenCaptureKit windows. With Accessibility allowed, a window previously
 listed under the same process and window ID keeps its place when the host
 switches Spaces, even if Accessibility temporarily omits it. A previously
-unseen offscreen window still needs an Accessibility frame match. Without
+unseen offscreen window still needs to be known to Accessibility, by its number or else by its
+frame, and so does one that was closed from afar and that its application keeps. Without
 that permission the host lists only onscreen windows. A missing or ineligible
 window leaves the list on the next successful refresh. Titles and sizes
 always come from the new snapshot.
@@ -365,6 +366,7 @@ connection carries latency-sensitive traffic once it is established.
 | Stopping a server | a command over the SSH connection, `yonda host stop` | Rare, and whoever asked waits to hear what came of it. | works (command only, macOS hosts) |
 | Dropping a file on the host, or pasting one there | the SSH connection, beside the window's channel | Rare, and has to arrive whole, while keys must not wait for it: it gets its name there only once all of it is. Its path follows the way input goes, on the clipboard, and then the keys that paste it. | works, in the app (up to 100 files and 200 MB) and with `yonda drop` |
 | Listing, opening and closing windows, and whether the host is locked; the offer of a direct connection | the SSH connection | Rare, ordered, and has to arrive. | works |
+| Closing a window on the host, quitting its application | the SSH connection, among the messages about windows | Rare, has to arrive, and the host program is the one that macOS allows to do it: a command over SSH has no such permission. | works (command only, macOS hosts); real applications have yet to be tried |
 | Video of a window | datagrams on a direct QUIC connection over UDP; inside SSH where UDP does not get through | A late picture is worth nothing, so nothing may wait for a lost packet. | works (macOS) |
 | Input and client feedback about frame processing | a stream of the direct connection or SSH | Must arrive in order without queuing behind video. | works (macOS) |
 | Other programs and agents using Yonda | the `yonda` command | `yonda host ports`, `yonda host stop`, `yonda strategies`, `yonda call`, `yonda calls` and `yonda doctor` print JSON with `--json`. | CLI only |
@@ -436,6 +438,32 @@ When a new thing is added, its row is decided first: what it needs from a connec
 
 The core coordinates negotiation, pacing and repair. Adapters establish
 connections and handle capture, playback and input on each platform.
+
+## Closing a window on the host
+
+Closing a stream leaves the window open. To close the window itself, or quit its application, a
+client asks for it (`Act`), with one of the words the host listed with that window (`deeds`) and
+the application the person saw it belong to. The session does this beside everything else, one at a
+time for each connection, and answers what came of it (`Acted`) within a few seconds. Nothing is
+offered or done while the host is locked. A host of version 0.2.0 offers nothing and is never asked.
+
+[On macOS](../platforms/darwin/Sources/macOS/YondaHostKit/WindowDeeds.swift) it needs Accessibility,
+and is done as a person would: with the window's close button, or with Quit in the application's
+menu, which is found by its key and never in the Apple menu. So an application can ask first, and
+then that is the answer. Nothing is forced, and nothing comes to the front. In a window with tabs
+one tab closes, and the next is a window with another number.
+
+Before anything is touched, the window has to be the one that was seen and be offered the same
+now. Quitting is not offered for the Finder, for Yonda, for a program without a place in the Dock,
+nor for an application with a system extension: that is a VPN or the like, and may be the only way
+to that machine. Where an agent is at work in the application the answer is its name, unless the
+client says that the person knows. The processes are looked at in that moment, so an agent that is
+busy counts as well. They do not say in which window it works, and what runs in a terminal
+multiplexer is not found.
+
+A closed window is recognised by two signs: the application no longer lists it, and it no longer
+answers. The first alone is also true when the host changes desktop. Each time leaves a line in the
+system's log, with the application and what came of it, and no title.
 
 ## Who is connected
 

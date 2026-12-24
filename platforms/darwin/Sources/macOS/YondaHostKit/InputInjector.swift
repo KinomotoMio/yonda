@@ -33,16 +33,15 @@ final class InputInjector {
     private static let patience: Float = 0.3
 
     static var isAllowed: Bool { AXIsProcessTrusted() }
+    static let notAllowed = YondaError.Failed(
+        message: "Yonda is not allowed to control this Mac yet. "
+            + "Allow it in System Settings → Privacy & Security → Accessibility.")
 
     /// The client is done with this window.
     func finish() { keyboard.restore() }
 
     func handle(_ event: InputEvent) throws {
-        guard Self.isAllowed else {
-            throw YondaError.Failed(
-                message: "Yonda is not allowed to control this Mac yet. "
-                    + "Allow it in System Settings → Privacy & Security → Accessibility.")
-        }
+        guard Self.isAllowed else { throw Self.notAllowed }
         switch event {
         case .pointerMove(let x, let y):
             let held = [UInt8(0), 1, 2].first(where: buttonsDown.contains)
