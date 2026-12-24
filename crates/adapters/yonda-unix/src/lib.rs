@@ -63,3 +63,17 @@ pub fn strategies() -> Vec<yonda_protocol::strategy::Strategy> {
     all.extend(yonda_host::repair::strategies());
     all
 }
+
+/// Whether it is so within a few seconds. What a test closed stays open for a moment in a
+/// process that another test is just starting, until that one runs its own program.
+#[cfg(test)]
+fn soon(is_so: impl Fn() -> bool) -> bool {
+    let limit = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while !is_so() {
+        if std::time::Instant::now() > limit {
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    true
+}

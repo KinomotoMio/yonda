@@ -74,6 +74,7 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
 
     use super::*;
+    use crate::soon;
 
     #[test]
     fn it_is_so_while_anybody_says_so() {
@@ -88,7 +89,7 @@ mod tests {
         one.set(false).unwrap();
         assert!(is_any(&directory));
         drop(other);
-        assert!(!is_any(&directory), "a file by itself says nothing");
+        assert!(soon(|| !is_any(&directory)), "a file by itself says nothing");
         one.set(true).unwrap();
         assert!(is_any(&directory));
         assert_eq!(fs::read_dir(&directory).unwrap().count(), 2, "they are used again");
@@ -108,7 +109,7 @@ mod tests {
         mark.set(true).unwrap();
         assert!(is_any(&directory));
         mark.set(false).unwrap();
-        assert!(!is_any(&directory));
+        assert!(soon(|| !is_any(&directory)));
         fs::remove_dir_all(&directory).unwrap();
     }
 }

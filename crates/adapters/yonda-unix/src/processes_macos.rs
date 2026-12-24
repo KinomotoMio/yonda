@@ -144,8 +144,9 @@ mod tests {
             Some(&(std::os::unix::process::parent_id() as pid_t))
         );
         // Every process of the system's own comes from the first.
-        let other = all_pids().into_iter().find(|pid| *pid > 1 && !is_own(*pid)).unwrap();
-        assert!(parent(other).is_some());
+        // One of them may end while it is looked at.
+        let mut others = all_pids().into_iter().filter(|pid| *pid > 1 && !is_own(*pid));
+        assert!(others.any(|other| parent(other).is_some()));
     }
 
     /// What the copy below runs: it stays until its input ends.

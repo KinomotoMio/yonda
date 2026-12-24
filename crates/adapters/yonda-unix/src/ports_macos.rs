@@ -179,6 +179,7 @@ mod tests {
     use std::net::TcpListener;
 
     use super::*;
+    use crate::soon;
 
     fn scan() -> Vec<ListeningPort> {
         LibprocPortSource.scan(&mut crate::ports::resolver())
@@ -233,7 +234,7 @@ mod tests {
         let (listener, port) = listen("127.0.0.1:0");
         assert!(find(&scan(), port).is_some());
         drop(listener);
-        assert!(find(&scan(), port).is_none());
+        assert!(soon(|| find(&scan(), port).is_none()));
     }
 
     #[test]
