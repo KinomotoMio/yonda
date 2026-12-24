@@ -402,7 +402,8 @@ When a new thing is added, its row is decided first: what it needs from a connec
 7. What you do to the picture goes the other way as `Input`, over the shortcut when there
    is one, and the provider carries it out. When the window is closed, here or
    on the host, or the connection is lost, the session has the keys and buttons still held
-   down come up and then stops the capture.
+   down come up and then stops the capture. They also come up when the client
+   [falls silent](#who-is-connected), and then the capture goes on, since it may come back.
 
 8. A client that says nobody can see its picture (`Rest`) is sent none until it says that
    somebody can again, also of a window opened meanwhile. The capture goes on at one frame a

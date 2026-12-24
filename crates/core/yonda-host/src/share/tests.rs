@@ -1346,6 +1346,30 @@ fn a_person_who_is_back_counts_before_the_next_sign_of_life() {
 }
 
 #[test]
+fn a_client_that_falls_silent_holds_nothing_down_and_keeps_its_window() {
+    let provider = Arc::default();
+    let (session, _outgoing) = session(&provider);
+    session.handle(ClientMessage::Open {
+        window: 1,
+        options: CaptureOptions::default(),
+    });
+    session.handle(key(0xE3, true));
+    // One that never gave a sign may only be holding it for long.
+    session.release_if_gone(Instant::now() + LONG);
+    session.handle(ClientMessage::Here);
+    session.release_if_gone(Instant::now());
+    assert_eq!(since_input(&provider).len(), 1);
+    for _ in 0..2 {
+        session.release_if_gone(Instant::now() + LONG);
+        assert_eq!(
+            since_input(&provider)[1..],
+            ["input Key { usage: 227, down: false, modifiers: 0 }"]
+        );
+    }
+    assert!(session.sink().is_some());
+}
+
+#[test]
 fn a_client_that_never_gave_a_sign_may_be_silent_for_long() {
     let (session, _outgoing) = session(&Arc::default());
     session.handle(ClientMessage::Open {

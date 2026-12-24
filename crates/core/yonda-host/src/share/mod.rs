@@ -753,13 +753,30 @@ impl Session {
     /// The client is done with a capture: what it held down there comes up, while the
     /// provider still knows where that is, and then the capture stops.
     fn let_go(&self, sink: &CaptureSink) {
-        let capture = sink.capture;
+        self.release(sink);
+        sink.stop_sound();
+        self.provider.stop(sink.capture);
+    }
+
+    /// What the client holds down in a capture comes up.
+    fn release(&self, sink: &CaptureSink) {
         let owed = self.held.lock().unwrap().owed();
         for event in owed {
-            let _ = self.provider.input(capture, event);
+            let _ = self.provider.input(sink.capture, event);
         }
-        sink.stop_sound();
-        self.provider.stop(capture);
+    }
+
+    /// A client that fell silent cannot say any more that a key came up, and its connection
+    /// may last for minutes yet. The capture goes on: the client may come back to it. Not
+    /// while something else has its turn; it is called again soon.
+    fn release_if_gone(&self, now: Instant) {
+        let Ok(_turn) = self.turn.try_lock() else { return };
+        if self.connection.lock().unwrap().is_there(now) {
+            return;
+        }
+        if let Some(sink) = self.sink() {
+            self.release(&sink);
+        }
     }
 
     /// What changes of the sound without anything being said. Not while something else has
@@ -1224,6 +1241,7 @@ pub fn serve(
                 std::thread::park_timeout(Duration::from_millis(250));
                 tell_streaming(session.is_streaming(Instant::now()));
                 session.stop_ended();
+                session.release_if_gone(Instant::now());
                 let Some(sink) = session.sink() else { continue };
                 session.follow_choice(&sink);
                 let stopped = sink.settle(|_, _| None);
