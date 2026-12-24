@@ -65,7 +65,7 @@ impl Wants {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Mark {
-    /// A CSS selector. The first element it finds is meant.
+    /// A CSS selector. The first element it finds that can be seen is meant.
     pub selector: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,

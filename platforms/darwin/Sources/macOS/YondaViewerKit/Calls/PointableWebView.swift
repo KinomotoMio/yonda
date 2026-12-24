@@ -8,6 +8,17 @@ final class PointableWebView: NSView {
     let web = UsedWebView(frame: .zero, configuration: WKWebViewConfiguration())
     let catcher = Catcher()
     private let outlined = Outline()
+    /// Lies between the page and the line around what the person points at.
+    var marks: MarksView? {
+        didSet {
+            oldValue?.removeFromSuperview()
+            guard let marks else { return }
+            marks.frame = bounds
+            marks.autoresizingMask = [.width, .height]
+            addSubview(marks, positioned: .above, relativeTo: web)
+            marks.open = open
+        }
+    }
 
     /// What is outlined, in the page's own coordinates.
     var outline: CGRect? {
@@ -21,6 +32,7 @@ final class PointableWebView: NSView {
             guard !NSEdgeInsetsEqual(covered, oldValue) else { return }
             web.obscuredContentInsets = covered
             drawOutline()
+            marks?.open = open
         }
     }
 
@@ -58,6 +70,11 @@ final class PointableWebView: NSView {
     required init?(coder: NSCoder) { fatalError("not used") }
 
     override var isFlipped: Bool { true }
+
+    override func setFrameSize(_ size: NSSize) {
+        super.setFrameSize(size)
+        marks?.open = open
+    }
 }
 
 /// Says when the person turns to the page: what floats over it can make room then.

@@ -11,12 +11,13 @@ extension NSColor {
         appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
             ? NSColor(srgbRed: 1, green: 0.47, blue: 0.3, alpha: 1) : NSColor(srgbRed: 0.85, green: 0.25, blue: 0.06, alpha: 1)
     }
+    /// The same behind white, light or dark.
+    static let callFill = NSColor(srgbRed: 0.85, green: 0.25, blue: 0.06, alpha: 1)
 }
 
 extension Color {
     static let call = Color(nsColor: .call)
-    /// The same behind white, light or dark.
-    static let callFill = Color(.sRGB, red: 0.85, green: 0.25, blue: 0.06)
+    static let callFill = Color(nsColor: .callFill)
 }
 
 /// Yonda's mark: somebody with a hand up, which is also its letter. The head lights up when

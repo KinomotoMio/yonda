@@ -40,6 +40,10 @@ final class LivePage: NSObject {
 
     @ObservationIgnored private var system: NSKeyValueObservation?
     @ObservationIgnored let view = PointableWebView()
+    /// The places in it an agent marked.
+    let marking = Marking()
+    /// How far to scroll it once it is here.
+    @ObservationIgnored private var restored: [[String: Any]]?
     @ObservationIgnored private var isArriving = false
     @ObservationIgnored private var site: URL?
     @ObservationIgnored private let world = WKContentWorld.world(name: PageScript.world)
@@ -57,7 +61,16 @@ final class LivePage: NSObject {
         system = NSApp?.observe(\.effectiveAppearance, options: [.initial]) { [weak view] app, _ in
             MainActor.assumeIsolated { view?.web.appearance = app.effectiveAppearance }
         }
-        view.web.used = { [weak self] in self?.uses += 1 }
+        view.web.used = { [weak self] in
+            self?.uses += 1
+            self?.restored = nil
+            self?.marking.used()
+        }
+        view.marks = marking.view
+        marking.ask = { [weak self] in await self?.ask($0, $1) }
+        let covered = { [weak self] in self?.underReply }
+        marking.covered = covered
+        marking.view.covered = covered
         let inPage = { [unowned view] (point: CGPoint) in CGPoint(x: point.x - view.open.minX, y: point.y - view.open.minY) }
         view.catcher.moved = { [weak self] point in self?.hover(at: inPage(point)) }
         view.catcher.clicked = { [weak self] point in self?.choose(at: inPage(point)) }
@@ -137,7 +150,7 @@ final class LivePage: NSObject {
         guard let reply, !isCramped else { return }
         var (isBusy, room) = (false, Place.middle)
         // Whatever is down there now, the person scrolls it clear of the reply.
-        if !scrolls {
+        if !scrolls, view.covered.bottom < reply.height {
             let (whole, small) = (view.open.size, Self.smallReply)
             func part(_ size: CGSize, _ place: Place) -> [String: Double] {
                 let spare = max(0, whole.width - size.width)
@@ -155,6 +168,27 @@ final class LivePage: NSObject {
         }
         if isBusyBelow != isBusy { isBusyBelow = isBusy }
         if self.room != room { self.room = room }
+    }
+
+    /// The part of the page the reply floats over, open as it is with a question to read; nil
+    /// where the page keeps clear of it.
+    private var underReply: CGRect? {
+        guard let reply else { return nil }
+        let (open, height) = (view.open, reply.height - view.covered.bottom)
+        guard height > 0 else { return nil }
+        return CGRect(x: (open.width - reply.width) / 2, y: open.height - height, width: reply.width, height: height)
+    }
+
+    // MARK: Beside another version of it
+
+    /// How far it is scrolled, and what is in it.
+    func scrolled() async -> [[String: Any]] { await ask("return yonda.scrolled()")?["places"] as? [[String: Any]] ?? [] }
+
+    /// Scrolls it as far, where it has the same to scroll.
+    func scroll(to places: [[String: Any]]) async {
+        guard !places.isEmpty else { return }
+        if isArriving { restored = places }
+        _ = await ask("yonda.scroll(places)", ["places": places])
     }
 
     // MARK: Pointing
@@ -213,8 +247,14 @@ final class LivePage: NSObject {
         }
     }
 
-    fileprivate func chosenMoved(to box: CGRect?) {
-        if pointed != nil { view.outline = box }
+    /// What the page says on its own: where what was pointed at is now, and the marks.
+    fileprivate func heard(_ message: [String: Any]) {
+        if let chosen = message["chosen"], pointed != nil { view.outline = Self.box(chosen) }
+        guard let marks = message["marks"] as? [Any] else { return }
+        marking.heard(
+            marks.map { mark in
+                Self.box(mark).map { Marking.Spot(box: $0, opening: Self.box((mark as? [String: Any])?["open"])) }
+            })
     }
 
     // MARK: What the person saw
@@ -300,7 +340,7 @@ private final class MovedHandler: NSObject, WKScriptMessageHandler {
     }
 
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-        page?.chosenMoved(to: LivePage.box(message.body))
+        if let said = message.body as? [String: Any] { page?.heard(said) }
     }
 }
 
@@ -310,6 +350,7 @@ extension LivePage: WKNavigationDelegate {
         (isBusyBelow, isCramped, room) = (false, false, .middle)
         // What was pointed at went with the page it was on.
         view.outline = nil
+        marking.began()
     }
 
     func webView(_ web: WKWebView, didFinish navigation: WKNavigation!) {
@@ -317,7 +358,14 @@ extension LivePage: WKNavigationDelegate {
             isArriving = false
             arrivals += 1
         }
-        Task { await measure() }
+        marking.arrived()
+        Task {
+            if let restored {
+                self.restored = nil
+                await scroll(to: restored)
+            }
+            await measure()
+        }
     }
 
     func webView(_ web: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {

@@ -322,12 +322,12 @@ struct LivePageTests {
         return page
     }
 
-    private func until(_ done: () async -> Bool) async throws {
+    private func until(at place: SourceLocation = #_sourceLocation, _ done: () async -> Bool) async throws {
         for _ in 0..<200 {
             if await done() { return }
             try await Task.sleep(for: .milliseconds(25))
         }
-        Issue.record("waited five seconds")
+        Issue.record("waited five seconds", sourceLocation: place)
     }
 
     private func pointed(at point: CGPoint, on page: LivePage) async throws -> Pointed {
@@ -366,6 +366,93 @@ struct LivePageTests {
         #expect(page.view.outline?.minY == 30)
         _ = try await page.view.web.evaluateJavaScript("scrollTo(0, 20)")
         try await until { page.view.outline?.minY == 10 }
+    }
+
+    private func mark(_ selectors: [String], in page: LivePage) {
+        page.marking.mark(selectors.map { YondaCore.Mark(selector: $0, note: "Here") }, anew: true)
+        page.marking.arrived()
+        page.marking.go(to: 0, smoothly: false)
+    }
+
+    private func run(_ script: String, in page: LivePage) async throws { _ = try await page.view.web.evaluateJavaScript(script + "; 0") }
+
+    @Test func aMarkIsBroughtIntoViewWhereItScrollsAndFollowed() async throws {
+        let page = try await page()
+        try await fill(
+            page, tall: true,
+            with: "<header style=\"position: sticky; top: 0; height: 60px; background: white\">Top</header><div style=\"height: 900px\"></div>"
+                + "<div id=\"list\" style=\"height: 200px; overflow: auto\">" + (0..<40).map { "<p id=\"p\($0)\" style=\"height: 30px; margin: 0\">\($0)</p>" }.joined()
+                + "</div><div style=\"height: 2000px\"></div>")
+        mark(["#p30", ".late", "#p1 >>"], in: page)
+        try await until { page.marking.sights.first == .inSight }
+        #expect(try await page.view.web.evaluateJavaScript("list.scrollTop > 600 && scrollY > 400") as? Bool == true)
+        #expect(page.view.hitTest(CGPoint(x: 100, y: 300)) !== page.marking.view, "the page keeps the pointer")
+
+        // Scrolled away in its list by the person, and under what is stuck at the top.
+        page.marking.used()
+        try await run("list.scrollTop = 0", in: page)
+        try await until { page.marking.sights.first == .outOfSight }
+        page.marking.go(to: 0, smoothly: false)
+        try await until { page.marking.sights.first == .inSight }
+        page.marking.used()
+        try await run("scrollBy(0, p30.getBoundingClientRect().top - 20)", in: page)
+        try await until { page.marking.sights.first == .outOfSight }
+
+        // What the page draws again is the same place, and what comes late is found.
+        try await run("list.scrollIntoView(); scrollBy(0, -200); p30.outerHTML = '<p id=p30 class=new style=\"height: 50px\">30</p>'; list.scrollTop = 800", in: page)
+        try await until { page.marking.sights.first == .inSight }
+        #expect(page.marking.sight(of: 1) != .inSight && !page.marking.found.contains(1))
+        try await until { page.marking.sight(of: 1) == .missing }
+        #expect(page.marking.sight(of: 2) == .missing, "what is no selector finds nothing")
+        try await run("p31.className = 'late'", in: page)
+        try await until { page.marking.sight(of: 1) == .inSight }
+
+        try await run("p30.remove()", in: page)
+        try await until { page.marking.sights.first == .gone }
+        #expect(page.marking.found == [0, 1])
+    }
+
+    @Test func marksChangeNothingInThePage() async throws {
+        let page = try await page()
+        let look = "document.documentElement.outerHTML + JSON.stringify([...document.querySelectorAll('*')].map((e) => e.getBoundingClientRect()))"
+        let before = try await page.view.web.evaluateJavaScript(look) as? String
+        mark(["#fold", "ul"], in: page)
+        try await until { page.marking.sights == [.inSight, .inSight] }
+        #expect(try await page.view.web.evaluateJavaScript(look) as? String == before)
+    }
+
+    @Test func aPageKeepsClearOfTheReplyForWhatItCannotScroll() async throws {
+        let page = try await page()
+        page.reply = CGSize(width: 760, height: 130)
+        try await fill(page, with: "<button id=\"send\" style=\"position: fixed; bottom: 12px; left: 380px\">Send</button>")
+        mark(["#send"], in: page)
+        try await until { page.marking.isUnderReply }
+        page.view.covered = NSEdgeInsets(top: 0, left: 0, bottom: 130, right: 0)
+        try await until { page.marking.view.open.height == 470 }
+        await page.measure()
+        #expect(!page.isBusyBelow && page.marking.isUnderReply)
+    }
+
+    @Test func anotherVersionIsScrolledAlike() async throws {
+        let (one, two) = (try await page(), try await page())
+        let list = "<div id=\"list\" style=\"height: 200px; overflow: auto\"><div style=\"height: 900px\"></div></div><div style=\"height: 3000px\"></div>"
+        for page in [one, two] { try await fill(page, tall: true, with: list) }
+        try await run("scrollTo(0, 120); list.scrollTop = 310", in: one)
+        try await until { await one.scrolled().count == 2 }
+        await two.scroll(to: one.scrolled())
+        let there = try await two.view.web.evaluateJavaScript("[scrollY, list.scrollTop].join()") as? String
+        #expect(there == "120,310")
+    }
+
+    @Test func theNoteIsBesideThePlaceAndInTheWindow() {
+        let (room, size) = (CGRect(x: 10, y: 10, width: 780, height: 500), CGSize(width: 200, height: 30))
+        func sides(_ mark: CGRect) -> [Bool] { MarksView.sides(of: mark, for: size, isNumbered: true, in: room).map { $0 != nil } }
+        #expect(sides(CGRect(x: 300, y: 200, width: 100, height: 40)) == [true, true, true, true, true, true])
+        #expect(sides(CGRect(x: 0, y: 0, width: 800, height: 60)) == [false, false, false, true, false, true])
+        #expect(!sides(CGRect(x: 0, y: 0, width: 800, height: 600)).contains(true))
+        for side in MarksView.sides(of: CGRect(x: 700, y: 200, width: 80, height: 40), for: size, isNumbered: true, in: room) {
+            #expect(side.map { room.contains($0) && !$0.intersects(CGRect(x: 700, y: 200, width: 80, height: 40)) } ?? true)
+        }
     }
 
     @Test func aPictureShowsThePageWithWhatWasPointedAtOutlined() async throws {
@@ -442,10 +529,10 @@ struct LivePageTests {
         #expect(!page.scrolls)
     }
 
-    /// Fills the page with this, all in view.
-    private func fill(_ page: LivePage, with html: String) async throws {
+    /// Fills the page with this, all in view unless it is `tall`.
+    private func fill(_ page: LivePage, tall: Bool = false, with html: String) async throws {
         _ = try await page.view.web.evaluateJavaScript(
-            "document.body.style.cssText = 'margin: 0; height: 100vh; overflow: hidden'; document.body.innerHTML = `\(html)`; 0")
+            "document.body.style.cssText = 'margin: 0\(tall ? "" : "; height: 100vh; overflow: hidden")'; document.body.innerHTML = `\(html)`; 0")
         await page.measure()
     }
 
