@@ -19,7 +19,7 @@ struct AskView: View {
     @Namespace private var glass
 
     static let width: CGFloat = 460
-    private static let height: CGFloat = 44
+    private static let height = AnswerParts.height
     private static let titleBar: CGFloat = 32
 
     private var current: Asked? { calls.current(at: place) }
@@ -105,7 +105,7 @@ struct AskView: View {
             GlassEffectContainer(spacing: 10) {
                 VStack(alignment: .leading, spacing: 10) {
                     if let window = asked.call.window {
-                        choice(Text("Open \(window)"), icon: icon(of: window, for: asked), id: "window") { open(asked) }
+                        choice(Text("Open \(window)"), icon: Applications.icon(of: window, for: asked), id: "window") { open(asked) }
                     }
                     ForEach(Array(asked.call.options.enumerated()), id: \.offset) { index, option in
                         choice(Text(verbatim: option), id: "option \(index)") { send(.chose(option, words)) }
@@ -144,21 +144,7 @@ struct AskView: View {
     private func choice(
         _ title: Text, symbol: String? = nil, icon: NSImage? = nil, id: String, action: @escaping () -> Void
     ) -> some View {
-        Button(action: action) {
-            HStack(spacing: 10) {
-                if let icon { Image(nsImage: icon).resizable().frame(width: 22, height: 22) }
-                if let symbol { Image(systemName: symbol) }
-                title.multilineTextAlignment(.leading)
-            }
-            .font(.title3)
-            .padding(.horizontal, 18)
-            .padding(.vertical, 10)
-            .frame(maxWidth: .infinity, minHeight: Self.height, alignment: .leading)
-            .contentShape(.rect(cornerRadius: Self.height / 2))
-        }
-        .buttonStyle(.plain)
-        .glassEffect(.regular.interactive(), in: .rect(cornerRadius: Self.height / 2))
-        .glassEffectID(id, in: glass)
+        ChoiceButton(title: title, symbol: symbol, icon: icon, fills: true, id: id, glass: glass, action: action)
     }
 
     private func line(_ asked: Asked) -> some View {
@@ -178,15 +164,7 @@ struct AskView: View {
                 .glassEffect(.regular, in: .rect(cornerRadius: Self.height / 2))
                 .glassEffectID("line", in: glass)
             if !said.isEmpty {
-                Button("Send", systemImage: "arrow.up") { send(.said(words)) }
-                    .labelStyle(.iconOnly)
-                    .font(.system(size: 18, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .frame(width: Self.height, height: Self.height)
-                    .contentShape(.circle)
-                    .buttonStyle(.plain)
-                    .glassEffect(.regular.tint(.callFill).interactive(), in: .circle)
-                    .glassEffectID("send", in: glass)
+                SendButton(glass: glass) { send(.said(words)) }
             }
         }
     }
@@ -197,10 +175,6 @@ struct AskView: View {
         case .nothing: "Or say something to it"
         case .answer: asked.call.options.isEmpty ? "Your answer" : "Or something else"
         }
-    }
-
-    private func icon(of window: String, for asked: Asked) -> NSImage? {
-        Applications.icon(of: asked.host == nil ? Applications.find(named: window) : Applications.installed(window))
     }
 
     // MARK: What became of it

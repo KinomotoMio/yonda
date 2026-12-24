@@ -45,4 +45,9 @@ enum Applications {
     static func icon(of place: URL?) -> NSImage? {
         place.map { NSWorkspace.shared.icon(forFile: $0.path) }
     }
+
+    /// Of the one an agent names. For one on another Mac, this Mac may have the same.
+    static func icon(of name: String, for asked: Asked) -> NSImage? {
+        icon(of: asked.host == nil ? find(named: name) : installed(name))
+    }
 }
