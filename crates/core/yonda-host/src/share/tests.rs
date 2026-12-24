@@ -7,6 +7,8 @@ use std::time::Duration;
 
 use super::*;
 
+mod sound;
+
 /// Two fixed windows. A capture sends nothing by itself; tests push frames through the
 /// sink they are handed, and can read back what the server asked for.
 #[derive(Default)]
@@ -18,6 +20,8 @@ struct FakeProvider {
     clipboard: Mutex<(u64, Clipboard)>,
     /// How long starting a capture takes.
     starting_takes: Mutex<Duration>,
+    /// Why there is no sound to be had.
+    no_sound: Mutex<Option<String>>,
 }
 
 fn holding(text: &str) -> Clipboard {
@@ -128,6 +132,11 @@ impl WindowProvider for FakeProvider {
 
     fn set_rate(&self, _: u64, bitrate: u32, frames_per_second: u32) {
         self.rates.lock().unwrap().push((bitrate, frames_per_second));
+    }
+
+    fn hear(&self, _: u64, bitrate: Option<u32>) -> Result<(), String> {
+        self.log.lock().unwrap().push(format!("hear {bitrate:?}"));
+        self.no_sound.lock().unwrap().clone().map_or(Ok(()), Err)
     }
 }
 
@@ -458,6 +467,9 @@ fn a_loss_is_answered_with_what_was_chosen_and_a_keyframe_where_mending_cannot_b
 struct Taking {
     frames: AtomicUsize,
     padded: AtomicUsize,
+    /// The numbers of the packets in each datagram of sound, and how many were lost.
+    sound: Mutex<Vec<Vec<u32>>>,
+    lost: AtomicU64,
     messages: Mutex<Option<Receiver<ClientMessage>>>,
 }
 
@@ -470,6 +482,8 @@ impl Link for Taking {
         Ok(Sent { pieces: 1, spares: 0 })
     }
     fn send_sound(&self, _: u8, packets: &[SoundPacket]) -> Result<usize, NotSent> {
+        let numbers = packets.iter().map(|packet| packet.number).collect();
+        self.sound.lock().unwrap().push(numbers);
         Ok(packets.iter().map(|packet| packet.data.len()).sum())
     }
     fn pad(&self, _: u8, _: u32, _: u16, bytes: usize) -> Result<usize, NotSent> {
@@ -480,7 +494,7 @@ impl Link for Taking {
         PathState {
             round_trip: Duration::from_millis(10),
             window: 16_000_000,
-            lost_packets: 0,
+            lost_packets: self.lost.load(Ordering::SeqCst),
             sent_packets: 0,
         }
     }
@@ -1233,11 +1247,13 @@ fn a_window_that_takes_long_to_open_is_waited_for_by_nobody_else() {
         outbox: Arc::new(Outbox {
             queue: Mutex::new(Some(sender)),
             queued_frames: Arc::default(),
+            sound: Arc::default(),
             direct: Mutex::new(None),
         }),
         current: Arc::default(),
         current_sink: Mutex::new(None),
         resting: Arc::default(),
+        hears: Mutex::default(),
         turn: Mutex::new(()),
         pacing: Chosen::new(None),
         offers: None,

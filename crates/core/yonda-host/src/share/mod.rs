@@ -10,10 +10,12 @@
 mod copying;
 mod direct;
 mod held;
+mod sound;
 
 use copying::Copying;
 pub use direct::{Link, NotSent, Offers, PathState, Sent, Span};
 use held::Held;
+use sound::{Sounding, Waiting};
 
 use std::io::{BufWriter, Read, Write};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
@@ -27,11 +29,11 @@ use crate::repair::{self, Repair, Spares};
 use crate::trace::trace;
 use yonda_protocol::PROTOCOL_VERSION;
 use yonda_protocol::attach::{
-    CaptureOptions, ClientMessage, Clipboard, FRAME_CONTROL, FRAME_VIDEO, InputEvent, ServerMessage, VideoFrame,
-    WindowInfo, read_frame, write_frame,
+    CaptureOptions, ClientMessage, Clipboard, FRAME_CONTROL, FRAME_SOUND, FRAME_VIDEO, InputEvent, ServerMessage,
+    VideoFrame, WindowInfo, read_frame, write_frame,
 };
 use yonda_protocol::record::{About, Event};
-use yonda_protocol::sound::SoundPacket;
+use yonda_protocol::sound::{OPUS, SoundPacket};
 use yonda_protocol::strategy::Choice;
 
 /// What the provider will send for a window it agreed to capture.
@@ -150,6 +152,8 @@ static NEXT_CAPTURE: AtomicU64 = AtomicU64::new(1);
 enum Outgoing {
     Control(ServerMessage),
     Video(VideoFrame),
+    /// There is sound waiting ([`Outbox::sound`]).
+    Sound,
 }
 
 /// Everything that goes back to one client, in order, written by one thread.
@@ -157,6 +161,8 @@ struct Outbox {
     /// `None` once the client is gone, whoever still holds on to this.
     queue: Mutex<Option<Sender<Outgoing>>>,
     queued_frames: Arc<AtomicUsize>,
+    /// Sound for the writing thread, which sends it before each picture.
+    sound: Arc<Waiting>,
     /// The direct connection to the client, once it has taken the offer of one. Video goes
     /// over it instead, where one lost packet does not hold up everything after it.
     direct: Mutex<Option<Arc<dyn Link>>>,
@@ -202,6 +208,7 @@ struct CaptureSink {
     /// The spare pieces frames are sent with, and the share of the rate the encoder was
     /// last left with because of them.
     spares: Mutex<(Spares, f64)>,
+    sound: Mutex<Sounding>,
     /// Set once the capture has started and its picture is known.
     pacing: Mutex<Option<Paced>>,
     /// This sink, for the thread that sends a probe to hold on to.
@@ -267,14 +274,16 @@ impl Paced {
 }
 
 impl CaptureSink {
-    /// The rate is for everything that is sent. What the spares take is not the encoder's.
+    /// The rate is for everything that is sent. What the spares and the sound take is not
+    /// the encoder's.
     fn aim_for(&self, rate: Rate) {
         let left = {
             let mut spares = self.spares.lock().unwrap();
             spares.1 = spares.0.left();
             spares.1
         };
-        let bitrate = (f64::from(rate.bitrate) * left) as u32;
+        let sound = self.sound.lock().unwrap().take(rate.bitrate, Instant::now());
+        let bitrate = ((f64::from(rate.bitrate) * left) as u32).saturating_sub(sound);
         // Rest may begin or end on another thread between looking and asking, and what was
         // asked last is what stays: then it is asked again.
         loop {
@@ -288,6 +297,14 @@ impl CaptureSink {
             if resting == self.is_resting() {
                 return;
             }
+        }
+    }
+
+    /// For what has changed beside the rate.
+    fn aim_again(&self) {
+        let rate = self.pacing.lock().unwrap().as_ref().map(|paced| paced.pacer.rate());
+        if let Some(rate) = rate {
+            self.aim_for(rate);
         }
     }
 
@@ -571,6 +588,14 @@ impl FrameSink for CaptureSink {
             self.outbox.control(ServerMessage::Closed { reason });
         }
     }
+
+    fn sound(&self, packet: SoundPacket, peak: f32) {
+        self.send_sound(packet, peak);
+    }
+
+    fn sound_ended(&self, reason: String) {
+        self.end_sound(reason);
+    }
 }
 
 /// One client: what it has open, and where what is said to it goes.
@@ -582,6 +607,9 @@ struct Session {
     current_sink: Mutex<Option<Arc<CaptureSink>>>,
     /// Whether the client says nobody can see its picture, which holds for the connection.
     resting: Arc<AtomicBool>,
+    /// Whether the client would hear the window it has open, which holds for the connection.
+    /// None if it never said: it may not know of sound, and is told nothing of it.
+    hears: Mutex<Option<bool>>,
     /// What the client says can come over two connections. It is acted on one at a time.
     turn: Mutex<()>,
     /// The pacing strategy to use instead of the default one, and where another is chosen.
@@ -693,7 +721,7 @@ impl Session {
         let was_open = self.current.swap(0, Ordering::SeqCst) != 0;
         let sink = self.current_sink.lock().unwrap().take();
         if let Some(sink) = sink {
-            self.let_go(sink.capture);
+            self.let_go(&sink);
         }
         was_open
     }
@@ -712,11 +740,13 @@ impl Session {
 
     /// The client is done with a capture: what it held down there comes up, while the
     /// provider still knows where that is, and then the capture stops.
-    fn let_go(&self, capture: u64) {
+    fn let_go(&self, sink: &CaptureSink) {
+        let capture = sink.capture;
         let owed = self.held.lock().unwrap().owed();
         for event in owed {
             let _ = self.provider.input(capture, event);
         }
+        sink.stop_sound();
         self.provider.stop(capture);
         self.streaming(false);
     }
@@ -728,6 +758,15 @@ impl Session {
         }
         if let Some(on_streaming) = &self.on_streaming {
             on_streaming(is_streaming);
+        }
+    }
+
+    /// What changes of the sound without anything being said. Not while something else has
+    /// its turn, which may be stopping it; it is called again soon.
+    fn keep_sound(&self) {
+        let Ok(_turn) = self.turn.try_lock() else { return };
+        if let Some(sink) = self.sink() {
+            sink.keep_sound();
         }
     }
 
@@ -746,10 +785,7 @@ impl Session {
         self.resting.store(resting, Ordering::SeqCst);
         let Some(sink) = sink else { return };
         self.streaming(!resting);
-        let rate = sink.pacing.lock().unwrap().as_ref().map(|paced| paced.pacer.rate());
-        if let Some(rate) = rate {
-            sink.aim_for(rate);
-        }
+        sink.aim_again();
         if !resting {
             // Asked for as after a frame that was left out, so that it is asked for again if
             // the answer is left out too, and now, however lately one was asked for before.
@@ -822,6 +858,7 @@ impl Session {
                     asked_for_keyframe: Mutex::new(None),
                     mends: AtomicBool::new(repair.mends),
                     spares: Mutex::new((Spares::new(repair.spare), 1.0)),
+                    sound: Mutex::default(),
                     hears_what_is_decoded: AtomicBool::new(false),
                     mends_asked: AtomicU32::new(0),
                     pacing: Mutex::new(None),
@@ -881,6 +918,9 @@ impl Session {
                         if !self.is_resting() {
                             provider.request_keyframe(capture);
                         }
+                        if let Some(wanted) = *self.hears.lock().unwrap() {
+                            sink.hear(wanted);
+                        }
                     }
                     Err(message) => outbox.control(ServerMessage::Error { message }),
                 }
@@ -937,7 +977,13 @@ impl Session {
                 }
             }
             ClientMessage::Rest { resting } => self.rest(resting),
-            ClientMessage::Hear { .. } => {}
+            ClientMessage::Hear { codecs } => {
+                let wanted = codecs.iter().any(|codec| codec == OPUS);
+                *self.hears.lock().unwrap() = Some(wanted);
+                if let Some(sink) = self.sink() {
+                    sink.hear(wanted);
+                }
+            }
             // Only the first thing said on a direct connection, where it is dealt with.
             ClientMessage::Direct { .. } => {}
             ClientMessage::Arrived {
@@ -1119,13 +1165,15 @@ pub fn serve(
     let listener = serving.direct;
     let (sender, receiver) = channel();
     let queued_frames = Arc::new(AtomicUsize::new(0));
+    let sound = Arc::new(Waiting::default());
     let outbox = Arc::new(Outbox {
         queue: Mutex::new(Some(sender)),
         queued_frames: Arc::clone(&queued_frames),
+        sound: Arc::clone(&sound),
         direct: Mutex::new(None),
     });
     // The writing thread must not hold the queue's sending end, or it would wait for itself.
-    let writing = std::thread::spawn(move || write_all(receiver, writer, &queued_frames));
+    let writing = std::thread::spawn(move || write_all(receiver, writer, &queued_frames, &sound));
     outbox.control(ServerMessage::Hello {
         version: PROTOCOL_VERSION,
         hostname: serving.hostname,
@@ -1137,6 +1185,7 @@ pub fn serve(
         current: Arc::new(AtomicU64::new(0)),
         current_sink: Mutex::new(None),
         resting: Arc::default(),
+        hears: Mutex::default(),
         turn: Mutex::new(()),
         pacing: serving.pacing,
         offers: listener.clone(),
@@ -1161,6 +1210,7 @@ pub fn serve(
                 let Some(sink) = session.sink() else { continue };
                 session.follow_choice(&sink);
                 let stopped = sink.settle(|_, _| None);
+                session.keep_sound();
                 // A keyframe that was left out too has to be asked for again, once there
                 // has been time for the connection to take it.
                 if !stopped
@@ -1288,13 +1338,19 @@ pub fn serve(
     let _ = writing.join();
 }
 
-fn write_all(receiver: Receiver<Outgoing>, writer: impl Write, queued_frames: &AtomicUsize) {
+fn write_all(receiver: Receiver<Outgoing>, writer: impl Write, queued_frames: &AtomicUsize, sound: &Waiting) {
     let mut writer = BufWriter::with_capacity(256 * 1024, writer);
+    let write_sound = |writer: &mut BufWriter<_>, told: bool| {
+        let mut packets = sound.take(told).into_iter();
+        packets.try_for_each(|(stream, packet)| write_frame(writer, FRAME_SOUND, &packet.encode(stream)))
+    };
     for outgoing in receiver {
         let written = match outgoing {
             Outgoing::Control(message) => write_frame(&mut writer, FRAME_CONTROL, &message.encode()),
+            Outgoing::Sound => write_sound(&mut writer, true),
             Outgoing::Video(frame) => {
-                let result = write_frame(&mut writer, FRAME_VIDEO, &frame.encode());
+                let result = write_sound(&mut writer, false)
+                    .and_then(|()| write_frame(&mut writer, FRAME_VIDEO, &frame.encode()));
                 queued_frames.fetch_sub(1, Ordering::SeqCst);
                 result
             }

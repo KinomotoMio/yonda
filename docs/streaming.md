@@ -53,6 +53,42 @@ Datagrams do not keep their place among the messages that say which window is op
 carries the number of its stream, and the client holds frames of a stream it has not been
 told about yet.
 
+### Sound
+
+Sound is Opus, 48 kHz in two channels, in packets of 20 ms (`yonda-protocol::sound`). They
+are numbered by when they were captured, so what follows a silence says where it belongs. A
+packet goes in a datagram of its own, which has no pieces and takes no number among the
+frames; a client from before sound passes it over, and is never sent any, since it does
+not ask. It is never sent again. Where the transport counted more than one packet in two
+hundred lost over the last 30 seconds, each datagram carries the packet before it as well,
+and a single loss is not heard. Inside SSH a packet goes ahead of the pictures that have
+yet to be written, and of what cannot leave only the last ten are kept.
+
+After 0.4 seconds of silence nothing is sent until something sounds again.
+
+**Its bits come out of the pictures'.** What sound took in the last second, with 60 bytes a
+packet for headers, is taken off what the pacer allows before the encoder of the pictures
+is told, up to a quarter of it. At 96 kbit/s that is about 120 kbit/s. Sound is encoded at
+96 kbit/s where the pacer allows 2 Mbit/s or more, at 48 from 600 kbit/s and at 24 below.
+The pacer is told nothing of sound: it goes by pictures alone, and a record played back
+decides the same with it as without. While the pacer has the stream stopped there is no
+sound either.
+
+The client plays a packet as soon as it can without running dry
+(`yonda-protocol::playout`): as long after the quickest as the latest of the last 500 took
+longer, up to 100 ms, and 10 ms more. A packet that does not come is made up for, up to five
+in a row. The speed is off by half a percent at most, which keeps the two clocks together.
+In tests, on made-up paths told the time:
+
+| Path | Made up | Played after it was sent, middle |
+|---|---|---|
+| 20 ms, uneven by about 1 ms, clocks up to 100 millionths apart | 0% | 37 ms |
+| 20 ms, uneven by about 5 ms, one packet in a hundred up to 80 ms late | 0.1% | 106 ms |
+| 20 ms, uneven by about 8 ms, 2% lost | 1.9% | 87 ms |
+| the same, each packet sent twice | under 0.1% | 107 ms |
+
+None of this has been heard on a real connection.
+
 ## How much is sent
 
 The host chooses a **strategy** for each of three decisions.

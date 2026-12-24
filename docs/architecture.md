@@ -345,7 +345,7 @@ connection carries latency-sensitive traffic once it is established.
 | What an open app says of itself: whether it shares windows, what macOS allows it | a file for each process under `~/.yonda/running`, written about once a minute, or every few seconds while something is not allowed, and removed when the app quits | Only the app can ask macOS about itself, and it listens on no socket while nothing is shared. | written by the full app, read by `yonda doctor` |
 | Numeric stream records | a separate SSH connection, even during a stream | Fetch a complete record for [analysis and pacing replay](streaming.md#finding-out-why-a-stream-behaves-as-it-does). | works (command only) |
 | The clipboard | the way input goes, both text and pictures up to 12 MB | It has to be there before the keys that paste it. It is sent when the person pastes, and comes back when they copy in the window; [what a program there copies by itself does not](../crates/core/yonda-host/src/share/copying.rs). | works (macOS) |
-| Sound | — | | not built |
+| Sound of a window | datagrams of the direct connection, with the packet before again where the path loses some; a frame of its own inside SSH otherwise | It has to be there within a tenth of a second or not at all. It does not wait behind pictures, and nothing is sent of silence. | carried, not yet heard: nothing captures or plays it |
 
 When a new thing is added, its row is decided first: what it needs from a connection
 (ordered or not, whole or not, how late is too late) and which connection gives it that.
@@ -388,6 +388,11 @@ When a new thing is added, its row is decided first: what it needs from a connec
    again would bring the window to the front there. `Stats` go on too, so the quiet is not
    taken for a lost connection, and the pacer sees a screen that does not change. Afterwards
    the stream goes on from a frame that builds on none that was left out.
+9. A client that can play sound says so (`Hear`), and is told after each `Opened` whether it
+   comes, or why not. The provider hands over every packet of 20 ms, and
+   [the session](../crates/core/yonda-host/src/share/sound.rs) leaves silence out. A refusal or
+   a failure costs the sound and nothing else. Sound goes on while the pictures rest. How its
+   bits are [taken from the pictures'](streaming.md#sound) is decided there too.
 
 The core coordinates negotiation, pacing and repair. Adapters establish
 connections and handle capture, playback and input on each platform.
