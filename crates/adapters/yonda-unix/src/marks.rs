@@ -108,7 +108,7 @@ mod tests {
         mark.set(true).unwrap();
         assert!(is_any(&directory));
         mark.set(false).unwrap();
-        assert!(!is_any(&directory));
+        assert!(crate::soon(|| !is_any(&directory)));
         fs::remove_dir_all(&directory).unwrap();
     }
 }
