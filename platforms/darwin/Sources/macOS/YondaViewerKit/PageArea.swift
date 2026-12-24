@@ -4,6 +4,8 @@ import SwiftUI
 /// see. What can be done with it is on the glass over its top (`PageBar`).
 struct PageArea<Back: View, Actions: View>: View {
     let page: LivePage
+    /// Others that run behind it, to be turned to at once.
+    var among: [LivePage] = []
     let title: String
     var subtitle = ""
     let address: URL?
@@ -17,7 +19,7 @@ struct PageArea<Back: View, Actions: View>: View {
 
     var body: some View {
         ZStack {
-            WebArea(view: page.view, below: coveredBelow)
+            WebArea(front: page.view, all: among.map(\.view), below: coveredBelow)
                 .opacity(isAbsent ? 0 : 1)
             if let absence {
                 ContentUnavailableView {
@@ -55,12 +57,38 @@ struct PageAbsence: Equatable {
 }
 
 private struct WebArea: NSViewRepresentable {
-    let view: PointableWebView
+    let front: PointableWebView
+    let all: [PointableWebView]
     let below: CGFloat
 
-    func makeNSView(context: Context) -> PointableWebView { view }
-    func updateNSView(_ nsView: PointableWebView, context: Context) {
-        nsView.covered = NSEdgeInsets(top: 0, left: 0, bottom: below, right: 0)
+    /// Those behind are covered and not hidden: hidden, a page would stop drawing itself, and
+    /// be a moment late when it is turned to.
+    final class Pile: NSView {
+        override var isFlipped: Bool { true }
+
+        func show(_ front: PointableWebView, among all: [PointableWebView]) {
+            let wanted = all.filter { $0 !== front } + [front]
+            guard subviews != wanted else { return }
+            let hadKeyboard = (window?.firstResponder as? NSView)?.isDescendant(of: self) ?? false
+            for view in subviews where !wanted.contains(where: { $0 === view }) { view.removeFromSuperview() }
+            for view in wanted where view.superview !== self {
+                view.frame = bounds
+                view.autoresizingMask = [.width, .height]
+                addSubview(view, positioned: .below, relativeTo: nil)
+            }
+            sortSubviews({ a, b, front in
+                let front = front.map { Unmanaged<NSView>.fromOpaque($0).takeUnretainedValue() }
+                return a === front ? .orderedDescending : b === front ? .orderedAscending : .orderedSame
+            }, context: Unmanaged.passUnretained(front).toOpaque())
+            for view in wanted { view.setAccessibilityHidden(view !== front) }
+            if hadKeyboard { window?.makeFirstResponder(front.web) }
+        }
+    }
+
+    func makeNSView(context: Context) -> Pile { Pile() }
+    func updateNSView(_ pile: Pile, context: Context) {
+        pile.show(front, among: all)
+        for view in all + [front] { view.covered = NSEdgeInsets(top: 0, left: 0, bottom: below, right: 0) }
     }
 }
 

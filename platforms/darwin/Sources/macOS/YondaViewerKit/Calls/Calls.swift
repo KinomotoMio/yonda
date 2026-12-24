@@ -31,6 +31,8 @@ struct Asked: Equatable, Identifiable, Sendable {
     var later: Date?
     /// For a call made elsewhere, what is known of its page there and where it is here.
     var there: There?
+    /// The same of each of its versions.
+    var versionsThere: [There] = []
 
     struct There: Equatable, Sendable {
         var standing: Standing
@@ -54,11 +56,24 @@ struct Asked: Equatable, Identifiable, Sendable {
         return known.isEmpty ? nil : known.joined(separator: " · ")
     }
 
-    /// Where the page is opened on this Mac; nil while there is no way to it.
-    var address: URL? {
-        guard let page = call.page else { return nil }
-        guard let there else { return LivePage.address(of: page) }
-        return there.localPort.flatMap { LivePage.address(of: Page(port: $0, connectHost: "localhost", path: page.path)) }
+    /// A page to show for it.
+    struct Shown: Equatable, Sendable {
+        var page: Page
+        var project: String?
+        /// Where it is opened on this Mac; nil while there is no way to it.
+        var address: URL?
+    }
+
+    var address: URL? { pages.first?.address }
+
+    /// The page it is about, or all the versions of it to choose from.
+    var pages: [Shown] {
+        func shown(_ page: Page, _ project: String?, _ place: There?) -> Shown {
+            let here = there == nil ? page : place?.localPort.map { Page(port: $0, connectHost: "localhost", path: page.path) }
+            return Shown(page: page, project: project, address: here.flatMap(LivePage.address(of:)))
+        }
+        if call.versions.isEmpty { return call.page.map { [shown($0, call.project, there)] } ?? [] }
+        return call.versions.enumerated().map { shown($1.page, $1.project, versionsThere[safe: $0]) }
     }
 }
 
@@ -111,6 +126,12 @@ public final class Calls {
     var unsent: [Asked.ID: String] = [:]
     /// What the person began to write in a window that is closed.
     @ObservationIgnored var drafts: [CallPlace: String] = [:]
+    /// What they began to say to a page, or to the places in it.
+    struct Begun: Equatable {
+        var words = ""
+        var walk: Walk
+    }
+    @ObservationIgnored var begun: [Asked.ID: Begun] = [:]
     /// The place whose window the person is working in. Its calls appear there, unannounced.
     @ObservationIgnored var attended: CallPlace?
     /// That agents stopped or wait in their own conversations, which expects no answer here.
@@ -197,7 +218,8 @@ public final class Calls {
             self?.elsewhere = calls.map {
                 Asked(
                     host: host, call: $0.call, state: $0.state, later: $0.later.map(Date.init(seconds:)),
-                    there: .init(standing: $0.standing, localPort: $0.localPort))
+                    there: .init(standing: $0.standing, localPort: $0.localPort),
+                    versionsThere: $0.versions.map { .init(standing: $0.standing, localPort: $0.localPort) })
             }
             self?.settle()
         }
@@ -325,9 +347,15 @@ public final class Calls {
         }
     }
 
-    func standing(of asked: Asked) async -> Standing {
-        if let there = asked.there { return there.standing == .same && there.localPort == nil ? .gone : there.standing }
+    /// Whether each of its pages is still there to try, in their order.
+    func standings(of asked: Asked) async -> [Standing] {
         let desk = desk
-        return await Task.detached { desk.standing(call: asked.call) }.value
+        if let there = asked.there {
+            let places = asked.call.versions.isEmpty ? [there] : asked.versionsThere
+            return places.map { $0.standing == .same && $0.localPort == nil ? .gone : $0.standing }
+        }
+        return await Task.detached {
+            asked.call.versions.isEmpty ? [desk.standing(call: asked.call)] : desk.standings(call: asked.call)
+        }.value
     }
 }

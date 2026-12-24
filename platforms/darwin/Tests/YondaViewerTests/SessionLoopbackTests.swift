@@ -74,7 +74,7 @@ struct SessionLoopbackTests {
         let asked = try #require(calls.waiting.first)
         #expect(asked.call.question == "够快吗？")
         #expect(asked.host == session.hostLabel)
-        #expect(await calls.standing(of: asked) == .same)
+        #expect(await calls.standings(of: asked) == [.same])
         let (page, _) = try await URLSession.shared.data(from: #require(asked.address))
         #expect(String(decoding: page, as: UTF8.self).hasPrefix("yonda-ok"))
 

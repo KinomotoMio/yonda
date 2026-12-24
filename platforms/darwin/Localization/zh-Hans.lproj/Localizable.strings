@@ -51,6 +51,20 @@
 "Tell the Agent I Will Not Answer" = "告诉 Agent 我不答了";
 "The agent keeps waiting, and you are reminded later" = "Agent 会继续等，过一会儿再提醒你";
 
+/* Calls with places to look at, or versions to choose from */
+"More" = "展开";
+"Less" = "收起";
+"Previous Place" = "上一处";
+"Next Place" = "下一处";
+"Place %lld of %lld" = "第 %lld 处，共 %lld 处";
+"Back to It" = "回到那里";
+"Scroll to what this is about" = "滚动到问你的地方";
+"What this is about was not found on the page." = "页面上没有找到它说的地方。";
+"What this is about is no longer on the page." = "它说的地方已经不在页面上了。";
+"Go On" = "往下看";
+"Anything else?" = "还有别的要说吗？";
+"Choose “%@”" = "选“%@”";
+
 /* Notifications */
 "Answer…" = "回答…";
 "Cannot Be Done…" = "做不了…";

@@ -180,6 +180,20 @@ struct CallTests {
         #expect(Later.hour.seconds() == 3600)
     }
 
+    @Test func eachVersionHasAWayToItAndSaysWhetherItIsThere() async throws {
+        func page(_ port: UInt16) -> Page { Page(port: port, connectHost: "127.0.0.1", path: "/x") }
+        let call = Call(
+            number: 1, at: 1, question: "Which?", wants: .answer, page: page(5173),
+            versions: [.init(name: "A", page: page(5173), project: "shop", servedFrom: nil), .init(name: "B", page: page(5174), project: "wide", servedFrom: nil)],
+            project: "shop", servedFrom: nil, caller: nil)
+        let here = Asked(call: call, state: .waiting)
+        #expect(here.pages.map(\.address?.port) == [5173, 5174] && here.place == CallPlace(port: 5173))
+        let places = [Asked.There(standing: .same, localPort: 6000), .init(standing: .same, localPort: nil)]
+        let there = Asked(host: "studio", call: call, state: .waiting, there: places[0], versionsThere: places)
+        #expect(there.pages.map(\.address?.absoluteString) == ["http://localhost:6000/x", nil])
+        #expect(await calls.standings(of: there) == [.same, .gone])
+    }
+
     @Test func theAnswerIsLeftForTheAgentWithItsPicture() async throws {
         let calls = calls
         try state.call(1)
@@ -296,6 +310,71 @@ struct SystemNoticesTests {
         #expect(Announcement.notAllowed.wasTaken(isAllowedNow: true) == nil)
         #expect(Announcement.notTaken.wasTaken(isAllowedNow: true) == false)
         #expect(Announcement.taken.wasTaken(isAllowedNow: true) == true)
+    }
+}
+
+struct WalkTests {
+    private func call(_ marks: Int, options: [String] = [], wants: Wants = .answer) -> Call {
+        Call(
+            number: 1, at: 1, question: "Right?", wants: wants, about: nil, options: options,
+            page: Page(port: 5173, connectHost: "127.0.0.1", path: "/"),
+            marks: (0..<marks).map { YondaCore.Mark(selector: "#p\($0)", note: nil) }, project: nil, servedFrom: nil, caller: nil)
+    }
+
+    @Test func whatIsSaidToEachPlaceIsOneAnswer() {
+        var walk = Walk(call(4))
+        #expect(walk.asksEach && walk.place == 0)
+        walk.say(nil)
+        walk.say(" too tight ", pointed: Pointed(selector: "#buy", element: "button", text: "Buy", x: 0, y: 0, width: 1, height: 1))
+        #expect(walk.place == 2 && !walk.isAtEnd)
+        walk.go(to: 3, leaving: "")
+        walk.go(to: 4, leaving: "")
+        #expect(walk.isAtEnd && walk.place == nil && !walk.canGo(by: 1))
+
+        let answer = walk.answer("Nearly", missing: [3])
+        #expect(answer.verdict == .said && answer.words == "Nearly")
+        #expect(
+            answer.replies == [
+                YondaCore.Reply(mark: 1, verdict: .good, words: nil),
+                YondaCore.Reply(mark: 2, verdict: .said, words: "too tight [pointing at <button> “Buy”, selector #buy]"),
+                YondaCore.Reply(mark: 3, verdict: .setAside, words: nil),
+            ], "passed over is no yes, and what was not there was not passed over")
+    }
+
+    @Test func itIsGoodOnlyIfAllOfItIs() {
+        var walk = Walk(call(2))
+        walk.say(nil)
+        #expect(walk.answer("", missing: []).verdict == .said)
+        walk.say(nil)
+        #expect(walk.isAtEnd && walk.answer("", missing: []).verdict == .good)
+        #expect(walk.answer("But", missing: []).verdict == .said)
+    }
+
+    @Test func wordsStayWithThePlaceTheyWereWrittenFor() {
+        var walk = Walk(call(2))
+        walk.go(to: 1, leaving: "half a thou")
+        #expect(walk.words == "")
+        walk.go(to: 2, leaving: "")
+        walk.go(to: 0, leaving: "to all")
+        #expect(walk.words == "half a thou")
+        // Taken out again, nothing is said there.
+        walk.go(to: 2, leaving: " ")
+        #expect(walk.remarks.isEmpty && walk.words == "to all")
+        walk.go(to: 0, leaving: "to all")
+        walk.say(nil)
+        walk.go(to: 0, leaving: "")
+        walk.go(to: 1, leaving: "")
+        #expect(walk.remarks[0]?.isGood == true)
+    }
+
+    @Test func withSomethingToPickThePlacesAreOnlyLookedAt() {
+        for call in [call(3, options: ["A", "B"]), call(3, wants: .hands), call(1)] {
+            var walk = Walk(call)
+            #expect(!walk.asksEach && walk.words == "")
+            walk.go(to: 9, leaving: "x")
+            #expect(walk.step == call.marks.count - 1 && !walk.isAtEnd && walk.remarks.isEmpty)
+        }
+        #expect(Walk(call(0)).place == nil)
     }
 }
 

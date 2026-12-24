@@ -124,7 +124,7 @@ private func until(_ done: () -> Bool) async throws {
         try await until { notices.announced.count == 1 }
         let asked = try #require(calls.current(at: CallPlace(host: "studio", port: 5173)))
         #expect(asked.address?.absoluteString == "http://localhost:15173/a")
-        #expect(await calls.standing(of: asked) == .same)
+        #expect(await calls.standings(of: asked) == [.same])
         #expect(calls.current(at: CallPlace(port: 5173)) == nil, "a page here with the same port is another one")
         // Looking at the calls on this Mac leaves those of the other alone.
         await calls.look()

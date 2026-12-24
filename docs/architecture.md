@@ -433,8 +433,20 @@ that when it next stops.
 A call without a page has a [small window](../platforms/darwin/Sources/macOS/YondaViewerKit/Calls/AskView.swift)
 of its own, known by the number of the call; one that replaced it appears in the same window.
 Closing it answers nothing, except that a call that only tells something has then been seen.
-In the window of a page the app does not show the answers, places and versions a call brings
-yet. A host too old to know *not now* is not told of it; this Mac then remembers.
+A host too old to know *not now* is not told of it; this Mac then remembers.
+
+In the window of a page, a [script](../platforms/darwin/Sources/macOS/YondaViewerKit/Calls/PageScript.swift)
+finds the places an agent marked and tells where they are while the page scrolls, changes or
+draws itself again. It runs in a world of its own and changes nothing in the page but how far it
+is scrolled. The lines and notes are [drawn by the app](../platforms/darwin/Sources/macOS/YondaViewerKit/Calls/Marking.swift)
+over the page, and leave it the pointer. A selector means the first element that can be seen: a
+page may have one for narrow windows and one for wide. A place that was in none of the pages is
+said to be missing, to the person and in the answer; one that was there and went is not. What is
+said to several places is [one answer](../platforms/darwin/Sources/macOS/YondaViewerKit/Calls/Walk.swift),
+with a place passed over marked as such. Where there is an option or a version to pick, or
+something to do, the places are only shown and the call is answered as a whole. All versions of a
+page [run at once](../platforms/darwin/Sources/macOS/YondaViewerKit/Calls/CallPages.swift), and
+the one turned to is scrolled as far as the one before it.
 
 The person may be at another machine. While it is connected, the `yonda host watch` that
 tells it of the ports here tells it of the calls too: those that wait, the latest about

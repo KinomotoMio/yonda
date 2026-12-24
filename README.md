@@ -223,11 +223,14 @@ You get a notification with the agent's question, and can answer in it: pick one
 answers offered, write your own, or say that it is done. **Not Now** keeps the call and
 reminds you later. A click opens a small window with the background.
 
-A call can also bring a running page, places in it to look at, or versions to compare. The app
-shows the page with the question so far; the rest is in the command. Use the page, click
-**Point** to pick the part you mean, and answer. The agent receives your words, a selector
-for what you pointed at, and a picture. When it asks about the page again, the question
-changes in the same window.
+A call can also bring a running page. Use the page, click **Point** to pick the part you mean,
+and answer. The agent receives your words, a selector for what you pointed at, and a picture.
+When it asks about the page again, the question changes in the same window.
+
+The agent can point too. The page then scrolls to what it means, with a line around it and what
+the agent says beside it. Of several places you go from one to the next and answer each; the
+agent gets one answer, when you send it. Versions of a page open together: switch between them
+where you are in the page, and choose one. If a call names an app, a button opens its window.
 
 - The agent needs `yonda` on its `PATH`. See [Terminal workflows](#terminal-workflows).
 - If no call reaches you, tell the agent to run `yonda doctor`.
