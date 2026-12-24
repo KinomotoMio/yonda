@@ -16,6 +16,8 @@ struct FakeProvider {
     rates: Mutex<Vec<(u32, u32)>>,
     /// How often something was put there, and what is there.
     clipboard: Mutex<(u64, Clipboard)>,
+    /// How long starting a capture takes.
+    starting_takes: Mutex<Duration>,
 }
 
 fn holding(text: &str) -> Clipboard {
@@ -71,6 +73,8 @@ impl WindowProvider for FakeProvider {
             return Err(format!("no window {window}"));
         }
         self.log.lock().unwrap().push(format!("start window {window}"));
+        let starting_takes = *self.starting_takes.lock().unwrap();
+        std::thread::sleep(starting_takes);
         self.sinks.lock().unwrap().insert(capture, sink);
         Ok(Picture {
             width: 1600,
@@ -1150,4 +1154,106 @@ fn a_connection_lost_during_a_drag_lets_go_of_the_button_where_it_was() {
         since_input(&provider)[2..],
         ["input PointerUp { x: 0.5, y: 0.75, button: 0 }", "stop"]
     );
+}
+
+fn stops(provider: &FakeProvider) -> usize {
+    provider.log().iter().filter(|line| *line == "stop").count()
+}
+
+/// Longer than three beats of the pulse.
+const THREE_PULSES: Duration = Duration::from_millis(900);
+
+/// A client whose `on_streaming` is kept, in order.
+fn telling() -> (Client, Arc<Mutex<Vec<bool>>>) {
+    let told = Arc::new(Mutex::new(Vec::new()));
+    let tells = Arc::clone(&told);
+    let client = Client::served_with(Serving {
+        on_streaming: Some(Arc::new(move |is_streaming| tells.lock().unwrap().push(is_streaming))),
+        ..Serving::default()
+    });
+    (client, told)
+}
+
+#[test]
+fn a_window_closed_by_the_client_is_stopped_once() {
+    let (mut client, told) = telling();
+    client.open(1);
+    client.send(ClientMessage::Close);
+    assert!(matches!(client.control(), ServerMessage::Closed { .. }));
+    assert_eq!(stops(&client.provider), 1);
+    std::thread::sleep(THREE_PULSES);
+    assert_eq!(stops(&client.provider), 1);
+    assert_eq!(*told.lock().unwrap(), [true, false]);
+}
+
+#[test]
+fn a_window_that_goes_away_is_let_go_of_too() {
+    let (mut client, told) = telling();
+    let (_, sink) = client.open(1);
+    client.send(key(0xE3, true));
+    client.send(ClientMessage::List);
+    assert!(matches!(client.control(), ServerMessage::Windows { .. }));
+    sink.ended("the window was closed".into());
+    assert!(matches!(client.control(), ServerMessage::Closed { .. }));
+    eventually("the capture is kept", || stops(&client.provider) == 1);
+    eventually("it is still said to stream", || *told.lock().unwrap() == [true, false]);
+    let log = client.provider.log();
+    assert_eq!(
+        log[log.len() - 2..],
+        ["input Key { usage: 227, down: false, modifiers: 0 }", "stop"]
+    );
+    std::thread::sleep(THREE_PULSES);
+    assert_eq!(stops(&client.provider), 1);
+}
+
+#[test]
+fn opening_a_window_after_one_went_away_stops_only_the_old_one() {
+    let mut client = Client::connect();
+    let (_, sink) = client.open(1);
+    sink.ended("the window was closed".into());
+    assert!(matches!(client.control(), ServerMessage::Closed { .. }));
+    let (_, sink) = client.open(2);
+    std::thread::sleep(THREE_PULSES);
+    assert_eq!(stops(&client.provider), 1);
+    sink.frame(frame(true, 1));
+    assert_eq!(client.video().timestamp_us, 1, "and the new one goes on");
+}
+
+#[test]
+fn a_window_that_takes_long_to_open_is_waited_for_by_nobody_else() {
+    let provider = Arc::new(FakeProvider::default());
+    *provider.starting_takes.lock().unwrap() = Duration::from_secs(1);
+    // Asked of the session itself: with a window opening, the pulse has nothing else to do.
+    let (sender, _outgoing) = channel();
+    let session = Session {
+        provider: Arc::clone(&provider) as Arc<dyn WindowProvider>,
+        outbox: Arc::new(Outbox {
+            queue: Mutex::new(Some(sender)),
+            queued_frames: Arc::default(),
+            direct: Mutex::new(None),
+        }),
+        current: Arc::default(),
+        current_sink: Mutex::new(None),
+        turn: Mutex::new(()),
+        pacing: Chosen::new(None),
+        offers: None,
+        records: Arc::default(),
+        on_streaming: None,
+        copying: Arc::default(),
+        held: Mutex::default(),
+    };
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            session.handle(ClientMessage::Open {
+                window: 1,
+                options: CaptureOptions::default(),
+            });
+        });
+        eventually("it does not start", || !provider.log().is_empty());
+        let asked = Instant::now();
+        session.stop_ended();
+        assert!(asked.elapsed() < Duration::from_millis(500));
+    });
+    assert!(session.sink().is_some());
+    assert_eq!(stops(&provider), 0);
 }

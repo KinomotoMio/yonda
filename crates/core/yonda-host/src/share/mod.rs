@@ -67,6 +67,7 @@ pub trait WindowProvider: Send + Sync {
         options: CaptureOptions,
         sink: Arc<dyn FrameSink>,
     ) -> Result<Picture, String>;
+    /// Also called for a capture that ended by itself, for what is still kept for it.
     fn stop(&self, capture: u64);
     fn input(&self, capture: u64, event: InputEvent) -> Result<(), String>;
     /// Make the next frame one a decoder can start from.
@@ -617,12 +618,28 @@ impl Session {
         }
     }
 
+    /// The one way a capture ends, with `turn` held: also one that ended by itself, which
+    /// is not the current one any more but which the provider still keeps. Taking the sink
+    /// out is what makes it happen once. Returns whether a window was open until now.
     fn stop_current(&self) -> bool {
-        let capture = self.current.swap(0, Ordering::SeqCst);
-        if capture != 0 {
-            self.let_go(capture);
+        let was_open = self.current.swap(0, Ordering::SeqCst) != 0;
+        let sink = self.current_sink.lock().unwrap().take();
+        if let Some(sink) = sink {
+            self.let_go(sink.capture);
         }
-        capture != 0
+        was_open
+    }
+
+    /// Lets go of a capture that ended by itself. Not done where that is heard of, which is
+    /// on the provider's own thread: stopping may wait for that thread. Nor does it wait for
+    /// its turn, which opening a window can take for seconds; it is called again soon.
+    fn stop_ended(&self) {
+        let Ok(_turn) = self.turn.try_lock() else { return };
+        let current = self.current.load(Ordering::SeqCst);
+        let has_ended = |sink: &Arc<CaptureSink>| sink.capture != current;
+        if self.current_sink.lock().unwrap().as_ref().is_some_and(has_ended) {
+            self.stop_current();
+        }
     }
 
     /// The client is done with a capture: what it held down there comes up, while the
@@ -1026,6 +1043,7 @@ pub fn serve(
             let mut written: (usize, Option<u64>) = (0, None);
             while !finished.load(Ordering::SeqCst) {
                 std::thread::park_timeout(Duration::from_millis(250));
+                session.stop_ended();
                 let Some(sink) = session.sink() else { continue };
                 session.follow_choice(&sink);
                 let stopped = sink.settle(|_, _| None);
@@ -1135,7 +1153,11 @@ pub fn serve(
         }
     }
 
-    session.stop_current();
+    {
+        // The direct connection may still be handing over something the client said.
+        let _turn = session.turn.lock().unwrap();
+        session.stop_current();
+    }
     finished.store(true, Ordering::SeqCst);
     pulse.thread().unpark();
     let _ = pulse.join();
@@ -1148,7 +1170,6 @@ pub fn serve(
     if let Some(direct) = direct {
         let _ = direct.join();
     }
-    session.current_sink.lock().unwrap().take();
     outbox.close();
     let _ = writing.join();
 }

@@ -371,9 +371,9 @@ When a new thing is added, its row is decided first: what it needs from a connec
 6. The reports go to the pacer. When it wants another rate, the session tells the provider
    (`set_rate`) and the client (`Stats`).
 7. What you do to the picture goes the other way as `Input`, over the shortcut when there
-   is one, and the provider carries it out. When the window is closed or the connection
-   lost, the session has the keys and buttons still held down come up before it stops the
-   capture.
+   is one, and the provider carries it out. When the window is closed, here or
+   on the host, or the connection is lost, the session has the keys and buttons still held
+   down come up and then stops the capture.
 
 The core coordinates negotiation, pacing and repair. Adapters establish
 connections and handle capture, playback and input on each platform.
