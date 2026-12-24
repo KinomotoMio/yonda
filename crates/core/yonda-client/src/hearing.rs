@@ -10,7 +10,8 @@ pub(crate) struct Hearing {
     /// belong to what may be asked for next, which is numbered afresh.
     is_over: bool,
     playout: Playout,
-    /// There was nothing to play when last asked, and nothing has come since.
+    /// The app has nothing to play, or was not told yet that it has: it asks only from being
+    /// told until there has been nothing for a while, or it stops of its own accord.
     is_quiet: bool,
 }
 
@@ -30,6 +31,7 @@ impl Hearing {
     pub(crate) fn follow(&mut self, stream: Option<u8>) {
         self.stream = stream;
         self.is_over = false;
+        self.is_quiet = true;
         self.playout.forget();
     }
 
@@ -40,6 +42,8 @@ impl Hearing {
             return false;
         }
         self.is_over = !comes;
+        // Whoever had it stopped has stopped asking too, in the middle of what was playing.
+        self.is_quiet = true;
         if !comes {
             self.playout.forget();
         }
@@ -95,6 +99,25 @@ mod tests {
         assert_eq!(played(hearing.next(40_000)), Some(1));
         while hearing.next(60_000) != Turn::Rest {}
         assert!(hearing.arrived(3, packet(9), 180_000));
+    }
+
+    /// The app stops playing, and asking, as soon as the person wants no sound.
+    #[test]
+    fn it_is_said_again_after_it_was_stopped_in_the_middle_of_playing() {
+        let mut hearing = Hearing::default();
+        hearing.follow(Some(3));
+        assert!(hearing.arrived(3, packet(0), 0));
+        assert_eq!(played(hearing.next(10_000)), Some(0));
+        assert!(!hearing.arrived(3, packet(1), 20_000));
+        hearing.told(3, false);
+        assert!(!hearing.arrived(3, packet(2), 40_000), "still on its way");
+        hearing.told(3, true);
+        assert!(hearing.arrived(3, packet(0), 1_000_000));
+        assert!(!hearing.arrived(3, packet(1), 1_020_000));
+
+        // Another window, while nobody asks.
+        hearing.follow(Some(4));
+        assert!(hearing.arrived(4, packet(0), 2_000_000));
     }
 
     #[test]
