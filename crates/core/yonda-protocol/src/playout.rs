@@ -11,6 +11,9 @@ use crate::sound::{PACKET_US, SoundPacket};
 
 /// Packets whose lateness is remembered: ten seconds of them, where each comes once.
 const REMEMBERED: usize = 500;
+/// And for how long, which matters after a silence, when none come: two clocks come 6 ms apart
+/// in it at most, and after hours by more than anything is waited for.
+const REMEMBERED_US: u64 = 60_000_000;
 /// Lateness beyond this is a hold-up, which is not waited for.
 const MOST_LATE_US: i64 = 100_000;
 /// Waited for beyond the latest there was.
@@ -41,8 +44,9 @@ pub enum Turn {
 #[derive(Default)]
 pub struct Playout {
     held: BTreeMap<u32, Vec<u8>>,
-    /// How much later than their number says packets came lately, from an unknown start.
-    lateness_us: VecDeque<i64>,
+    /// When packets came lately, and how much later that is than their number says, from an
+    /// unknown start.
+    lateness_us: VecDeque<(u64, i64)>,
     /// The highest number that came, and the last one that was played or passed over.
     newest: Option<u32>,
     last: Option<u32>,
@@ -67,8 +71,13 @@ impl Playout {
         self.newest = self.newest.max(Some(number));
         // One that came before counts too: where each is sent twice, the second is what is
         // played when the first is lost, and has to be waited for.
-        self.lateness_us.push_back(now_us as i64 - place_us(number));
-        if self.lateness_us.len() > REMEMBERED {
+        self.lateness_us.push_back((now_us, now_us as i64 - place_us(number)));
+        while self.lateness_us.len() > REMEMBERED
+            || self
+                .lateness_us
+                .front()
+                .is_some_and(|(at, _)| now_us.saturating_sub(*at) > REMEMBERED_US)
+        {
             self.lateness_us.pop_front();
         }
         if self.last.is_some_and(|last| number <= last) {
@@ -127,8 +136,9 @@ impl Playout {
     /// When a packet with the number 0 would have been due: as much after the quickest came
     /// as the latest of the others took longer.
     fn due_us(&self) -> i64 {
-        let base = self.lateness_us.iter().copied().min().unwrap_or(0);
-        let above = self.lateness_us.iter().map(|late| late - base);
+        let lateness = self.lateness_us.iter().map(|(_, late)| *late);
+        let base = lateness.clone().min().unwrap_or(0);
+        let above = lateness.map(|late| late - base);
         let target = above.filter(|late| *late <= MOST_LATE_US).max().unwrap_or(0) + MARGIN_US;
         base + target
     }
@@ -315,6 +325,48 @@ mod tests {
         assert!(heard.last < 80.0, "{}", heard.last);
         let passed_over = heard.numbers.windows(2).map(|pair| pair[1] - pair[0] - 1).max();
         assert!((60..80).contains(&passed_over.unwrap()), "{passed_over:?}");
+    }
+
+    /// Hours in which nothing sounds and nothing is sent, while the clocks come apart.
+    #[test]
+    fn after_a_long_silence_it_is_played_as_at_the_beginning() {
+        for (silence_s, apart_us) in [(30, 0), (8 * 3600, 144_000), (8 * 3600, -144_000)] {
+            let mut chance = Chance(88_172_645_463_325_252);
+            let mut playout = Playout::default();
+            for (first, start_us) in [(0, 1_000_000), (silence_s * 50, 1_000_000 + apart_us)] {
+                let mut coming: Vec<(i64, u32)> = (first..first + 1000)
+                    .map(|number| {
+                        let jitter_us = -3000.0 * (1.0 - chance.next()).ln();
+                        (start_us + place_us(number) + jitter_us as i64, number)
+                    })
+                    .collect();
+                coming.sort();
+                let mut now_us = coming[0].0;
+                let mut coming = coming.into_iter().peekable();
+                let (mut played, mut concealed) = (0, 0);
+                while coming.peek().is_some() {
+                    while let Some((at, number)) = coming.next_if(|(at, _)| *at <= now_us) {
+                        playout.arrived(packet(number), at as u64);
+                    }
+                    now_us += match playout.next(now_us as u64) {
+                        Turn::Packet { speed, .. } => {
+                            played += 1;
+                            (PACKET_US as f64 / speed) as i64
+                        }
+                        Turn::Conceal => {
+                            concealed += 1;
+                            PACKET_US as i64
+                        }
+                        Turn::Rest => 5000,
+                    };
+                }
+                let what = format!("{silence_s} s, {apart_us} us, from {first}: {played}, {concealed}");
+                assert!(concealed <= 3 && played >= 990, "{what}");
+                while playout.next(now_us as u64) != Turn::Rest {
+                    now_us += PACKET_US as i64;
+                }
+            }
+        }
     }
 
     #[test]
