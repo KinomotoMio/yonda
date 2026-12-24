@@ -239,6 +239,61 @@ import YondaSupport
         close(first)
     }
 
+    /// With a real page in a real window: what was written in it, how far it was scrolled, and that
+    /// it was loaded once.
+    @Test func aPageGoesOnThroughAnInterruption() async throws {
+        let (one, observer, servers, pages) = try await twoServers()
+        let (session, shown, key) = (one.session, one.shown, PageKey(servers[0], on: "studio"))
+        defer { withExtendedLifetime(pages) { session.disconnect() } }
+        let (outage, page) = (session.servers.outage, shown.pages.page(of: key))
+        outage.patience = 0.2
+        #expect(!shown.pages.has(key))
+        session.show(server: 5173)
+        let window = window(ViewerView(session: session, shown: shown) { EmptyView() })
+        try await until { page.view.window === window && page.arrivals == 1 }
+        #expect(shown.pages.has(key) && !shown.pages.has(PageKey(servers[1], on: "studio")))
+        func ask(_ script: String) async throws -> String? { try await page.view.web.evaluateJavaScript(script) as? String }
+        _ = try await ask("document.body.style.height = '5000px'; scrollTo(0, 700); window.words = 'half a form'; ''")
+
+        observer.interrupted()
+        try await until { outage.isMissed }
+        #expect(shown.front == key && page.view.isInFront)
+        // The person follows a link of the page, which leads nowhere now.
+        page.view.web.load(URLRequest(url: URL(string: "http://127.0.0.1:1/")!))
+        try await until { page.problem != nil }
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(page.view.isInFront, "the page is there all the same")
+
+        observer.connected(hostname: "studio")
+        observer.serving(servers: servers)
+        try await until { !outage.isOn && page.problem == nil }
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(shown.pages.page(of: key) === page && page.arrivals == 1 && page.view.isInFront)
+        #expect(try await ask("words + ' ' + scrollY") == "half a form 700")
+
+        // It is found at another port here now.
+        let other = try await FileServer()
+        var moved = servers
+        moved[0].localPort = try #require(other.address.port.map(UInt16.init))
+        observer.interrupted()
+        try await until { outage.isOn }
+        observer.connected(hostname: "studio")
+        observer.serving(servers: moved)
+        try await until { page.arrivals == 2 }
+        #expect(page.view.web.url?.port == other.address.port)
+
+        // And its server is gone when the Mac is back.
+        observer.interrupted()
+        try await until { outage.isOn }
+        #expect(page.view.isInFront)
+        observer.connected(hostname: "studio")
+        observer.serving(servers: [servers[1]])
+        try await until { !page.view.isInFront }
+        #expect(shown.server(of: key) == nil && shown.front == key)
+        close(window)
+        withExtendedLifetime(other) {}
+    }
+
     /// What was in a window that is closed is not gone yet, and hears that the page is wanted.
     @Test func aWindowThatWasClosedDoesNotTakeThePageFromTheNext() async throws {
         let (one, _, servers, pages) = try await twoServers()

@@ -112,6 +112,9 @@
 "The Page Did Not Open" = "页面没有打开";
 "Try Again" = "再试一次";
 "This Page Has Stopped" = "这个页面停了";
+"Not connected to %@. The page is as you left it." = "与 %@ 断开了，页面停在你离开时的样子。";
+"%@ cannot be reached right now." = "现在连不上 %@。";
+"The page appears here as soon as the connection is back." = "重新连上后，页面会出现在这里。";
 "Nothing is served on port %@ any more. It appears here as soon as it is back." = "%@ 端口上已经没有服务了。它一恢复，就会出现在这里。";
 "Nothing is served on port %@ of %@ any more. It appears here as soon as it is back." = "%2$@ 的 %1$@ 端口上已经没有服务了。它一恢复，就会出现在这里。";
 "%@ of %@" = "%2$@ 的 %1$@";

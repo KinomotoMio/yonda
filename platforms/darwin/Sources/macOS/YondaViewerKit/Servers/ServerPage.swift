@@ -17,7 +17,7 @@ struct ServerPage: View {
     private var managing: Deeds { shown.managing(key) }
 
     var body: some View {
-        PageArea(page: page, title: shown.title(of: key), subtitle: shown.subtitle(of: key), address: server?.address, absence: absence, notes: notes) {
+        PageArea(page: page, title: shown.title(of: key), subtitle: shown.subtitle(of: key), address: server?.address, absence: absence, away: away, notes: notes) {
             if let leave {
                 Button("All That Is Running", systemImage: "chevron.backward", action: leave)
                     .labelStyle(.iconOnly)
@@ -42,6 +42,9 @@ struct ServerPage: View {
                     await page.measure()
                 }
             }
+            .onChange(of: away == nil) { _, isBack in
+                if isBack, !isStopping, let address = server?.address { page.reached(address) }
+            }
             .task {
                 // The other Mac tells of its own.
                 if key.host == nil { await shown.here.watch(every: .seconds(2)) }
@@ -54,6 +57,13 @@ struct ServerPage: View {
     }
 
     private var isStopping: Bool { server.map(managing.isStopping) ?? false }
+
+    private var away: Away? {
+        guard key.host != nil, key.host == shown.there else { return nil }
+        let outage = shown.session.servers.outage
+        guard outage.isOn else { return nil }
+        return Away(words: outage.isMissed ? "Not connected to \(shown.hostLabel(of: key)). The page is as you left it." : nil)
+    }
 
     private var absence: PageAbsence? {
         if isStopping {
@@ -68,6 +78,9 @@ struct ServerPage: View {
             return .init(
                 title: "This Page Has Stopped", symbol: "moon.zzz",
                 reason: "Nothing is served on port \(String(key.port)) of \(shown.hostLabel(of: key)) any more. It appears here as soon as it is back.")
+        }
+        if let away, away.words != nil || page.problem != nil, !page.hasPage, !page.isFile {
+            return .unreached(shown.hostLabel(of: key))
         }
         if server?.address == nil {
             return .init(

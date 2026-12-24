@@ -129,6 +129,12 @@ class LivePage: NSObject {
         if site != url || problem != nil { open(url) }
     }
 
+    /// The Mac it is of was out of reach, and is there again. What was here goes on as it is, also
+    /// if the person or the page has tried to go somewhere meanwhile.
+    func reached(_ url: URL) {
+        if site == url, hasPage { problem = nil } else { show(url) }
+    }
+
     /// What served it is gone. When it is back, it may be with something else.
     func left() { site = nil }
 

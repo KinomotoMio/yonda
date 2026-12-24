@@ -10,6 +10,8 @@ struct PageArea<Back: View, Actions: View>: View {
     var subtitle = ""
     let address: URL?
     var absence: PageAbsence?
+    /// The Mac it runs on, while that cannot be reached.
+    var away: Away?
     /// How much of the bottom the page has to keep clear.
     var coveredBelow: CGFloat = 0
     /// What else is to be said over the page. In one column with what the page has saved, so
@@ -20,7 +22,9 @@ struct PageArea<Back: View, Actions: View>: View {
 
     @Environment(\.colorScheme) private var systemScheme
 
-    private var isAbsent: Bool { absence != nil || page.problem != nil || page.isFile }
+    /// What was asked for in the meantime did not come. The page is there all the same.
+    private var problem: String? { away != nil && page.hasPage ? nil : page.problem }
+    private var isAbsent: Bool { absence != nil || problem != nil || page.isFile }
 
     var body: some View {
         ZStack {
@@ -39,7 +43,7 @@ struct PageArea<Back: View, Actions: View>: View {
                 } description: {
                     Text(absence.reason)
                 }
-            } else if let problem = page.problem {
+            } else if let problem {
                 ContentUnavailableView {
                     Label("The Page Did Not Open", systemImage: "exclamationmark.triangle")
                 } description: {
@@ -62,6 +66,9 @@ struct PageArea<Back: View, Actions: View>: View {
         .onChange(of: isAbsent) { if isAbsent { page.stopRecording() } }
         .overlay(alignment: .top) {
             VStack(spacing: 8) {
+                if let words = away?.words, absence == nil {
+                    StillTrying(words: Text(words)).frame(maxWidth: 560).transition(.opacity)
+                }
                 notes
                 DownloadNote(downloads: page.downloads)
             }
@@ -69,6 +76,7 @@ struct PageArea<Back: View, Actions: View>: View {
             .animation(.snappy, value: notes?.session.first.bringing)
             .animation(.snappy, value: notes?.session.problem)
             .animation(.snappy, value: notes?.said)
+            .animation(.smooth(duration: 0.35), value: away?.words)
             .padding(.top, 2 * PageBar<Back, Actions>.margin + PageBar<Back, Actions>.height)
             .environment(\.colorScheme, isAbsent ? systemScheme : page.isDarkAbove.map { $0 ? .dark : .light } ?? systemScheme)
         }
@@ -77,10 +85,16 @@ struct PageArea<Back: View, Actions: View>: View {
             PageBar(title: title, subtitle: subtitle, page: page, stays: isAbsent) {
                 back
             } actions: {
-                BarGroup { PageButtons(page: page, address: address) }
+                BarGroup { PageButtons(page: page, address: address, isReached: away?.words == nil) }
                 actions
             })
     }
+}
+
+/// A page whose Mac cannot be reached now.
+struct Away: Equatable {
+    /// Nil at first: it may be over in a moment.
+    var words: LocalizedStringKey?
 }
 
 /// What stands in for a page that is not there.
@@ -89,6 +103,13 @@ struct PageAbsence: Equatable {
     /// Nil while something goes on that will be over soon.
     let symbol: String?
     let reason: LocalizedStringKey
+
+    /// There was nothing to be seen of it yet when its Mac went out of reach.
+    static func unreached(_ host: String) -> PageAbsence {
+        PageAbsence(
+            title: "\(host) cannot be reached right now.", symbol: "network.slash",
+            reason: "The page appears here as soon as the connection is back.")
+    }
 }
 
 private struct WebArea: NSViewRepresentable {
@@ -144,19 +165,21 @@ private struct WebArea: NSViewRepresentable {
 private struct PageButtons: View {
     let page: LivePage
     let address: URL?
+    let isReached: Bool
     @Environment(\.openURL) private var openURL
 
     var body: some View {
         Button("Reload", systemImage: "arrow.clockwise", action: page.reload)
             .labelStyle(.iconOnly)
             .keyboardShortcut("r")
+            .disabled(!isReached)
             .help("Load the page again")
         Button("Open in Browser", systemImage: "safari") {
             if let address = page.view.web.url ?? address { openURL(address) }
         }
         .labelStyle(.iconOnly)
         .keyboardShortcut("o")
-        .disabled(address == nil)
+        .disabled(address == nil || !isReached)
         .help("Open the page in your browser, where you are signed in")
     }
 }
