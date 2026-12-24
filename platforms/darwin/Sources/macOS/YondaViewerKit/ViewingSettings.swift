@@ -13,7 +13,7 @@ public struct ViewingSettings: View {
             Section {
                 PicturePickers()
             } footer: {
-                Text("Yonda finds what the connection carries and keeps the picture prompt: when it has to, it gives up frames beyond thirty, then sharpness, then more frames, and takes them back when it can. A bitrate you choose is held to whatever the connection does, and one that cannot carry it stops and starts.")
+                Text("Automatic fits the connection. Change it only to compare.")
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             Section {
