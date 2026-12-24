@@ -418,7 +418,7 @@ nothing leads from one to the other any more, as with workers whose master was k
 [Before anything is touched](../crates/core/yonda-host/src/ports/stopping.rs) it has to be the
 process that was seen, by its number and the time it was started; one that the mirroring policy
 offers for what it is, and not only because a call names its page; not one the command itself
-runs in; and not one with an agent at work inside, such as a terminal in the browser. What came of
+runs in; not another user's, of whose processes it only knows that the port answers; and not one with an agent at work inside, such as a terminal in the browser. What came of
 it is then looked at for up to seven seconds in all. If the connection is lost meanwhile the host
 goes on, and the next list of ports tells.
 

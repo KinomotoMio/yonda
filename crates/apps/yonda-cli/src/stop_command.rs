@@ -74,8 +74,8 @@ fn sentence(stopped: &Stopped, forced: bool) -> String {
         Came::Other => format!("Something else is served on port {port} by now. Nothing was stopped."),
         Came::Gone => format!("Nothing is served on port {port}."),
         Came::Refused => format!(
-            "Yonda does not stop what listens on port {port}. It stops project servers, as `yonda host ports` \
-             shows them, and never the one this command runs in."
+            "Yonda does not stop what listens on port {port}. It stops this user's project servers, as \
+             `yonda host ports` shows them, and never the one this command runs in."
         ),
         Came::Agent => format!("An agent is at work inside the server on port {port}. It was left running."),
         Came::Unknown => {

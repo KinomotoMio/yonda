@@ -83,7 +83,12 @@ impl Stopping {
         };
         let holders: Vec<&Process> = all.iter().filter(|process| process.listens.contains(&port)).collect();
         if holders.is_empty() {
-            return untouched(Came::Gone);
+            // It may be another user's, who alone can end it.
+            return untouched(match (self.processes.is_served(port), seen) {
+                (false, _) => Came::Gone,
+                (true, None) => Came::Refused,
+                (true, Some(_)) => Came::Other,
+            });
         }
         // Two projects can have the same number, each at an address of its own.
         let server = holders.iter().find(|process| match seen {
@@ -319,6 +324,16 @@ mod tests {
         // Its number was given to another process since.
         assert_eq!(machine.stop(PORT, Some((11, 7)), false), came(Came::Other));
         assert_eq!(machine.stop(PORT, Some((10, 10_000)), false), came(Came::Other));
+        assert_eq!(machine.told(), [0; 0]);
+    }
+
+    #[test]
+    fn what_another_user_serves_is_not_said_to_be_gone() {
+        let machine = Shared::with(&chain());
+        machine.0.borrow_mut().of_others = vec![3000];
+        assert_eq!(machine.stop(3000, None, false).came, Came::Refused);
+        // It took the place of the one that was seen.
+        assert_eq!(machine.stop(3000, SEEN, true).came, Came::Other);
         assert_eq!(machine.told(), [0; 0]);
     }
 
