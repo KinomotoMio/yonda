@@ -128,8 +128,8 @@ several languages. On macOS the Rust and Swift adapters work together.
 | Part | Where | What it answers | Uses |
 |---|---|---|---|
 | Unix integration | `crates/adapters/yonda-unix` | `PortForwarder`, SSH setup, serving, settings and system values | OpenSSH, sockets, libc and the environment |
-| macOS port discovery | `crates/adapters/yonda-unix/src/ports_macos.rs` | `PortSource` | libproc |
-| macOS processes | `crates/adapters/yonda-unix/src/table_macos.rs` | `Processes` | libproc, `sysctl` and signals |
+| macOS port discovery | `crates/adapters/yonda-unix/src/ports_macos.rs`, with `listeners_macos.rs` | `PortSource` | the kernel's network statistics and libproc |
+| macOS processes | `crates/adapters/yonda-unix/src/table_macos.rs` | `Processes` | the same, `sysctl` and signals |
 | Direct connection | `crates/adapters/yonda-direct` | `Offers`, `Link`, `Shortcut` and `Connector` | QUIC over UDP |
 | Native window integration | `platforms/darwin/Sources/macOS/YondaHostKit`, `YondaViewerKit`, `YondaVideo` and `YondaAudio` | `WindowProvider` and `WindowObserver` through the FFI | ScreenCaptureKit, VideoToolbox, AudioToolbox, AVFAudio, CoreGraphics and AppKit |
 
@@ -488,6 +488,38 @@ and is sent nothing. A client of that version says nothing, and counts while the
 The window channel has the same rule for whether a window is looked at. There the sign is a
 message of its own (`here`), which version 0.2.0 skips like any it does not know. Anything else
 such a client says counts as well, so a person who is back after a silence counts at once.
+
+## Finding the servers
+
+`yonda host watch` looks every second at what listens on the Mac. It must not do that with
+libproc alone, as `lsof` does. To tell what a socket is, libproc takes hold of it in the process
+that has it open, and if that process closes it at the same moment, macOS ends the socket for
+everyone who has it. A program has a copy of every socket that is open where it was started until
+it runs, so any connection of any program could end, the one of `sshd` to the person included.
+
+So the [sockets are read](../crates/adapters/yonda-unix/src/listeners_macos.rs) from the kernel's
+network statistics, as `nettop` shows them, which know nothing of descriptors. (The table that
+`netstat` reads would do as well, but macOS 27.3 shows a program only its own sockets there.) They
+name the process that last used a socket, not all that have it open. For that, libproc is asked:
+
+- when a listening socket is first seen, the process that last used it, that one's parent, and its
+  children once they are a second old, and further from each that has the socket too. Its sockets
+  are looked at up to the one that is meant, beginning with the descriptor the others have;
+- a new child of such a process, once, when it is a second old;
+- a process again only if it has let go of the socket, or uses one that it did not have;
+- if whoever last used the socket is gone and nobody near is known to have it, every process of
+  this user, once.
+
+While nothing changes nothing is asked. What is left of the danger is that one of these single
+looks, of some microseconds, meets a process that closes a socket another goes on using, as a
+server does that starts a process for each connection. A command such as `yonda host ports` or
+`yonda host stop` remembers nothing from before, and asks anew about all that listens.
+
+The messages of the statistics are in no header of the SDK. Descriptions of the two lengths known,
+of macOS 26 and 27, are read. If they are refused or have another, every socket of every process
+is looked at each time, as before, but not of a process less than a second old, in which copies are
+usually found. A socket that `launchd` opened for a program, or another user's process for one of
+this user, may not be found before the program uses it, or not at all on macOS 27.
 
 ## Stopping a server
 

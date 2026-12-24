@@ -39,7 +39,7 @@ pub fn agents_below(pid: i32) -> Vec<String> {
     {
         // Nothing about ports is asked, so nobody's sockets are looked at: on macOS that can end
         // them while a program is being started.
-        let all = crate::table_macos::Table::default().all(&std::collections::BTreeMap::new());
+        let all = crate::table_macos::SystemProcesses::default().without_ports();
         yonda_host::ports::tree::agents_below(pid, &all, crate::processes_macos::parent)
     }
     #[cfg(not(target_os = "macos"))]

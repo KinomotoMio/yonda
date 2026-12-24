@@ -4,10 +4,10 @@ use std::os::fd::AsRawFd;
 
 /// Keeps `open` from every program that is started from now on. A program has a copy of all
 /// that is open here until it runs, `FD_CLOEXEC` or not. If anything on the machine lists the
-/// ports that programs listen on, as `yonda host watch` does every second, and looks at such a
-/// copy of a socket as it is closed, macOS ends what waits on that socket here, too: a read
-/// says "Bad file descriptor", though nobody closed it here. Done to a socket that listens, it
-/// also befalls every connection accepted from then on.
+/// ports that programs listen on, as `lsof` does, and `yonda host watch` of 0.2.0 every second,
+/// and looks at such a copy of a socket as it is closed, macOS ends what waits on that socket
+/// here, too: a read says "Bad file descriptor", though nobody closed it here. Done to a socket
+/// that listens, it also befalls every connection accepted from then on.
 ///
 /// It goes for this descriptor alone, and one cloned from it needs it for itself. To be done
 /// at once: a program started between the opening and this still has a copy.
