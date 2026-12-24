@@ -91,9 +91,9 @@ private final class SmallServer: Sendable {
     }
 
     @Test func aProjectIsNamedWithoutItsBranch() {
-        let there = DevServer(project: "shop · agent/new-sidebar", process: "node", port: 5174, localPort: 5174)
+        let there = DevServer(project: "shop · agent/new-sidebar", process: "node", port: 5174, localPort: 5174, pid: 1)
         #expect(there.name == "shop" && there.branch == "agent/new-sidebar")
-        let plain = DevServer(project: nil, process: "ruby", port: 4000, localPort: nil)
+        let plain = DevServer(project: nil, process: "ruby", port: 4000, localPort: nil, pid: 1)
         #expect(plain.name == "ruby" && plain.branch == nil && plain.address == nil)
     }
 

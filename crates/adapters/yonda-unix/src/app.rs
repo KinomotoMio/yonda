@@ -1,5 +1,5 @@
-//! The apps on this machine: getting Yonda's to run, so that a person hears about a call, and
-//! finding the one an agent runs in, so that they get there.
+//! The apps on this machine: getting Yonda's to run, so that a person hears about a call,
+//! finding the one an agent runs in, so that they get there, and the agents that run in one.
 
 use std::path::{Path, PathBuf};
 
@@ -29,6 +29,23 @@ pub fn around_this() -> Option<AgentApp> {
     #[cfg(not(target_os = "macos"))]
     {
         None
+    }
+}
+
+/// What people call the agents at work under an app, or any process of this machine, right now.
+/// It does not say in which window. What runs in a terminal multiplexer is under no terminal.
+pub fn agents_below(pid: i32) -> Vec<String> {
+    #[cfg(target_os = "macos")]
+    {
+        use yonda_host::ports::Processes;
+
+        let all = crate::table_macos::SystemProcesses::default().all();
+        yonda_host::ports::tree::agents_below(pid, &all, crate::processes_macos::parent)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = pid;
+        Vec::new()
     }
 }
 

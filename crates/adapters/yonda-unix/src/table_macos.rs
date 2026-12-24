@@ -231,6 +231,7 @@ mod tests {
     use yonda_protocol::stop::Came;
 
     use super::*;
+    use crate::soon;
 
     /// What the copies of this program below run.
     #[test]
@@ -243,6 +244,16 @@ mod tests {
             unsafe { libc::signal(libc::SIGTERM, libc::SIG_IGN) };
         }
         let _listener = TcpListener::bind(("127.0.0.1", port.parse().unwrap())).unwrap();
+        if std::env::var_os("YONDA_TEST_AGENT").is_some() {
+            // One that is an agent by its name, at a port that does not matter.
+            let agent = Command::new(std::env::current_exe().unwrap())
+                .arg0("claude")
+                .args(["--exact", "table_macos::tests::serves_if_told_to"])
+                .env_remove("YONDA_TEST_AGENT")
+                .env("YONDA_TEST_SERVES", "0")
+                .spawn();
+            agent.unwrap().wait().unwrap();
+        }
         // Should whoever started it be gone without ending it.
         std::thread::sleep(Duration::from_secs(60));
     }
@@ -407,6 +418,18 @@ mod tests {
         assert_eq!(SystemProcesses::default().end(&another, true), Ok(()));
         assert!(tree.server().is_some_and(|there| there.is(&server)));
         assert_eq!(tree.stop(&server, true), Came::Closed);
+    }
+
+    #[test]
+    fn a_server_with_an_agent_inside_is_left_running() {
+        let tree = Tree::grown("agent", r#""$@"; true"#, &[("YONDA_TEST_AGENT", "1")]);
+        let server = tree.server().unwrap();
+        assert!(soon(|| crate::app::agents_below(server.pid) == ["Claude Code"]));
+        assert_eq!(crate::app::agents_below(tree.group()), ["Claude Code"]);
+        for forced in [false, true] {
+            assert_eq!(tree.stop(&server, forced), Came::Agent);
+        }
+        assert!(tree.server().is_some_and(|there| there.is(&server)));
     }
 
     #[test]

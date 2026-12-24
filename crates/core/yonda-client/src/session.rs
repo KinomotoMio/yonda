@@ -115,6 +115,41 @@ pub struct DevServer {
     pub port: u16,
     /// The port that leads to it on this machine; none while there is no port to be had.
     pub local_port: Option<u16>,
+    pub pid: i32,
+    /// When its process was started, by which the host knows the one that was seen. Only there
+    /// if the host would stop it.
+    pub started: Option<u64>,
+    /// The agent that started it, as people call it.
+    pub agent: Option<String>,
+    /// The other ports of the same process, which close with this one.
+    pub along: Vec<u16>,
+    /// Where on the host it was started: what tells its pages from another project's at the same
+    /// port. To compare, not to show.
+    pub folder: Option<String>,
+}
+
+impl DevServer {
+    /// Each of the `ports` as a server, in the same order.
+    pub fn of(ports: &[ListeningPort], local_port: impl Fn(u16) -> Option<u16>) -> Vec<DevServer> {
+        let along = |port: &ListeningPort| {
+            let others = ports
+                .iter()
+                .filter(|other| other.pid == port.pid && other.port != port.port);
+            others.map(|other| other.port).collect()
+        };
+        let server = |port: &ListeningPort| DevServer {
+            project: port.project.clone(),
+            process: port.process.clone(),
+            port: port.port,
+            local_port: local_port(port.port),
+            pid: port.pid,
+            started: port.started,
+            agent: port.agent.clone(),
+            along: along(port),
+            folder: port.cwd.clone(),
+        };
+        ports.iter().map(server).collect()
+    }
 }
 
 /// The state of one connection's mirrored ports. Feed it what the host says; it drives the
@@ -204,16 +239,9 @@ impl<F: PortForwarder> MirrorSession<F> {
 
     /// By project, so that the servers of one are together, and those of none come last.
     fn servers(&self) -> Vec<DevServer> {
-        let mut servers: Vec<DevServer> = self
-            .latest
-            .iter()
-            .map(|port| DevServer {
-                project: port.project.clone(),
-                process: port.process.clone(),
-                port: port.port,
-                local_port: self.active.get(&port.port).map(|forward| forward.local_port),
-            })
-            .collect();
+        let mut servers = DevServer::of(&self.latest, |port| {
+            self.active.get(&port).map(|forward| forward.local_port)
+        });
         servers
             .sort_by(|a, b| (a.project.is_none(), &a.project, a.port).cmp(&(b.project.is_none(), &b.project, b.port)));
         servers
@@ -561,6 +589,40 @@ mod tests {
         let events = session.handle(&HostMessage::snapshot(vec![named(4000, Some("shop · two"))]));
         assert!(!events.iter().any(|event| matches!(event, MirrorEvent::Mirrored { .. })));
         assert_eq!(session.changed().unwrap()[0].project.as_deref(), Some("shop · two"));
+    }
+
+    #[test]
+    fn a_server_brings_what_it_takes_to_ask_for_its_end() {
+        let forwarder = FakeForwarder::default();
+        let mut session = MirrorSession::new(&forwarder, 0);
+        let of_vite = |number| ListeningPort {
+            pid: 7,
+            started: Some(5),
+            agent: Some("Codex".to_string()),
+            ..local(number)
+        };
+        session.handle(&snapshot(&[local(3000), of_vite(5173), of_vite(24678)]));
+        let servers = session.changed().unwrap();
+        // Of a host of version 0.2.0 all are like this one.
+        assert_eq!((servers[0].started, servers[0].agent.as_ref()), (None, None));
+        assert_eq!(servers[0].along, [0; 0]);
+        let vite = &servers[1];
+        assert_eq!(
+            (vite.pid, vite.started, vite.agent.as_deref()),
+            (7, Some(5), Some("Codex"))
+        );
+        assert_eq!(
+            (vite.along.as_slice(), vite.folder.as_deref()),
+            (&[24678][..], Some("/x/app"))
+        );
+
+        // Started again on the same port, it is another one to ask for.
+        let again = ListeningPort {
+            started: Some(9),
+            ..of_vite(5173)
+        };
+        assert_eq!(session.handle(&snapshot(&[again])).len(), 2, "two others closed");
+        assert_eq!(session.changed().unwrap()[0].started, Some(9));
     }
 
     #[test]

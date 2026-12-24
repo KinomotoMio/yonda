@@ -123,6 +123,12 @@ impl SystemSshMirror {
         self.ask(&format!("host later {number}{seconds}"), Vec::new())
     }
 
+    /// Has the host stop one of its servers, as [`stop_server`] does.
+    pub fn stop_server(&self, port: u16, seen: (i32, u64), forced: bool) -> Result<Stopped, String> {
+        let remote_yonda = self.options.remote_yonda.as_deref();
+        stop_server(&self.control, remote_yonda, port, Some(seen), forced)
+    }
+
     /// Has the host run a `yonda` command over the connection there is.
     fn ask(&self, arguments: &str, input: Vec<u8>) -> Result<(), String> {
         let command = host_command(self.options.remote_yonda.as_deref(), arguments);

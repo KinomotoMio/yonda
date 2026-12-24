@@ -7,6 +7,7 @@ pub use yonda_client::{DevServer, HostCall, VersionPlace};
 use yonda_host::calls::{CallState, Standing};
 use yonda_protocol::call::{Answer, Call};
 use yonda_protocol::notice::Notice;
+pub use yonda_protocol::stop::{Came, Stopped};
 
 use crate::YondaError;
 
@@ -16,6 +17,34 @@ pub struct DevServer {
     pub process: String,
     pub port: u16,
     pub local_port: Option<u16>,
+    pub pid: i32,
+    #[uniffi(default = None)]
+    pub started: Option<u64>,
+    #[uniffi(default = None)]
+    pub agent: Option<String>,
+    #[uniffi(default = [])]
+    pub along: Vec<u16>,
+    #[uniffi(default = None)]
+    pub folder: Option<String>,
+}
+
+#[uniffi::remote(Record)]
+pub struct Stopped {
+    pub port: u16,
+    pub came: Came,
+    pub also: Vec<u16>,
+}
+
+#[uniffi::remote(Enum)]
+pub enum Came {
+    Closed,
+    Again,
+    Still,
+    Other,
+    Gone,
+    Refused,
+    Agent,
+    Unknown,
 }
 
 #[uniffi::remote(Record)]
@@ -62,13 +91,36 @@ pub fn servers_here() -> Vec<DevServer> {
     let ports = yonda_unix::ports::watcher(false).map(|mut watcher| watcher.current_ports());
     #[cfg(not(unix))]
     let ports: Option<Vec<yonda_protocol::ListeningPort>> = None;
-    let here = |port: yonda_protocol::ListeningPort| DevServer {
-        project: port.project,
-        process: port.process,
-        port: port.port,
-        local_port: Some(port.port),
+    DevServer::of(&ports.unwrap_or_default(), Some)
+}
+
+/// Stops a server of this machine: the process `pid` that was started at `started`, seen on
+/// `port`. With `forced` it is ended at once, and what it has not saved is lost. Returns when it
+/// is known what came of it, which takes up to about seven seconds: not on a thread that draws.
+#[uniffi::export]
+pub fn stop_server_here(port: u16, pid: i32, started: u64, forced: bool) -> Result<Stopped, YondaError> {
+    #[cfg(unix)]
+    let stopped = yonda_unix::ports::stop(port, Some((pid, started)), forced);
+    #[cfg(not(unix))]
+    let stopped = {
+        let _ = (port, pid, started, forced);
+        None
     };
-    ports.unwrap_or_default().into_iter().map(here).collect()
+    stopped.ok_or_else(|| YondaError::new("stopping a server is not available on this platform yet"))
+}
+
+/// What people call the agents at work under the application `pid` of this machine right now,
+/// also those that are busy and left no notice. It does not say in which window. Looks at every
+/// process, so not on a thread that draws.
+#[uniffi::export]
+pub fn agents_below(pid: i32) -> Vec<String> {
+    #[cfg(unix)]
+    return yonda_unix::app::agents_below(pid);
+    #[cfg(not(unix))]
+    {
+        let _ = pid;
+        Vec::new()
+    }
 }
 
 #[derive(uniffi::Object)]
@@ -162,6 +214,24 @@ impl ServerMirror {
         #[cfg(not(unix))]
         {
             let _ = (number, seconds);
+            Err(YondaError::new("connecting is not available on this platform yet"))
+        }
+    }
+
+    /// Has the host stop one of its servers: the process `pid` that was started at `started`,
+    /// seen on its `port`. With `forced` it is ended at once, and what it has not saved is lost.
+    /// Returns when it is known what came of it, which takes up to about seven seconds: not on a
+    /// thread that draws. Fails if the host is too old or the connection is lost. The host then
+    /// goes on by itself, and the next list of servers tells.
+    pub fn stop_server(&self, port: u16, pid: i32, started: u64, forced: bool) -> Result<Stopped, YondaError> {
+        #[cfg(unix)]
+        {
+            let stopped = self.mirror.stop_server(port, (pid, started), forced);
+            stopped.map_err(YondaError::new)
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = (port, pid, started, forced);
             Err(YondaError::new("connecting is not available on this platform yet"))
         }
     }
