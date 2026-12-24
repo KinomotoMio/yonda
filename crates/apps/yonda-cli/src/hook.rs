@@ -24,7 +24,8 @@ yonda hook — for the hooks of a coding agent: Claude Code and Codex.
   When it is about to stop, it is reminded once that it can call you if there is something
   only you can settle. That is only if you are away: the screen is locked, nothing was touched
   for two minutes, or the agent was started over SSH. And only if no call from it or its
-  project is waiting for you, and you set none aside in the last hour.
+  project is waiting for you, and you set none aside in the last hour. An agent that runs by
+  itself, or that another one started, is not reminded.
   When it stops with a call of its own waiting, and nothing would wake it once you answer, the
   hook waits in its place, for as long as its timeout says, and hands it your answer. Until
   then the conversation shows as busy. Interrupt it to go on there instead. That is Codex;
@@ -320,8 +321,13 @@ fn may_call(directory: &str, session: Option<&str>) -> Option<Vec<ListeningPort>
     use std::time::UNIX_EPOCH;
 
     use yonda_host::away::may_be_called;
+    use yonda_host::notices::is_unattended;
     use yonda_unix::{calls, ports, presence};
 
+    // Whoever started it reads its last words, and would get those after the reminder.
+    if session.is_some_and(|session| is_unattended(|name| std::env::var(name).ok(), session)) {
+        return None;
+    }
     let presence = presence::here()?;
     // The rest takes a moment, and most of the time somebody is there.
     if !presence.is_away() {
