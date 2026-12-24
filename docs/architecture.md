@@ -244,6 +244,11 @@ a name of its own ([PageDownloads](../platforms/darwin/Sources/macOS/YondaViewer
 Only the page in front may do so. macOS's mark that a file came from elsewhere stays
 on it. A download goes on when its window is closed.
 
+A page runs on the client, so the microphone it asks for is the one the person speaks
+into. Only the page in front may ask, WebKit and macOS put the question, and
+`LivePage.stopRecording` ends it when the person leaves the page, turns to another
+version, answers the call or closes the window. The camera is refused.
+
 When a window channel ends, [the client](../crates/core/yonda-client/src/window.rs)
 sends the observer an optional `ConnectionFailure`. A local disconnect has
 no failure. A transport diagnosis takes precedence over an incomplete last

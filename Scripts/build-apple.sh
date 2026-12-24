@@ -118,6 +118,7 @@ bundle() {
   <key>LSMinimumSystemVersion</key><string>26.0</string>
   <key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
   <key>NSHighResolutionCapable</key><true/>
+  <key>NSMicrophoneUsageDescription</key><string>A page you opened in Yonda wants to use the microphone.</string>
 </dict>
 </plist>
 PLIST
@@ -129,7 +130,12 @@ PLIST
     --platform macosx --minimum-deployment-target "$MACOSX_DEPLOYMENT_TARGET" \
     --output-partial-info-plist "$PWD/$stage/icon.plist" --errors --output-format human-readable-text >/dev/null
   cp -R "$PACKAGE"/Localization/*.lproj "$app/Contents/Resources/"
-  sign "$app"
+  # Without its reason macOS ends an app that asks for the microphone, so a build that lost
+  # it fails here.
+  plutil -extract NSMicrophoneUsageDescription raw "$app/Contents/Info.plist" >/dev/null
+  plutil -extract NSMicrophoneUsageDescription raw "$app/Contents/Resources/zh-Hans.lproj/InfoPlist.strings" >/dev/null
+  # The hardened runtime, which only a notarized build has, wants to be told of it as well.
+  sign "$app" --entitlements "$PACKAGE/App.entitlements"
 }
 
 case "$mode" in
