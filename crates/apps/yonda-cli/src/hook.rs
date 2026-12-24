@@ -1,14 +1,24 @@
 //! `yonda hook`: what a coding agent's hooks run, so that it knows it can call the person and
-//! remembers to when they are not there. Claude Code and Codex hand a hook the same things on
-//! standard input and understand the same reply.
+//! remembers to when they are not there, and so that they hear when it stops or waits. Claude
+//! Code and Codex hand a hook the same things on standard input and understand the same reply.
 //!
-//! Whatever goes wrong here, the agent is let go on as if there were no hook.
+//! Whatever goes wrong here, the agent is let go on as if there were no hook. Where it asks the
+//! person something or waits for a permission, nothing is ever replied: that is theirs.
 
+mod news;
+
+use news::What;
 use serde_json::{Value, json};
 use yonda_protocol::ListeningPort;
 
 pub const HELP: &str = "\
 yonda hook — for the hooks of a coding agent: Claude Code and Codex.
+
+  It lets you know, when you are not looking, that an agent stopped and with which words, that
+  it asks you something with options, or that it waits for a permission. You answer where the
+  agent asked, as ever: the hook only tells, and never answers, allows or denies. Not told are
+  an agent that others still work for, one that another agent started, and one that has called
+  you.
 
   When a session starts, the agent is told in a few sentences that `yonda call` is there.
   When it is about to stop, it is reminded once that it can call you if there is something
@@ -19,7 +29,7 @@ yonda hook — for the hooks of a coding agent: Claude Code and Codex.
   hook waits in its place, for as long as its timeout says, and hands it your answer. Until
   then the conversation shows as busy. Interrupt it to go on there instead. That is Codex;
   Claude Code is woken by its own command.
-  Otherwise the hook says nothing.
+  Otherwise the hook says nothing to the agent.
 
 To set it up, add this to the hooks of the agent, keeping the ones there are. For Claude Code
 that is ~/.claude/settings.json, for Codex ~/.codex/hooks.json, or the same file in the
@@ -28,9 +38,18 @@ directory that CLAUDE_CONFIG_DIR or CODEX_HOME names. Codex then wants it truste
   {
     \"hooks\": {
       \"SessionStart\": [{ \"hooks\": [{ \"type\": \"command\", \"command\": \"yonda hook\", \"timeout\": 10 }] }],
-      \"Stop\": [{ \"hooks\": [{ \"type\": \"command\", \"command\": \"yonda hook\", \"timeout\": 86400 }] }]
+      \"Stop\": [{ \"hooks\": [{ \"type\": \"command\", \"command\": \"yonda hook\", \"timeout\": 86400 }] }],
+      \"PreToolUse\": [{ \"matcher\": \"AskUserQuestion\",
+        \"hooks\": [{ \"type\": \"command\", \"command\": \"yonda hook\", \"timeout\": 10 }] }],
+      \"PermissionRequest\": [{ \"hooks\": [{ \"type\": \"command\", \"command\": \"yonda hook\", \"timeout\": 10 }] }],
+      \"UserPromptSubmit\": [{ \"hooks\": [{ \"type\": \"command\", \"command\": \"yonda hook\", \"timeout\": 10 }] }]
     }
   }
+
+The first two are enough for calls and to hear that an agent stopped, and an earlier setup with
+only those goes on working. PreToolUse tells that Claude Code asks you something; Codex is not
+known to have that tool, so leave the entry out there. PermissionRequest tells that either
+waits for a permission. UserPromptSubmit takes a notice back once you go on in the conversation.
 
 The agent needs `yonda` on its PATH. `yonda doctor`, run by the agent, says whether it finds it.";
 
@@ -41,38 +60,86 @@ or feels. It can bring a page you serve, a choice, or versions to compare. While
 Being done is no reason to call: they are told that you stopped. You are reminded of this when you are about to stop and \
 they have left. `yonda call --help` says how.";
 
-/// What the hook replies to the event an agent handed it, if anything. `answer` is what the
-/// person said to a call made in the conversation it is given, and may take as long as they do
-/// if it is told to wait. `may_call` finds, for an agent working in a directory and in a
-/// conversation, whether it is to be reminded that it can call, and which pages it serves.
-fn reply(
+/// What an agent that is about to stop hears of the calls it made.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Heard {
+    /// There is none it stops for.
+    Nothing,
+    /// The person answered, and this is what to do next.
+    Answer(String),
+    /// The person knows of its stopping by a call: one waits, or it told them something, or the
+    /// hook waited for them in vain. A notice would be a second word about one thing.
+    Called,
+}
+
+/// What becomes of the notice of the conversation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Telling {
+    /// It stays, if there is one.
+    Leave,
+    /// It goes on, or the person hears of it in another way.
+    TakeBack,
+    /// It is to go on now, and to be told of this once it stops again.
+    Hold(What),
+    Post(What),
+}
+
+/// What the hook replies to the event an agent handed it, if anything, and what the person is
+/// told. `heard` finds what came of the calls made in the conversation it is given, and may
+/// take as long as the person does if it is told to wait. `may_call` finds, for an agent
+/// working in a directory and in a conversation, whether it is to be reminded that it can call,
+/// and which pages it serves.
+fn react(
     event: &Value,
-    answer: impl FnOnce(&str, bool) -> Option<String>,
+    heard: impl FnOnce(&str, bool) -> Heard,
     may_call: impl FnOnce(&str, Option<&str>) -> Option<Vec<ListeningPort>>,
-) -> Option<Value> {
+) -> (Option<Value>, Telling) {
     let text = |name: &str| event.get(name).and_then(Value::as_str);
-    let go_on = |reason: String| json!({ "decision": "block", "reason": reason });
-    match text("hook_event_name")? {
-        "SessionStart" => Some(json!({
-            "hookSpecificOutput": { "hookEventName": "SessionStart", "additionalContext": INTRODUCTION }
-        })),
-        "Stop" => {
+    let go_on = |reason: String| Some(json!({ "decision": "block", "reason": reason }));
+    match text("hook_event_name") {
+        Some("SessionStart") => {
+            let introduction = json!({
+                "hookSpecificOutput": { "hookEventName": "SessionStart", "additionalContext": INTRODUCTION }
+            });
+            (Some(introduction), Telling::TakeBack)
+        }
+        Some("Stop") => {
             // Not done: other agents of its own are still at it.
             if is_waiting_for_others(event) {
-                return None;
+                return (None, Telling::TakeBack);
             }
             // An agent that lists what it left running is woken when that ends.
             let is_woken = event.get("background_tasks").is_some();
-            if let Some(answer) = text("session_id").and_then(|session| answer(session, !is_woken)) {
-                return Some(go_on(answer));
+            match text("session_id").map_or(Heard::Nothing, |session| heard(session, !is_woken)) {
+                Heard::Answer(answer) => return (go_on(answer), Telling::TakeBack),
+                Heard::Called => return (None, Telling::TakeBack),
+                Heard::Nothing => {}
             }
             let is_told = event.get("stop_hook_active").and_then(Value::as_bool).unwrap_or(false);
-            if is_told {
-                return None;
+            let servers = match text("cwd") {
+                Some(directory) if !is_told => may_call(directory, text("session_id")),
+                _ => None,
+            };
+            let stopped = news::stopped(event);
+            match servers {
+                Some(servers) => (go_on(reminder(&servers, is_woken)), Telling::Hold(stopped)),
+                None => (None, Telling::Post(stopped)),
             }
-            may_call(text("cwd")?, text("session_id")).map(|servers| go_on(reminder(&servers, is_woken)))
         }
-        _ => None,
+        Some("PreToolUse" | "PermissionRequest") => match news::waits(event) {
+            Some(waits) => (None, Telling::Post(waits)),
+            None => (None, goes_on(event)),
+        },
+        Some("UserPromptSubmit" | "PostToolUse" | "SessionEnd") => (None, goes_on(event)),
+        _ => (None, Telling::Leave),
+    }
+}
+
+/// What an agent of its own does is not the conversation going on.
+fn goes_on(event: &Value) -> Telling {
+    match event.get("agent_id") {
+        Some(_) => Telling::Leave,
+        None => Telling::TakeBack,
     }
 }
 
@@ -124,19 +191,63 @@ pub fn run() {
     }
     let mut text = String::new();
     let _ = input.read_to_string(&mut text);
-    if let Some(reply) = serde_json::from_str(&text)
-        .ok()
-        .and_then(|event| reply(&event, answer, may_call))
-    {
+    let Ok(event) = serde_json::from_str::<Value>(&text) else {
+        return;
+    };
+    let (reply, telling) = react(&event, heard, may_call);
+    // The agent first: it waits for this, and the person does not.
+    if let Some(reply) = reply {
         crate::support::say(&reply.to_string());
     }
+    tell(&event, telling);
 }
 
-/// The person's answer to a call made in `session` that the agent has not heard of. If `waits`,
-/// a question they have not answered yet keeps the agent here until they have.
+/// Keeps what the person is to be told, for the app here and any machine that is connected.
 #[cfg(unix)]
-fn answer(session: &str, waits: bool) -> Option<String> {
-    use yonda_host::calls::{CallState, state, unheard};
+fn tell(event: &Value, telling: Telling) {
+    use yonda_host::notices::{News, is_unattended};
+    use yonda_unix::{app, notices, ports};
+
+    let variable = |name: &str| std::env::var(name).ok();
+    let Some(session) = event.get("session_id").and_then(Value::as_str) else {
+        return;
+    };
+    let kept = notices::here();
+    let is_held = matches!(telling, Telling::Hold(_));
+    let what = match telling {
+        Telling::Leave => return,
+        Telling::TakeBack => {
+            let _ = kept.take_back(session);
+            return;
+        }
+        Telling::Hold(what) | Telling::Post(what) => what,
+    };
+    if is_unattended(variable, session) {
+        return;
+    }
+    let news = News {
+        session: session.to_string(),
+        about: what.about,
+        words: what.words,
+        options: what.options,
+        project: event.get("cwd").and_then(Value::as_str).and_then(ports::known_as),
+        agent: news::agent(event, session, variable),
+        app: app::around_this(),
+    };
+    let now = std::time::UNIX_EPOCH.elapsed().unwrap_or_default();
+    // There is nobody here to tell why it could not be kept.
+    let _ = if is_held {
+        kept.hold(news, now)
+    } else {
+        kept.post(news, now)
+    };
+}
+
+/// What became of the calls made in `session` that the agent has not heard of. If `waits`, a
+/// question the person has not answered yet keeps the agent here until they have.
+#[cfg(unix)]
+fn heard(session: &str, waits: bool) -> Heard {
+    use yonda_host::calls::{CallState, has_just_told, state, unheard};
     use yonda_protocol::call::Verdict;
     use yonda_unix::{calls, system};
 
@@ -144,16 +255,22 @@ fn answer(session: &str, waits: bool) -> Option<String> {
 
     let agent = system::parent();
     let calls = calls::here();
-    let unheard = unheard(&calls.kept().ok()?, session);
+    let Ok(kept) = calls.kept() else {
+        return Heard::Nothing;
+    };
+    let unheard = unheard(&kept, session);
+    let now = std::time::UNIX_EPOCH.elapsed().map_or(0, |since| since.as_secs());
     let mut is_held = false;
-    let answer = 'heard: loop {
-        let mut is_open = false;
+    loop {
+        let mut open = Vec::new();
         for &number in &unheard {
             let Some(kept) = calls.one(number).ok().flatten() else {
                 continue;
             };
             let state = state(&kept);
-            is_open |= state == CallState::Waiting;
+            if state == CallState::Waiting {
+                open.push(number);
+            }
             if state == CallState::Answered {
                 let _ = calls.take(number);
             }
@@ -161,31 +278,39 @@ fn answer(session: &str, waits: bool) -> Option<String> {
             // Set aside, there is nothing to act on, and the agent may stop.
             let verdict = kept.answer.as_ref().map(|answer| answer.verdict);
             if verdict.is_some_and(|verdict| verdict != Verdict::SetAside) {
-                break 'heard Some(crate::call::brought(&kept));
+                if is_held {
+                    // What still waits may hold it once more.
+                    for &number in &unheard {
+                        let _ = calls.wait(number, false);
+                    }
+                }
+                return Heard::Answer(crate::call::brought(&kept));
             }
         }
-        if !is_open || !waits {
-            break None;
+        if open.is_empty() {
+            return if is_held || has_just_told(&kept, session, now) {
+                Heard::Called
+            } else {
+                Heard::Nothing
+            };
         }
         if !is_held {
-            // Whoever ends this hook meanwhile wants the agent to stop, and this is what is left
-            // to say so.
+            // An agent stops on account of a call once, and this is noted before it waits here:
+            // whoever ends this hook meanwhile wants it to stop, and nothing else is left to
+            // say so.
             is_held = true;
-            for &number in &unheard {
+            for &number in &open {
                 let _ = calls.wait(number, true);
             }
         }
+        if !waits {
+            return Heard::Called;
+        }
         std::thread::sleep(LOOK_EVERY);
         if system::parent() != agent {
-            return None;
-        }
-    };
-    if is_held {
-        for &number in &unheard {
-            let _ = calls.wait(number, false);
+            return Heard::Called;
         }
     }
-    answer
 }
 
 #[cfg(unix)]
@@ -227,9 +352,11 @@ fn pages(project: &str) -> Vec<ListeningPort> {
 
 // Calls are not available there yet, so there is nothing to bring or remind anybody of.
 #[cfg(not(unix))]
-fn answer(_: &str, _: bool) -> Option<String> {
-    None
+fn heard(_: &str, _: bool) -> Heard {
+    Heard::Nothing
 }
+#[cfg(not(unix))]
+fn tell(_: &Value, _: Telling) {}
 #[cfg(not(unix))]
 fn may_call(_: &str, _: Option<&str>) -> Option<Vec<ListeningPort>> {
     None
@@ -237,6 +364,8 @@ fn may_call(_: &str, _: Option<&str>) -> Option<Vec<ListeningPort>> {
 
 #[cfg(test)]
 mod tests {
+    use yonda_protocol::notice::NoticeAbout;
+
     use super::*;
 
     fn shop(_: &str, _: Option<&str>) -> Option<Vec<ListeningPort>> {
@@ -251,8 +380,20 @@ mod tests {
         }])
     }
 
-    fn nothing(_: &str, _: bool) -> Option<String> {
+    fn nothing(_: &str, _: bool) -> Heard {
+        Heard::Nothing
+    }
+
+    fn nobody_away(_: &str, _: Option<&str>) -> Option<Vec<ListeningPort>> {
         None
+    }
+
+    fn reply(
+        event: &Value,
+        heard: impl FnOnce(&str, bool) -> Heard,
+        may_call: impl FnOnce(&str, Option<&str>) -> Option<Vec<ListeningPort>>,
+    ) -> Option<Value> {
+        react(event, heard, may_call).0
     }
 
     fn stop(more: Value) -> Value {
@@ -311,7 +452,10 @@ mod tests {
     #[test]
     fn an_answer_is_brought_however_often_the_agent_was_told_before() {
         let brought = |more: Value| {
-            let said = |session: &str, waits: bool| (session == "a-1").then(|| format!("Said. {waits}"));
+            let said = |session: &str, waits: bool| {
+                assert_eq!(session, "a-1");
+                Heard::Answer(format!("Said. {waits}"))
+            };
             reply(&stop(more), said, |_, _| unreachable!()).unwrap()
         };
         let reply = brought(json!({ "stop_hook_active": true }));
@@ -346,6 +490,7 @@ mod tests {
         );
         assert!(reply(&json!({}), nothing, |_, _| unreachable!()).is_none());
         assert!(reply(&json!({ "hook_event_name": "Stop" }), nothing, |_, _| unreachable!()).is_none());
+        assert!(reply(&json!("strange"), nothing, |_, _| unreachable!()).is_none());
     }
 
     #[test]
@@ -359,5 +504,85 @@ mod tests {
             stop["timeout"].as_u64().unwrap() > 12 * 60 * 60,
             "long enough for a night"
         );
+        assert_eq!(hooks["hooks"]["PreToolUse"][0]["matcher"], "AskUserQuestion");
+        for event in ["PreToolUse", "PermissionRequest", "UserPromptSubmit"] {
+            assert_eq!(hooks["hooks"][event][0]["hooks"][0]["command"], "yonda hook", "{event}");
+        }
+    }
+
+    #[test]
+    fn a_stop_is_told_with_the_last_words_unless_the_person_hears_of_it_anyway() {
+        let last = |more: Value| {
+            let mut event = stop(json!({ "last_assistant_message": "It is fixed." }));
+            event.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            event
+        };
+        let stopped = What {
+            about: NoticeAbout::Stopped,
+            words: Some("It is fixed.".to_string()),
+            options: Vec::new(),
+        };
+        let telling = |event: &Value, heard: Heard, servers: Option<Vec<ListeningPort>>| {
+            react(event, |_, _| heard, |_, _| servers).1
+        };
+        assert_eq!(
+            telling(&last(json!({})), Heard::Nothing, None),
+            Telling::Post(stopped.clone())
+        );
+        assert_eq!(
+            telling(&last(json!({})), Heard::Nothing, Some(Vec::new())),
+            Telling::Hold(stopped)
+        );
+        // A second stop after the reminder is a stop.
+        let again = last(json!({ "stop_hook_active": true }));
+        assert!(matches!(
+            telling(&again, Heard::Nothing, Some(Vec::new())),
+            Telling::Post(_)
+        ));
+        for heard in [Heard::Called, Heard::Answer("Wider.".to_string())] {
+            assert_eq!(telling(&last(json!({})), heard, None), Telling::TakeBack);
+        }
+        let others = last(json!({ "background_tasks": [{ "id": "1", "type": "subagent" }] }));
+        assert_eq!(telling(&others, Heard::Nothing, None), Telling::TakeBack);
+        assert_eq!(
+            react(&last(json!({})), |_, _| Heard::Called, |_, _| unreachable!()).0,
+            None
+        );
+    }
+
+    #[test]
+    fn a_question_and_a_permission_are_told_and_never_answered() {
+        for (name, tool) in [
+            ("PreToolUse", "AskUserQuestion"),
+            ("PermissionRequest", "Bash"),
+            ("PermissionRequest", "AskUserQuestion"),
+        ] {
+            for agent in [json!({}), json!({ "agent_id": "helper" })] {
+                let mut event = json!({ "hook_event_name": name, "session_id": "a-1", "tool_name": tool });
+                event
+                    .as_object_mut()
+                    .unwrap()
+                    .extend(agent.as_object().unwrap().clone());
+                let (reply, telling) = react(&event, |_, _| unreachable!(), |_, _| unreachable!());
+                assert_eq!(reply, None);
+                assert!(matches!(telling, Telling::Post(_)), "{event}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_notice_is_taken_back_when_the_conversation_goes_on_and_not_by_a_helper() {
+        let of = |event: Value| react(&event, nothing, nobody_away).1;
+        for name in ["UserPromptSubmit", "SessionStart", "PostToolUse", "SessionEnd"] {
+            assert_eq!(of(json!({ "hook_event_name": name })), Telling::TakeBack, "{name}");
+        }
+        for event in [
+            json!({ "hook_event_name": "PostToolUse", "agent_id": "helper" }),
+            json!({ "hook_event_name": "SubagentStop" }),
+            json!({ "hook_event_name": "Notification" }),
+            json!({}),
+        ] {
+            assert_eq!(of(event), Telling::Leave);
+        }
     }
 }

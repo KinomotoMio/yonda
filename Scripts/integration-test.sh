@@ -23,10 +23,10 @@ TMP="$(mktemp -d)"
 # Control sockets need a short path; ssh rejects ones under the default temp directory.
 STATE="$(mktemp -d /tmp/yonda-it.XXXXXX)"
 OFFSET=10000
-UP_PID="" SRV_PID="" SSHD_PID="" HOST_PID=""
+UP_PID="" SRV_PID="" SSHD_PID="" HOST_PID="" WATCH_PID=""
 
 cleanup() {
-  for pid in "$UP_PID" "$SRV_PID" "$HOST_PID" "$SSHD_PID"; do
+  for pid in "$UP_PID" "$SRV_PID" "$HOST_PID" "$WATCH_PID" "$SSHD_PID"; do
     if [ -n "$pid" ]; then kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; fi
   done
   pkill -f -- "-S $STATE" 2>/dev/null || true
@@ -151,6 +151,25 @@ if [ "$(uname)" = Darwin ]; then
   wait_until 5 test -e "$TMP/held/calls/2/waited" || die "the hook did not wait"
   kill "$HOOK_PID"; wait "$HOOK_PID" 2> /dev/null || true
   OUT="$(stops_with_a_call)"; [ -z "$OUT" ] || die "the agent was not let go: $OUT"
+fi
+
+if [ "$(uname)" = Darwin ]; then
+  step "notices: that an agent stopped or waits is told over the connection, and taken back"
+  # As a person's own agent has it: this test may be run by an agent.
+  tells() { printf '{"session_id":"n","cwd":"%s",%s}' "$PWD" "$1" | env -u CLAUDE_CODE_SESSION_ID -u CLAUDE_CODE_SESSION_ATTENDED -u CODEX_THREAD_ID -u SSH_CONNECTION YONDA_HOME="$TMP/notices" "$BIN" hook; }
+  watch_line() { tail -n 1 "$TMP/watch.log" | grep -q -- "$1"; }
+  YONDA_HOME="$TMP/notices" "$BIN" host watch --interval 0.2 > "$TMP/watch.log" &
+  WATCH_PID=$!
+  OUT="$(tells '"hook_event_name":"PreToolUse","tool_name":"AskUserQuestion","tool_input":{"questions":[{"question":"Which one?","options":[{"label":"Keep"}]}]}')"
+  [ -z "$OUT" ] || die "the hook answered a question: $OUT"
+  wait_until 5 watch_line '"about":"asks","words":"Which one?","options":\["Keep"\]' || die "the question was not told: $(cat "$TMP/watch.log")"
+  OUT="$(tells '"hook_event_name":"PermissionRequest","tool_name":"Bash","tool_input":{"description":"Remove the build"}')"
+  [ -z "$OUT" ] || die "the hook answered for the person: $OUT"
+  wait_until 5 watch_line '"about":"permission","words":"Bash: Remove the build"' || die "the permission was not told"
+  tells '"hook_event_name":"UserPromptSubmit"'
+  wait_until 5 watch_line '"notices":\[\]' || die "the notice was not taken back"
+  kill "$WATCH_PID"; wait "$WATCH_PID" 2> /dev/null || true
+  WATCH_PID=""
 fi
 
 step "doctor: says how things stand on the host, and what is in the way when it cannot be asked"

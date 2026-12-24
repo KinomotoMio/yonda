@@ -458,15 +458,22 @@ looking, that an agent stopped, asks something with options, or waits for a perm
 expects nothing, and nothing in Yonda answers, allows or denies on the person's behalf.
 
 [`Notices`](../crates/core/yonda-host/src/notices.rs) keeps at most one for each
-conversation. A newer one takes its place, and it is taken back when the conversation goes
-on, as far as the agent's hooks say so, or after half a day. When an agent is reminded to
+conversation, made by [`yonda hook`](../crates/apps/yonda-cli/src/hook.rs). A newer one
+takes its place, and it is taken back when the conversation goes on, as far as the agent's
+hooks say so, or after half a day. That its transcript grows is no sign of that: Claude Code
+adds to it minutes after it stopped. When an agent is reminded to
 call, what it said before that is held, and told when it stops again: what it says after a
-reminder is no news. No notice is made of an agent that another one started, which shows in
+reminder is no news. An agent that stops while a call it made waits, or right after it told
+the person something with one, is not told of as well; nor is one that others still work for,
+or that the hook gives an answer to go on with. No notice is made of an agent that another one started, which shows in
 the variables its hook is given, or of one started to run without a person.
 
 A notice names the application the agent runs in. The hook finds it among the processes that
 led to it ([`around_this`](../crates/adapters/yonda-unix/src/app.rs)). In a terminal
-multiplexer there is none to find. Whether the person sees for themselves what a notice tells
+multiplexer there is none to find. That Claude Code asks with options is known from the tool
+it uses for it (`PreToolUse`), that either agent waits for a permission from
+`PermissionRequest`. The hook replies to neither. Which question Codex asks in its own way is
+not known here. Whether the person sees for themselves what a notice tells
 the core decides from the application in front and whether they are away.
 
 On this machine an app reads the same files. To another one the `yonda host watch` that

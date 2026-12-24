@@ -24,8 +24,8 @@ For an agent, on the machine it works on:
                                  without, and wait for what they say. Read `yonda call
                                  --help` before the first call
   yonda calls [<number>]        The calls of the last week, or one and its answer
-  yonda hook                    For the agent's own hooks: tells it of calls, and to make one
-                                 when it stops and you are away. `yonda hook --help` sets it up
+  yonda hook                    For the agent's own hooks: tells it of calls, and you that it
+                                 stopped or waits. `yonda hook --help` sets it up
 
 On this machine:
   yonda up <host>               Mirror the host's project ports to localhost here
