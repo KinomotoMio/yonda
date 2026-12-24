@@ -466,6 +466,10 @@ client says that the person knows. The processes are looked at in that moment, s
 busy counts as well. They do not say in which window it works, and what runs in a terminal
 multiplexer is not found.
 
+A few seconds are not always enough. An application that takes longer is answered to be there
+still, and the app asks for the list once more. If no answer comes, or the connection ends, it says
+that the outcome is not known yet, never that nothing happened: what was asked for goes on there.
+
 A closed window is recognised by two signs: the application no longer lists it, and it no longer
 answers. The first alone is also true when the host changes desktop. Each time leaves a line in the
 system's log, with the application and what came of it, and no title.
@@ -515,9 +519,9 @@ name the process that last used a socket, not all that have it open. For that, l
   this user, once.
 
 While nothing changes nothing is asked about a server of one process. Workers that were handed the
-socket under different numbers by a master that let go of it are not all found. What is left of the danger is that one of these single
-looks, of some microseconds, meets a process that closes a socket another goes on using, as a
-server does that starts a process for each connection. A command such as `yonda host ports` or
+socket under different numbers by a master that let go of it are not all found. What is left of
+the danger is that one of these single looks, of some microseconds, meets a process that closes a
+socket another goes on using, as a server does that starts a process for each connection. A command such as `yonda host ports` or
 `yonda host stop` remembers nothing from before, and asks anew about all that listens.
 
 The messages of the statistics are in no header of the SDK. Descriptions of the two lengths known,
