@@ -6,7 +6,8 @@
 //!   and when, and a [`PortForwarder`] makes each one reachable;
 //! - working in the host's windows: `window` is the channel, over whatever two-way stream
 //!   carries it, with a [`window::Shortcut`] beside it for what must not wait. A
-//!   [`viewer`] tracks attempts while the caller opens or replaces that channel.
+//!   [`viewer`] tracks attempts while the caller opens or replaces that channel, and
+//!   `several` decides between the windows that are open at once.
 //!
 //! This crate is core: it is the same on every platform, and it reaches nothing outside
 //! the process. How the host is reached (the `ssh` program, QUIC, one day an SSH client of
@@ -18,6 +19,7 @@ mod hearing;
 pub mod picture;
 pub mod session;
 pub mod settings;
+pub mod several;
 pub mod viewer;
 pub mod window;
 

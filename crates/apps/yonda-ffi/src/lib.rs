@@ -27,6 +27,7 @@ pub mod condition;
 pub mod notices;
 pub mod picture;
 pub mod servers;
+pub mod several;
 pub mod viewer;
 
 /// Seconds since 1970.

@@ -108,6 +108,8 @@ the two differ, or when something named in the last column is not where the tabl
 | `ViewerState::silent_seconds` | entry | `crates/core/yonda-client/src/viewer.rs` | Whether elapsed time without frames or statistics indicates a stall. | `viewer_silent_seconds` in `crates/apps/yonda-ffi/src/viewer.rs` |
 | `PicturePreset::options` | entry | `crates/core/yonda-client/src/picture.rs` | Capture limits for a viewer preset, rate and available pixels. | `viewer_capture_options` in `crates/apps/yonda-ffi/src/picture.rs` |
 | `PicturePreset::should_resize` | entry | `crates/core/yonda-client/src/picture.rs` | Whether a change of available space warrants another request. | `viewer_should_resize` in `crates/apps/yonda-ffi/src/picture.rs` |
+| `same_window` | entry | `crates/core/yonda-client/src/several.rs` | A window as it was last listed and a new list, after the connection was lost. | `same_window` in `crates/apps/yonda-ffi/src/several.rs` |
+| `heard_from` | entry | `crates/core/yonda-client/src/several.rs` | The windows that are open and which was used last, whenever that changes. Says which are heard. | `heard_from` in `crates/apps/yonda-ffi/src/several.rs` |
 | `WindowObserver` | platform | `crates/core/yonda-client/src/window.rs` | Decoding and showing frames, receiving statistics and typed disconnects. | `Listener` in `platforms/darwin/Sources/macOS/YondaViewerKit/Listener.swift`, through `ObserverBridge` in `crates/apps/yonda-ffi/src/lib.rs` |
 | `WindowClient::next_sound` | entry | `crates/core/yonda-client/src/window.rs` | The moment more sound can be played, which is answered with the next 20 ms of it. | `next_sound` in `crates/apps/yonda-ffi/src/lib.rs`, called by `SoundPlayer` in `platforms/darwin/Sources/macOS/YondaViewerKit/SoundPlayer.swift` |
 | `Shortcut` | technology | `crates/core/yonda-client/src/window.rs` | A second way to the host. | `Direct` in `crates/adapters/yonda-direct/src/lib.rs` |
@@ -170,7 +172,9 @@ The [session](../platforms/darwin/Sources/macOS/YondaViewerKit/Session.swift)
 is one host: what runs there, which windows it has, the shared clipboard, and what is done to
 them. A [remote window](../platforms/darwin/Sources/macOS/YondaViewerKit/RemoteWindow.swift) is
 what is shown of one of them, and owns its connection, picture, sound and input. The session has
-one, for the main window. That one's connection also brings the list of windows and whether the
+one for the main window, and one for each window that has a window of its own here
+([RemoteInWindow](../platforms/darwin/Sources/macOS/YondaViewerKit/RemoteInWindow.swift)). The
+first one's connection also brings the list of windows and whether the
 host is locked, and carries what is closed or quit there. When it ends, those and what the host
 was given of the clipboard are forgotten. Its
 [listener](../platforms/darwin/Sources/macOS/YondaViewerKit/Listener.swift)
@@ -276,6 +280,23 @@ person is asked, and what came of it, is in the window they used last. The windo
 page has stopped or its port serves another project, and shows it again once it is back. Closing
 it keeps the page as leaving it does. Leaving a Mac closes the windows of its pages, and none are
 opened again at the next start.
+
+A window or display of the host can have one too (`RemoteWindows`). Each runs a `yonda host attach`
+of its own, as a further session of the ssh connection that the servers hold, so the host sees
+clients that know nothing of each other, and 0.2.0 serves them as well. The core says
+[how many](../crates/core/yonda-client/src/several.rs) are open at most, the main window's
+included, which of them are heard, and which window is the same after the connection was lost. The
+number comes from [measurements](streaming.md#several-windows-at-once). What is shared belongs to
+the session: the list, the clipboard, whether sound is wanted, and closing and quitting, which go
+over the first connection whichever window they are asked in. The picture, its size, whether it
+rests, files on their way and what is held down belong to each.
+
+A window whose connection is lost keeps its last picture, dimmed. Once the host is there and has
+listed its windows, they are connected again one after the other, the one used last at the end,
+since each comes to the front there. `same_window` finds each by its number and application, or a
+display by its name. If it is not there, that is said, and nothing like it is opened. A window
+that is closed there from here closes here too, and one that closes by itself says so. If the
+host takes no further session, only the window that asked for it says that.
 
 A page that hands over a file, by a `download` link, an `attachment` or a kind that
 cannot be shown, stays as it is, and the file is saved in the Downloads folder under
