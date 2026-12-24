@@ -434,9 +434,13 @@ public final class Session {
     /// What came of closing a window there or quitting its application. The picture of one that
     /// is gone has nothing more to show.
     func acted(window: UInt32, what: String, came: ActCame, message: String?) {
-        guard managing.answered(window: window, what: what, came: came, message: message) else { return }
+        let isQuit = openWindowInfo.map { managing.act(on: $0) == .quit } ?? false
+        let isShown = managing.answered(window: window, what: what, came: came, message: message)
+        guard isShown || (isQuit && came == .done) else { return }
         closedThere = openWindow
-        closeWindow()
+        // Another window of the application ends by itself, unless it is of a second copy of it,
+        // which runs on. The two cannot be told apart here.
+        if isShown { closeWindow() }
     }
 
     /// The application whose window there the person is working in.

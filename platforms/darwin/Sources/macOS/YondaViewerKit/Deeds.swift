@@ -307,7 +307,8 @@ final class Deeds {
         DispatchQueue.main.asyncAfter(deadline: .now() + patience, execute: over)
     }
 
-    /// What the other Mac says came of it. Returns whether the window that is shown went with it.
+    /// What the other Mac says came of it. Returns whether it was the window that is shown,
+    /// and is gone.
     @discardableResult
     func answered(window: UInt32, what: String, came: ActCame, message: String?) -> Bool {
         guard let index = acting.firstIndex(where: { $0.window.id == window && $0.act.rawValue == what }) else { return false }
@@ -321,7 +322,7 @@ final class Deeds {
             guard windows.contains(where: one.concerns) else { return false }
             acted.append(one)
             after(lag) { $0.acted.removeAll { $0 == one } }
-            return shown.map(one.concerns) ?? false
+            return shown?.id == window
         case .agent:
             let agents = (message ?? "").split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
             ask(one.act == .close ? .close(one.window, agents: agents) : .quit(one.window, agents: agents))

@@ -254,6 +254,23 @@ private final class HoldingServer: Sendable {
         #expect(deeds.said == nil)
     }
 
+    @Test func thePictureOfASecondCopyStaysWhenTheFirstIsQuit() async throws {
+        let (one, two) = (Self.window(4), Self.window(5))
+        let (session, connection, listener) = try await connected([one, two])
+        listener.opened(window: 5, width: 64, height: 48, codec: "h264")
+        await flush(listener)
+        session.managing.confirm(.quit(one, agents: nil))
+        listener.acted(window: 4, what: "quit", came: .done, message: nil)
+        await flush(listener)
+        #expect(session.openWindow == 5 && connection.recorded.closes == 0)
+        // Or it was the same one, whose windows are all gone. The list may come first.
+        listener.windows(windows: [])
+        listener.closed(reason: "the window was closed")
+        await flush(listener)
+        #expect(session.openWindow == nil && session.problem == nil)
+        session.disconnect()
+    }
+
     @Test func eachOutcomeIsSaidPlainly() {
         let server = Self.server(5173, pid: 7)
         func said(_ came: Came, also: [UInt16] = [], forced: Bool = false) -> String? {
