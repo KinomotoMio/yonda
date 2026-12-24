@@ -22,6 +22,8 @@ pub struct Process {
     /// Its program is a part of an application, and not only a tool that one brings along. Also
     /// true where the system does not tell: what it is may not be guessed at.
     pub in_an_app: bool,
+    /// What a person typed into it is lost with it ([`is_typed_into`]).
+    pub typed_into: bool,
     /// Every port it listens on. Several processes can hold the same one.
     pub listens: Vec<u16>,
     /// The directory it works in. Known only of one that listens.
@@ -87,6 +89,12 @@ const INTERPRETERS: [&str; 3] = ["node", "bun", "deno"];
 /// They run a command in their own group, and hold what was typed into them.
 const EDITORS: [&str; 7] = ["vi", "vim", "nvim", "emacs", "nano", "pico", "hx"];
 
+/// Without a script these take what is typed.
+const WITH_A_PROMPT: [&str; 3] = ["python", "node", "deno"];
+
+/// Scripts and modules that take what is typed, the last for a notebook.
+const PROMPTS: [&str; 4] = ["ipython", "irb", "pry", "ipykernel_launcher"];
+
 /// Of the options an interpreter is given before the script, those whose value follows as an
 /// argument of its own.
 const WITH_A_VALUE: [&str; 8] = [
@@ -113,7 +121,9 @@ pub fn agent_of(program: &str, arguments: &[String]) -> Option<&'static str> {
         directory.ends_with("/claude/versions").then_some("Claude Code")
     };
     let script = || {
-        let script = script_of(arguments)?;
+        let Given::Script(script) = given(arguments) else {
+            return None;
+        };
         let mut programs = PROGRAMS.iter();
         let packaged = programs.find_map(|(_, packages, agent)| {
             let is_in = |package: &&str| script.contains(*package);
@@ -135,20 +145,52 @@ fn is_called(file: &str, name: &str) -> bool {
     })
 }
 
-/// The script an interpreter was given, past its options.
-fn script_of(arguments: &[String]) -> Option<&str> {
+/// What an interpreter was given to run.
+enum Given<'a> {
+    /// A file, or the name of a module.
+    Script(&'a str),
+    /// The program itself.
+    Program,
+    Nothing,
+}
+
+/// Looks past the options of the interpreter.
+fn given(arguments: &[String]) -> Given<'_> {
     let mut given = arguments.iter().skip(1).map(String::as_str);
     while let Some(argument) = given.next() {
         match argument {
-            // The next is the program itself.
-            "-e" | "--eval" | "-p" | "--print" | "-pe" => return None,
+            "-c" | "-e" | "--eval" | "-p" | "--print" | "-pe" => return Given::Program,
+            "-i" | "--interactive" => return Given::Nothing,
+            "-m" => return given.next().map_or(Given::Nothing, Given::Script),
+            // It comes from elsewhere.
+            "-" => return Given::Program,
             "run" => {}
             _ if WITH_A_VALUE.contains(&argument) => _ = given.next(),
             _ if argument.starts_with('-') => {}
-            _ => return Some(argument),
+            _ => return Given::Script(argument),
         }
     }
-    None
+    Given::Nothing
+}
+
+/// Whether a person types into the process, by the path of its program and the arguments it was
+/// started with: an editor, or an interpreter that was given nothing to run.
+pub fn is_typed_into(program: &str, arguments: &[String]) -> bool {
+    let plain = |path: &str| {
+        let name = last(path).to_lowercase();
+        // As in python3.12.
+        name.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.')
+            .to_string()
+    };
+    let is_prompt = |path: &str| PROMPTS.contains(&plain(path).as_str());
+    EDITORS.contains(&last(program))
+        || is_prompt(program)
+        || match given(arguments) {
+            Given::Script(script) => is_prompt(script),
+            Given::Program => false,
+            // Nor is anything known of one whose arguments the system does not tell.
+            Given::Nothing => !arguments.is_empty() && WITH_A_PROMPT.contains(&plain(program).as_str()),
+        }
 }
 
 fn last(path: &str) -> &str {
@@ -192,7 +234,7 @@ fn top_of<'a>(server: &'a Process, port: u16, all: &'a [Process]) -> &'a Process
         let is_shared = parent.group != server.group
             || parent.in_an_app
             || parent.agent.is_some()
-            || EDITORS.contains(&parent.name.as_str())
+            || parent.typed_into
             || (!parent.listens.contains(&port) && has_another_child(parent, top, server, port, all));
         // The agent itself was not started in the conversation that it has.
         let is_the_agent = matches!(said, Conversation::Of { .. })
@@ -332,6 +374,7 @@ pub(super) mod tests {
             started: u64::from(pid.unsigned_abs()) * 1000,
             name: name.to_string(),
             in_an_app: false,
+            typed_into: is_typed_into(name, &[]),
             listens: Vec::new(),
             folder: None,
             agent: None,
@@ -459,6 +502,12 @@ pub(super) mod tests {
         assert_eq!(run(12, &[process(10, 5, "npm"), own]), [10, 12]);
         let all = [process(10, 5, "vim"), process(11, 10, "sh"), serving(12, 11, "node")];
         assert_eq!(run(12, &all), [11, 12]);
+        // Somebody started it from Python's prompt.
+        let python = Process {
+            typed_into: true,
+            ..process(10, 5, "Python")
+        };
+        assert_eq!(run(12, &[python, serving(12, 10, "node")]), [12]);
     }
 
     #[test]
@@ -666,6 +715,31 @@ pub(super) mod tests {
         assert_eq!(is("/x/bin/codex-code-mode-host", &[]), None);
         assert_eq!(is("/usr/bin/vim", &["vim", package]), None);
         assert_eq!(is("/usr/bin/tail", &["tail", "/x/codex"]), None);
+    }
+
+    #[test]
+    fn an_interpreter_with_nothing_to_run_is_typed_into() {
+        let is = |program: &str, arguments: &[&str]| {
+            let arguments: Vec<String> = arguments.iter().map(|argument| argument.to_string()).collect();
+            is_typed_into(program, &arguments)
+        };
+        let python = "/x/Python.framework/Versions/3.9/Resources/Python.app/Contents/MacOS/Python";
+        assert!(is(python, &["python3"]));
+        assert!(is(python, &["python3", "-q", "-i", "setup.py"]));
+        assert!(is("/x/bin/python3.12", &["python3", "/x/bin/ipython"]));
+        assert!(is(python, &["python3", "-m", "ipykernel_launcher", "-f", "k.json"]));
+        assert!(is("/x/bin/node", &["node", "--no-warnings"]));
+        assert!(is("/usr/bin/ruby", &["ruby", "/usr/bin/irb"]));
+        assert!(is("/usr/bin/vim", &[]));
+
+        assert!(!is(python, &["python3", "-u", "manage.py", "-i"]));
+        assert!(!is(python, &["python3", "-m", "http.server"]));
+        assert!(!is(python, &["python3", "-c", "import this"]));
+        assert!(!is(python, &["python3", "-"]));
+        assert!(!is(python, &[]));
+        // npm writes its title over its arguments.
+        assert!(!is("/x/bin/node", &["npm run dev", "", ""]));
+        assert!(!is("/bin/sh", &["sh"]));
     }
 
     #[test]

@@ -411,7 +411,8 @@ A server is a tree of processes. [The core](../crates/core/yonda-host/src/ports/
 from the one that listens for as long as each was started for this server alone, and ends the
 topmost and all below, that one first: if only the listener ends, npm or a watcher starts it
 again. It goes no further than the process group, and stops below a process with something else
-to look after, an application, an editor in a terminal, and the agent that started the server.
+to look after, an application, what a person types into, such as an editor in a terminal or the
+prompt of Python, and the agent that started the server.
 Every process that listens on the port for the same project counts as this server, also where
 nothing leads from one to the other any more, as with workers whose master was killed.
 
@@ -431,6 +432,8 @@ What to expect:
 - A launcher that looks after something else as well, as `concurrently` and `wrangler` do, is left
   alone. It may start the server again, which is said if it does so within five seconds, or end the
   rest, which is said too.
+- A script that started the server and nothing else ends with it, whatever else it had in mind: a
+  test that starts one and then works by itself looks the same as a launcher.
 - A launcher that was told to end and does not, as a script with a trap, counts as a server that has
   not stopped. Once the port is closed `--force` has nothing to find it by; it does while the
   server is up.

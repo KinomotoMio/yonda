@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
 use libc::{c_int, pid_t};
-use yonda_host::ports::tree::agent_of;
+use yonda_host::ports::tree::{agent_of, is_typed_into};
 use yonda_host::ports::{Conversation, Process, Processes};
 
 use crate::ports_macos::{listeners, working_directory};
@@ -26,6 +26,7 @@ struct Known {
     run: Run,
     name: String,
     in_an_app: bool,
+    typed_into: bool,
     agent: Option<String>,
     /// Once hidden or not to be read, it stays that way: what is told of a server is not to
     /// change with every look.
@@ -72,6 +73,7 @@ impl Table {
                 started,
                 name: known.name.clone(),
                 in_an_app: known.in_an_app,
+                typed_into: known.typed_into,
                 folder: (!listens.is_empty()).then(|| working_directory(pid)).flatten(),
                 listens,
                 agent: known.agent.clone(),
@@ -96,6 +98,7 @@ impl Table {
             .map_or(name.as_str().into(), |program| program.to_string_lossy());
         Known {
             agent: agent_of(&path, &arguments).map(str::to_string),
+            typed_into: is_typed_into(&path, &arguments),
             // Nor is it known then to be none.
             in_an_app: program.as_deref().is_none_or(is_in_an_app),
             conversation: given.map_or(Conversation::Hidden, conversation),
