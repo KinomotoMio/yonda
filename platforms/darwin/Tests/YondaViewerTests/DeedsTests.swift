@@ -314,7 +314,7 @@ private final class HoldingServer: Sendable {
         #expect(deeds.act(on: two) == .quit && deeds.act(on: other) == nil)
         listener.acted(window: 4, what: "quit", came: .stays, message: "The application has no Quit in its menu.")
         await flush(listener)
-        #expect(deeds.said?.words == "Editor did not quit. The application has no Quit in its menu.")
+        #expect(deeds.said?.words == "Editor is still running. The application has no Quit in its menu.")
         #expect(deeds.act(on: two) == nil)
         session.disconnect()
         #expect(deeds.said == nil || deeds.said?.offer == nil)
@@ -382,21 +382,62 @@ private final class HoldingServer: Sendable {
         session.disconnect()
     }
 
-    @Test func eachIsWaitedForFromWhenItIsItsTurn() async throws {
+    @Test func aLateAnswerIsNotKnownYetAndStillCounts() async throws {
         let (one, two) = (Self.window(4), Self.window(5, "Notes"))
-        let (session, _, listener) = try await connected([one, two])
+        let (session, connection, listener) = try await connected([one, two])
         let deeds = session.managing
-        deeds.patience = 0.5
+        listener.opened(window: 4, width: 64, height: 48, codec: "h264")
+        await flush(listener)
+        deeds.patience = 0.2
         deeds.close(one)
         deeds.close(two)
-        try await until { deeds.act(on: one) == nil }
-        #expect(deeds.act(on: two) == .close)
-        #expect(deeds.said?.words == "This window is still open.")
-        // Too late, and about something that is over.
-        listener.acted(window: 4, what: "close", came: .stays, message: "late")
+        try await until { deeds.said != nil }
+        #expect(deeds.said?.words == "Whether “a” closed is not known yet. The list will show it.")
+        // It is under way, so it is not asked for again.
+        #expect(deeds.act(on: one) == .close && deeds.act(on: two) == .close)
+        deeds.close(one)
+        #expect(connection.recorded.acts.count == 2)
+        // The picture ends with the window, which is no news.
+        listener.closed(reason: "the window was closed")
+        listener.acted(window: 4, what: "close", came: .done, message: nil)
         await flush(listener)
-        #expect(deeds.said?.words == "This window is still open.")
-        try await until { deeds.act(on: two) == nil }
+        #expect(deeds.said == nil && session.problem == nil)
+        // The other has its own time from here on, and its question is still put.
+        try await until { deeds.said != nil }
+        listener.acted(window: 5, what: "close", came: .agent, message: "Codex")
+        await flush(listener)
+        #expect(deeds.said == nil && deeds.question == .close(two, agents: ["Codex"]))
+        session.disconnect()
+    }
+
+    @Test func whatIsLostWithTheConnectionIsSaid() async throws {
+        let window = Self.window(4)
+        let (session, _, listener) = try await connected([window])
+        let deeds = session.managing
+        deeds.confirm(.quit(window))
+        listener.disconnected(failure: ConnectionFailure(kind: .transport, message: "gone"))
+        await flush(listener)
+        #expect(deeds.said?.words == "Whether Editor quit is not known yet. The list will show it.")
+        #expect(deeds.act(on: window) == nil)
+        // The person leaves, and it is of no concern any more.
+        session.disconnect()
+        #expect(deeds.said == nil)
+    }
+
+    @Test func oneThatTakesLongerThanTheOtherMacWaitsIsLookedForAgain() async throws {
+        let window = Self.window(4)
+        let (session, connection, listener) = try await connected([window])
+        let deeds = session.managing
+        deeds.lag = 0.1
+        deeds.close(window)
+        let lists = connection.recorded.lists
+        listener.acted(window: 4, what: "close", came: .stays, message: nil)
+        await flush(listener)
+        #expect(deeds.said?.words == "“a” is still open.")
+        try await until { connection.recorded.lists > lists }
+        listener.windows(windows: [])
+        await flush(listener)
+        #expect(deeds.said == nil)
         session.disconnect()
     }
 

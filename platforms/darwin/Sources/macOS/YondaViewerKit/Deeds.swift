@@ -31,6 +31,8 @@ final class Deeds {
 
         var words: String
         var offer: Offer?
+        /// The window it is about. With that it has nothing more to say.
+        var window: UInt32?
         /// One that is said again is another one.
         fileprivate(set) var number = 0
     }
@@ -57,6 +59,13 @@ final class Deeds {
         func concerns(_ other: WindowInfo) -> Bool {
             other.id == window.id || (act == .quit && other.kind == .window && Deeds.application(of: other) == Deeds.application(of: window))
         }
+
+        var unknown: String {
+            switch act {
+            case .close: String(localized: "Whether “\(window.title)” closed is not known yet. The list will show it.")
+            case .quit: String(localized: "Whether \(window.app) quit is not known yet. The list will show it.")
+            }
+        }
     }
 
     private(set) var question: Question?
@@ -79,10 +88,13 @@ final class Deeds {
     /// Brings the list of what is running up to date, where it does not come by itself.
     @ObservationIgnored var look: () async -> Void = {}
     @ObservationIgnored var open: (WindowInfo) -> Void = { _ in }
+    /// Has the list of windows come to `listed` anew.
+    @ObservationIgnored var list: () -> Void = {}
     /// The window whose picture is shown, if one is.
     @ObservationIgnored var shown: () -> UInt32? = { nil }
 
-    /// For how many seconds an answer about a window is waited for, once it is its turn.
+    /// After how many seconds without an answer about a window the person is told so, counted
+    /// from when it is its turn. The answer still counts when it comes.
     @ObservationIgnored var patience = 8.0
     /// For how many seconds a list may still show what has ended.
     @ObservationIgnored var lag = 5.0
@@ -166,9 +178,9 @@ final class Deeds {
         if question == nil { question = next } else if question != next, !later.contains(next) { later.append(next) }
     }
 
-    private func say(_ words: String, _ offer: Said.Offer? = nil) {
+    private func say(_ words: String, _ offer: Said.Offer? = nil, window: UInt32? = nil) {
         count += 1
-        said = Said(words: words, offer: offer, number: count)
+        said = Said(words: words, offer: offer, window: window, number: count)
     }
 
     // MARK: Stopping
@@ -260,7 +272,10 @@ final class Deeds {
     private func wait() {
         waiting?.cancel()
         guard let first = acting.first else { return }
-        let over = DispatchWorkItem { [weak self] in self?.answered(window: first.window.id, what: first.act.rawValue, came: .unknown, message: nil) }
+        // It may be under way there all the same, so nothing is said to have failed.
+        let over = DispatchWorkItem { [weak self] in
+            if self?.windows.contains(where: first.concerns) == true { self?.say(first.unknown, window: first.window.id) }
+        }
         waiting = over
         DispatchQueue.main.asyncAfter(deadline: .now() + patience, execute: over)
     }
@@ -271,6 +286,7 @@ final class Deeds {
         guard let index = acting.firstIndex(where: { $0.window.id == window && $0.act.rawValue == what }) else { return false }
         let one = acting.remove(at: index)
         wait()
+        if said?.window == window { said = nil }
         let app = one.window.app
         let shown = windows.first { $0.id == shown() }
         switch came {
@@ -285,14 +301,15 @@ final class Deeds {
         case .asks:
             // The question is in the picture, or on the display that is shown.
             let isInView = shown.map { $0.id == window || $0.kind == .display } ?? false
-            say(String(localized: "\(app) asks something first."), isInView ? nil : .show(one.window))
+            say(String(localized: "\(app) asks something first."), isInView ? nil : .show(one.window), window: window)
         case .elsewhere where one.act == .close && shown?.id != window:
-            say(String(localized: "It is on another desktop there. Open it, then close it."), .open(one.window))
-        case .stays, .elsewhere, .agent, .unknown:
-            // Without an answer, the list may know better.
-            if came == .unknown, !windows.contains(where: { $0.id == window }) { return false }
-            let words = one.act == .close ? String(localized: "This window is still open.") : String(localized: "\(app) did not quit.")
-            say([words, came == .stays ? message : nil].compactMap(\.self).joined(separator: " "))
+            say(String(localized: "It is on another desktop there. Open it, then close it."), .open(one.window), window: window)
+        case .unknown: say(one.unknown, window: window)
+        case .stays, .elsewhere, .agent:
+            let words = one.act == .close ? String(localized: "“\(one.window.title)” is still open.") : String(localized: "\(app) is still running.")
+            say([words, came == .stays ? message : nil].compactMap(\.self).joined(separator: " "), window: window)
+            // The other Mac has waited for a few seconds only, and some take longer.
+            after(lag) { $0.list() }
         }
         return false
     }
@@ -301,10 +318,7 @@ final class Deeds {
     func listed(_ windows: [WindowInfo]) {
         self.windows = windows
         acted.removeAll { one in !windows.contains(where: one.concerns) }
-        switch said?.offer {
-        case .show(let window), .open(let window): if !windows.contains(where: { $0.id == window.id }) { said = nil }
-        case .force, nil: break
-        }
+        if let window = said?.window, !windows.contains(where: { $0.id == window }) { said = nil }
     }
 
     static func application(of window: WindowInfo) -> String { window.bundle ?? window.app }
@@ -314,6 +328,7 @@ final class Deeds {
     /// No answer about a window comes any more.
     func forgetWindows() {
         waiting?.cancel()
+        let unanswered = acting
         (acting, acted, windows) = ([], [], [])
         func isOfAWindow(_ question: Question) -> Bool { if case .stop = question { false } else { true } }
         later.removeAll(where: isOfAWindow)
@@ -322,6 +337,8 @@ final class Deeds {
         case .show, .open: said = nil
         case .force, nil: break
         }
+        // What was begun there is finished.
+        if let last = unanswered.last { say(unanswered.map(\.unknown).joined(separator: " "), window: last.window.id) }
     }
 
     /// The person has left this Mac.

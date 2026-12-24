@@ -268,6 +268,8 @@
 "Quit %@ on %@?" = "退出 %2$@ 上的 %1$@？";
 "Its windows close, and what runs in them ends." = "它的窗口会关闭，里面运行的程序也会结束。";
 "%@ asks something first." = "%@ 需要你先回答一个问题。";
-"This window is still open." = "这个窗口还开着。";
-"%@ did not quit." = "%@ 没有退出。";
+"“%@” is still open." = "“%@”还开着。";
+"%@ is still running." = "%@ 还在运行。";
+"Whether “%@” closed is not known yet. The list will show it." = "还不知道“%@”关了没有，稍后看列表。";
+"Whether %@ quit is not known yet. The list will show it." = "还不知道 %@ 退出了没有，稍后看列表。";
 "It is on another desktop there. Open it, then close it." = "它在那台 Mac 的另一个桌面上，先打开再关闭。";

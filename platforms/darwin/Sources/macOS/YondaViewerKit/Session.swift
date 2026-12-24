@@ -181,6 +181,7 @@ public final class Session {
         }
         managing.shown = { [weak self] in self?.selection }
         managing.open = { [weak self] in self?.follow($0) }
+        managing.list = { [weak self] in self?.refresh() }
         silenceWatch = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.listenForSilence() }
         settingsWatch = NotificationCenter.default.addObserver(
             forName: UserDefaults.didChangeNotification, object: UserDefaults.standard, queue: .main

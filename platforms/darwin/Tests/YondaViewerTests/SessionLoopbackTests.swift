@@ -84,7 +84,7 @@ struct SessionLoopbackTests {
         func window(_ title: String) -> WindowInfo? { session.windows.first { $0.title == title } }
         try await awaitEvent("the windows", session) { window("With an agent") != nil }
         #expect(deeds.acts(on: try #require(window("Test pattern"))).isEmpty)
-        for (title, words) in [("Asks first", "Asks first asks something first."), ("Stays", "This window is still open.")] {
+        for (title, words) in [("Asks first", "Asks first asks something first."), ("Stays", "“Stays” is still open.")] {
             let window = try #require(window(title))
             deeds.close(window)
             try await awaitEvent("an answer about \(title)", session) { deeds.act(on: window) == nil }
