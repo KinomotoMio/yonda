@@ -89,6 +89,7 @@ struct SessionLoopbackTests {
             deeds.close(window)
             try await awaitEvent("an answer about \(title)", session) { deeds.act(on: window) == nil }
             #expect(deeds.said?.words == words)
+            deeds.dismiss()
         }
         let agents = try #require(window("With an agent"))
         session.open(agents.id)

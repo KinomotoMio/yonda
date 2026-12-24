@@ -63,7 +63,7 @@ final class Deeds {
 
         var unknown: String {
             switch act {
-            case .close: String(localized: "Whether “\(window.title)” closed is not known yet. The list will show it.")
+            case .close: String(localized: "Whether “\(window.shortTitle)” closed is not known yet. The list will show it.")
             case .quit: String(localized: "Whether \(window.app) quit is not known yet. The list will show it.")
             }
         }
@@ -71,6 +71,8 @@ final class Deeds {
 
     private(set) var question: Question?
     private(set) var said: Said?
+    /// Said while there was still something to do about the one before.
+    private var unsaid: [Said] = []
     private var stopping: Set<Process> = []
     /// They ended, and are still in the list of a moment ago.
     private var stopped: Set<Process> = []
@@ -166,14 +168,14 @@ final class Deeds {
     }
 
     func take(_ offer: Said.Offer) {
-        said = nil
+        next()
         switch offer {
         case .force(let server): ask(.stop(server, forced: true))
         case .show(let window), .open(let window): open(window)
         }
     }
 
-    func dismiss() { said = nil }
+    func dismiss() { next() }
 
     private func ask(_ next: Question) {
         if question == nil { question = next } else if question != next, !later.contains(next) { later.append(next) }
@@ -181,14 +183,23 @@ final class Deeds {
 
     private func say(_ words: String, _ offer: Said.Offer? = nil, window: UInt32? = nil) {
         count += 1
-        said = Said(words: words, offer: offer, window: window, number: count)
+        let new = Said(words: words, offer: offer, window: window, number: count)
+        if said?.offer == nil { said = new } else { unsaid.append(new) }
+    }
+
+    private func next() { said = unsaid.isEmpty ? nil : unsaid.removeFirst() }
+
+    /// Those have nothing more to say.
+    private func takeBack(where isOver: (Said) -> Bool) {
+        unsaid.removeAll(where: isOver)
+        if said.map(isOver) == true { next() }
     }
 
     // MARK: Stopping
 
     private func begin(stopping server: DevServer, forced: Bool) {
         guard canStop(server), let process = Process(server) else { return }
-        said = nil
+        takeBack { $0.offer == nil || $0.offer == .force(server) }
         stopping.insert(process)
         let era = era
         Task { @MainActor [weak self] in
@@ -208,7 +219,7 @@ final class Deeds {
         let isListed = servers?.contains(process) ?? true
         switch result {
         case .failure(is NotReached): say(String(localized: "The other Mac cannot be reached right now."))
-        case .failure: say(Self.unknown)
+        case .failure: say(Self.unknown(server))
         case .success(let came):
             if [.closed, .gone, .other].contains(came.came), isListed {
                 stopped.insert(process)
@@ -218,26 +229,29 @@ final class Deeds {
         }
     }
 
-    private static var unknown: String { String(localized: "Whether it stopped is not known yet. The list will show it.") }
+    private static func unknown(_ server: DevServer) -> String {
+        String(localized: "Whether “\(server.fullName)” stopped is not known yet. The list will show it.")
+    }
 
     /// Nothing, where the page or the tile that leaves says it all.
     static func said(of stopped: Stopped, _ server: DevServer, forced: Bool, isListed: Bool, on name: String) -> Said? {
-        let port = String(server.port)
+        // By name: the person may be elsewhere by now, or have stopped several.
+        let port = String(server.port), it = server.fullName
         var said: Said?
         switch stopped.came {
-        case .closed: said = stopped.also.isEmpty ? nil : Said(words: String(localized: "Stopped."))
+        case .closed: said = stopped.also.isEmpty ? nil : Said(words: String(localized: "“\(it)” stopped."))
         // The person was told that it had not stopped, and pressed once more.
         case .gone: said = forced ? Said(words: String(localized: "Nothing is served on port \(port) any more.")) : nil
-        case .again: said = Said(words: String(localized: "It was started again. Something on \(name) keeps it running."))
+        case .again: said = Said(words: String(localized: "“\(it)” was started again. Something on \(name) keeps it running."))
         case .still where isListed:
-            said = Said(words: String(localized: "It has not stopped yet."), offer: forced ? nil : .force(server))
+            said = Said(words: String(localized: "“\(it)” has not stopped yet."), offer: forced ? nil : .force(server))
         // Forcing would find nobody on the port, and touch nothing.
         case .still:
             said = Said(words: String(localized: "Port \(port) is closed. What started the server is still running and may start it again."))
-        case .agent: said = Said(words: String(localized: "An agent is at work inside it. It was left running."))
-        case .other: said = Said(words: String(localized: "Something else is served there now. Nothing was stopped."))
-        case .refused: said = Said(words: String(localized: "Yonda does not stop this one."))
-        case .unknown: said = Said(words: unknown)
+        case .agent: said = Said(words: String(localized: "An agent is at work inside “\(it)”. It was left running."))
+        case .other: said = Said(words: String(localized: "Something else is served on port \(port) now. Nothing was stopped."))
+        case .refused: said = Said(words: String(localized: "Yonda does not stop “\(it)”."))
+        case .unknown: said = Said(words: unknown(server))
         }
         if let before = said, !stopped.also.isEmpty {
             let ports = stopped.also.map(String.init).listed
@@ -252,14 +266,17 @@ final class Deeds {
         guard let servers else { return }
         if !stopped.isSubset(of: servers) { stopped.formIntersection(servers) }
         // It ended after all.
-        if case .force(let server) = said?.offer, let process = Process(server), !servers.contains(process) { said = nil }
+        takeBack {
+            guard case .force(let server) = $0.offer, let process = Process(server) else { return false }
+            return !servers.contains(process)
+        }
     }
 
     // MARK: Closing and quitting
 
     private func begin(_ act: Act, _ window: WindowInfo, sure: Bool) {
         guard self.act(on: window) == nil else { return }
-        said = nil
+        takeBack { $0.offer == nil || $0.window == window.id }
         do {
             try self.act(window, act, sure)
             acting.append(Acting(act: act, window: window))
@@ -287,7 +304,7 @@ final class Deeds {
         guard let index = acting.firstIndex(where: { $0.window.id == window && $0.act.rawValue == what }) else { return false }
         let one = acting.remove(at: index)
         wait()
-        if said?.window == window { said = nil }
+        takeBack { $0.window == window }
         let app = one.window.app
         let shown = windows.first { $0.id == shown() }
         switch came {
@@ -307,10 +324,10 @@ final class Deeds {
             let isInView = shown.map { $0.id == place.id || $0.kind == .display } ?? false
             say(String(localized: "\(app) asks something first."), isInView ? nil : .show(place), window: window)
         case .elsewhere where one.act == .close && shown?.id != window:
-            say(String(localized: "It is on another desktop there. Open it, then close it."), .open(one.window), window: window)
+            say(String(localized: "“\(one.window.shortTitle)” cannot be reached there now. It may be on another desktop or a tab behind another."), .open(one.window), window: window)
         case .unknown: say(one.unknown, window: window)
         case .stays, .elsewhere:
-            let words = one.act == .close ? String(localized: "“\(one.window.title)” is still open.") : String(localized: "\(app) is still running.")
+            let words = one.act == .close ? String(localized: "“\(one.window.shortTitle)” is still open.") : String(localized: "\(app) is still running.")
             say([words, came == .stays ? message : nil].compactMap(\.self).joined(separator: " "), window: window)
             // The other Mac has waited for a few seconds only, and some take longer.
             after(lag) { $0.list() }
@@ -322,7 +339,7 @@ final class Deeds {
     func listed(_ windows: [WindowInfo]) {
         self.windows = windows
         acted.removeAll { one in !windows.contains(where: one.concerns) }
-        if let window = said?.window, !windows.contains(where: { $0.id == window }) { said = nil }
+        takeBack { said in said.window.map { window in !windows.contains { $0.id == window } } ?? false }
     }
 
     static func application(of window: WindowInfo) -> String { window.bundle ?? window.app }
@@ -337,9 +354,11 @@ final class Deeds {
         func isOfAWindow(_ question: Question) -> Bool { if case .stop = question { false } else { true } }
         later.removeAll(where: isOfAWindow)
         if question.map(isOfAWindow) == true { answer() }
-        switch said?.offer {
-        case .show, .open: said = nil
-        case .force, nil: break
+        takeBack {
+            switch $0.offer {
+            case .show, .open: true
+            case .force, nil: false
+            }
         }
         // What was begun there is finished.
         if let last = unanswered.last { say(unanswered.map(\.unknown).joined(separator: " "), window: last.window.id) }
@@ -350,7 +369,7 @@ final class Deeds {
         era += 1
         later = []
         forgetWindows()
-        (question, said, servers) = (nil, nil, nil)
+        (question, said, unsaid, servers) = (nil, nil, [], nil)
         (stopping, stopped) = ([], [])
     }
 
@@ -365,8 +384,8 @@ final class Deeds {
 extension Deeds.Question {
     func title(on name: String) -> String {
         switch self {
-        case .stop(let server, _): String(localized: "Stop “\(server.project ?? server.process)” on \(name)?")
-        case .close(let window, _): String(localized: "Close this window of \(window.app)?")
+        case .stop(let server, _): String(localized: "Stop “\(server.fullName)” on \(name)?")
+        case .close(let window, _): String(localized: "Close “\(window.shortTitle)” of \(window.app)?")
         case .quit(let window, _): String(localized: "Quit \(window.app) on \(name)?")
         }
     }
@@ -402,6 +421,16 @@ extension Deeds.Question {
         case .quit: String(localized: "Quit")
         }
     }
+}
+
+extension DevServer {
+    /// With the branch, which tells two worktrees apart.
+    fileprivate var fullName: String { project ?? process }
+}
+
+extension WindowInfo {
+    /// Its title, short enough for a sentence. The ends of it tell most.
+    fileprivate var shortTitle: String { title.count > 48 ? "\(title.prefix(28))…\(title.suffix(16))" : title }
 }
 
 extension [String] {

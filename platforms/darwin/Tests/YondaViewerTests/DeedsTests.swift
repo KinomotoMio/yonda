@@ -150,7 +150,7 @@ private final class HoldingServer: Sendable {
         #expect(host.asked[0].pid == 7)
         host.say(.other, 5173)
         try await until { deeds.said != nil }
-        #expect(deeds.said?.words == "Something else is served there now. Nothing was stopped.")
+        #expect(deeds.said?.words == "Something else is served on port 5173 now. Nothing was stopped.")
         #expect(!deeds.isStopping(seen))
     }
 
@@ -163,10 +163,10 @@ private final class HoldingServer: Sendable {
         host.say(.agent, 2)
         try await until { !deeds.isStopping(two) }
         #expect(deeds.isStopping(one))
-        #expect(deeds.said?.words == "An agent is at work inside it. It was left running.")
+        #expect(deeds.said?.words == "An agent is at work inside “shop”. It was left running.")
         host.breakOff(1)
         try await until { !deeds.isStopping(one) }
-        #expect(deeds.said?.words == "Whether it stopped is not known yet. The list will show it.")
+        #expect(deeds.said?.words == "Whether “shop” stopped is not known yet. The list will show it.")
     }
 
     @Test func oneThatHasNotStoppedCanBeForcedAfterAnotherQuestion() async throws {
@@ -176,7 +176,7 @@ private final class HoldingServer: Sendable {
         try await until { host.asked.count == 1 }
         host.say(.still, 5173)
         try await until { deeds.said != nil }
-        #expect(deeds.said?.words == "It has not stopped yet." && deeds.said?.offer == .force(server))
+        #expect(deeds.said?.words == "“shop” has not stopped yet." && deeds.said?.offer == .force(server))
         deeds.take(.force(server))
         #expect(deeds.said == nil && deeds.question == .stop(server, forced: true))
         #expect(deeds.question?.words(on: "studio") == "What it has not saved is lost.")
@@ -188,6 +188,29 @@ private final class HoldingServer: Sendable {
         try await until { deeds.said != nil }
         #expect(deeds.said?.words == "Nothing is served on port 5173 any more.")
         #expect(deeds.said?.offer == nil)
+    }
+
+    @Test func whatCanBeDoneAboutOneIsNotLostToTheNewsOfAnother() async throws {
+        let (host, shop, blog) = (Host(), Self.server(1, pid: 1), DevServer(project: "blog", process: "ruby", port: 2, localPort: 2, pid: 2, started: 1))
+        let deeds = host.managed([shop, blog])
+        deeds.confirm(.stop(shop, forced: false))
+        deeds.confirm(.stop(blog, forced: false))
+        try await until { host.asked.count == 2 }
+        host.say(.still, 1)
+        try await until { deeds.said != nil }
+        host.say(.agent, 2)
+        try await until { !deeds.isStopping(blog) }
+        #expect(deeds.said?.words == "“shop” has not stopped yet." && deeds.said?.offer == .force(shop))
+        deeds.dismiss()
+        #expect(deeds.said?.words == "An agent is at work inside “blog”. It was left running.")
+        deeds.dismiss()
+        #expect(deeds.said == nil)
+    }
+
+    @Test func aLongTitleIsShortenedInASentence() {
+        let long = WindowInfo(id: 1, title: String(repeating: "a", count: 60) + "end", app: "Editor", width: 1, height: 1, kind: .window)
+        #expect(Deeds.Question.close(long, agents: []).title(on: "").count < 70)
+        #expect(Deeds.Question.close(long, agents: []).title(on: "").contains("end”"))
     }
 
     @Test func thereIsNoForcingOnceThePortIsClosed() async throws {
@@ -217,11 +240,11 @@ private final class HoldingServer: Sendable {
             Deeds.said(of: Stopped(port: 5173, came: came, also: also), server, forced: forced, isListed: true, on: "studio")?.words
         }
         #expect(said(.closed) == nil && said(.gone) == nil, "the card leaves")
-        #expect(said(.closed, also: [5174]) == "Stopped. What was started with it ended too: 5174.")
-        #expect(said(.again) == "It was started again. Something on studio keeps it running.")
-        #expect(said(.again, also: [5174]) == "It was started again. Something on studio keeps it running. What was started with it ended too: 5174.")
-        #expect(said(.refused) == "Yonda does not stop this one.")
-        #expect(said(.unknown) == "Whether it stopped is not known yet. The list will show it.")
+        #expect(said(.closed, also: [5174]) == "“shop” stopped. What was started with it ended too: 5174.")
+        #expect(said(.again) == "“shop” was started again. Something on studio keeps it running.")
+        #expect(said(.again, also: [5174]) == "“shop” was started again. Something on studio keeps it running. What was started with it ended too: 5174.")
+        #expect(said(.refused) == "Yonda does not stop “shop”.")
+        #expect(said(.unknown) == "Whether “shop” stopped is not known yet. The list will show it.")
         #expect(Deeds.said(of: Stopped(port: 5173, came: .still, also: []), server, forced: true, isListed: true, on: "")?.offer == nil)
     }
 
@@ -291,6 +314,7 @@ private final class HoldingServer: Sendable {
         #expect(deeds.act(on: window) == nil && deeds.said == nil)
         let question = try #require(deeds.question)
         #expect(question == .close(window, agents: ["Claude Code", "Codex"]))
+        #expect(question.title(on: "studio") == "Close “a” of Editor?")
         #expect(question.words(on: "studio") == "Claude Code and Codex are at work in Editor and may be in this window.")
         deeds.confirm(question)
         #expect(connection.recorded.acts.last == .init(window: 4, app: "test.Editor", what: "close", sure: true))
