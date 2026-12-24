@@ -10,6 +10,8 @@ final class SharedClipboard {
     private let pasteboard: NSPasteboard
     /// The pasteboard as the host has it too.
     private var shared: Int?
+    /// What `shared` was set to for files left to the host, and the state those are from.
+    private var left: (shared: Int, files: Int?)?
 
     private let isShared: () -> Bool
     private var isOn: Bool { isShared() }
@@ -53,8 +55,18 @@ final class SharedClipboard {
     /// with none, were dropped: then what was copied here is still what a paste is to be of.
     func gave(filesOf state: Int?) { shared = state }
 
-    /// What the host has now is what the next paste is to be of, whatever was copied here.
-    func leaveToHost() { shared = pasteboard.changeCount }
+    /// The host has been given files as above, and while the person is told so the next paste is
+    /// to be of them, whatever was copied here.
+    func leaveToHost(filesOf state: Int?) {
+        shared = pasteboard.changeCount
+        left = (pasteboard.changeCount, state)
+    }
+
+    /// The person is no longer told so, and has not pasted them.
+    func takeBack() {
+        if let left, left.shared == shared { gave(filesOf: left.files) }
+        left = nil
+    }
 
     func copiedThere(_ clipboard: Clipboard) {
         guard isOn else { return }

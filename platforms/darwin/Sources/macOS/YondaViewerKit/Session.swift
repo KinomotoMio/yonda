@@ -101,7 +101,9 @@ public final class Session {
     /// Goes up whenever the person types or clicks in the window.
     @ObservationIgnored private var deeds = 0
     /// Files that arrived while no window was there to give them to.
-    @ObservationIgnored private var undelivered: (Clipboard, Bringing)?
+    @ObservationIgnored private var undelivered: (Clipboard, Bringing, state: Int?)?
+    /// For how long it is said that files are there to be pasted, in seconds.
+    @ObservationIgnored var saysThere = 10.0
     @ObservationIgnored private let player: SoundPlaying
     @ObservationIgnored private let soundDefaults: UserDefaults
     @ObservationIgnored private let sshArgs: [String]
@@ -536,6 +538,7 @@ public final class Session {
         if bringing?.isThere == false, let state, state != lotState { problem = busyNote }
         guard canBring, let window = openWindow else { return }
         if let refusal = Bringing.refusal(of: files) { return problem = refusal }
+        notPasted()
         lot += 1
         lotState = state
         let (lot, deeds) = (lot, deeds)
@@ -555,7 +558,7 @@ public final class Session {
                         paste(clipboard)
                         self.clipboard.gave(filesOf: state)
                     } else {
-                        undelivered = (clipboard, brought)
+                        undelivered = (clipboard, brought, state)
                         deliver()
                     }
                 }
@@ -573,16 +576,23 @@ public final class Session {
     /// Leaves files that have arrived on the other Mac's clipboard, once a window is open: only
     /// with one does the other Mac take a clipboard.
     private func deliver() {
-        guard let (clipboard, brought) = undelivered, openWindow != nil, opening == nil else { return }
+        guard let (clipboard, brought, state) = undelivered, openWindow != nil, opening == nil else { return }
         undelivered = nil
         try? connection?.input(event: .clipboard(clipboard: clipboard))
-        self.clipboard.leaveToHost()
+        self.clipboard.leaveToHost(filesOf: state)
         bringing = brought
         bringing?.isThere = true
         let lot = lot
-        DispatchQueue.main.asyncAfter(deadline: .now() + 10) { [weak self] in
-            if let self, lot == self.lot, bringing?.isThere == true { bringing = nil }
+        DispatchQueue.main.asyncAfter(deadline: .now() + saysThere) { [weak self] in
+            if let self, lot == self.lot { notPasted() }
         }
+    }
+
+    /// Files that are there are no longer spoken of, and a paste is of what was copied last.
+    private func notPasted() {
+        guard bringing?.isThere == true else { return }
+        bringing = nil
+        clipboard.takeBack()
     }
 
     /// Remembered. Without it the other Mac does not send any, so it costs nothing.

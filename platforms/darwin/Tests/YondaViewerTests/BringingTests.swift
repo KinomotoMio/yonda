@@ -175,6 +175,30 @@ import YondaSupport
         #expect(session.bringing == nil)
     }
 
+    /// The line is gone, and with it what it said about the next paste.
+    @Test func whatWasCopiedHereMeanwhileIsPastedOnceTheLineIsGone() async throws {
+        session.saysThere = 0.05
+        session.bring(files: [try file("a")])
+        session.video.send?(.text(text: "x"))
+        pasteboard.clearContents()
+        pasteboard.setString("a sentence", forType: .string)
+        try await arrive()
+        try await until { session.bringing == nil }
+        press(9, "v")
+        #expect(input.dropFirst(2).first == .clipboard(clipboard: Clipboard(text: "a sentence", png: nil)))
+
+        // Files from here that were not pasted are still what was copied here last.
+        copyHere([try file("b")])
+        press(9, "v")
+        session.video.send?(.text(text: "x"))
+        try await arrive()
+        try await until { session.bringing == nil }
+        let before = input.count
+        press(9, "v")
+        #expect(input.dropFirst(before) == pasted[...])
+        #expect(copying.asked.withLock { $0.count } == 2)
+    }
+
     @Test func switchingToAnotherAppMeanwhileIsNotTyping() async throws {
         session.bring(files: [try file("a")])
         for down in [true, false] { session.video.send?(.key(usage: 0xE3, down: down, modifiers: 0)) }
