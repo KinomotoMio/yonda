@@ -108,7 +108,7 @@ the two differ, or when something named in the last column is not where the tabl
 | `WindowClient::next_sound` | entry | `crates/core/yonda-client/src/window.rs` | The moment more sound can be played, which is answered with the next 20 ms of it. | `next_sound` in `crates/apps/yonda-ffi/src/lib.rs`, called by `SoundPlayer` in `platforms/darwin/Sources/macOS/YondaViewerKit/SoundPlayer.swift` |
 | `Shortcut` | technology | `crates/core/yonda-client/src/window.rs` | A second way to the host. | `Direct` in `crates/adapters/yonda-direct/src/lib.rs` |
 | `Connector` | technology | `crates/core/yonda-client/src/window.rs` | Taking the host up on its offer of one. | `connector` in `crates/adapters/yonda-direct/src/lib.rs` |
-| `remote_name` | entry | `crates/core/yonda-client/src/drop.rs` | The local time, for the name of a dropped file. | `send` in `crates/adapters/yonda-unix/src/drop.rs`, with `local` in `crates/adapters/yonda-unix/src/system.rs` |
+| `remote_name` | entry | `crates/core/yonda-client/src/drop.rs` | The local time, for the name of a dropped file, and which names are taken. | `send` in `crates/adapters/yonda-unix/src/drop.rs`, with `local` in `crates/adapters/yonda-unix/src/system.rs` |
 | `ClientSettings::from_lookup` | entry | `crates/core/yonda-client/src/settings.rs` | Where named settings are found. | `client` in `crates/adapters/yonda-unix/src/settings.rs` (the environment) |
 <!-- seams:end -->
 

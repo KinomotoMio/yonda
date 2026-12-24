@@ -594,6 +594,26 @@ impl yonda_client::WindowObserver for ObserverBridge {
     }
 }
 
+/// Copies files to `~/.yonda/drops` on the host and returns their paths there, in the same
+/// order. `host` and `ssh_args` as for [`WindowConnection::connect`]: it goes beside that
+/// connection, not through it, so keys do not wait for a file. Returns when all are there, or
+/// at the first that could not be copied, so not to be called where something waits.
+#[uniffi::export]
+pub fn send_files(host: String, ssh_args: Vec<String>, files: Vec<String>) -> Result<Vec<String>, YondaError> {
+    #[cfg(unix)]
+    {
+        use yonda_unix::ssh_control::SshControl;
+        let control = SshControl::new(&host, &ssh_args, &SshControl::default_state_directory());
+        let sent = files.iter().map(|file| yonda_unix::drop::send(file, &control));
+        sent.collect::<Result<_, _>>().map_err(YondaError::new)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (host, ssh_args, files);
+        Err(YondaError::new("copying files is not available on this platform yet"))
+    }
+}
+
 /// One connection to a host's windows.
 #[derive(uniffi::Object)]
 pub struct WindowConnection {

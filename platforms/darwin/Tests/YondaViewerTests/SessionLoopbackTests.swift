@@ -91,6 +91,30 @@ struct SessionLoopbackTests {
         await #expect(throws: YondaError.self) { try await calls.answer(asked, with: answer, picture: nil) }
     }
 
+    @Test func filesOfOneNameAreCopiedWhole() async throws {
+        let env = ProcessInfo.processInfo.environment
+        let ssh = try #require(env["YONDA_TEST_SSH_CONFIG"])
+        let target = try #require(env["YONDA_TEST_TARGET"])
+        let folder = FileManager.default.temporaryDirectory.appending(path: "yonda-send-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let files = try (0..<2).map { number in
+            let file = folder.appending(path: "\(number)/一张 picture.bin")
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data((0..<700_000).map { UInt8(truncatingIfNeeded: $0 &* 31 &+ number) }).write(to: file)
+            return file
+        }
+        let there = try await Task.detached { try sendFiles(host: target, sshArgs: ["-F", ssh], files: files.map(\.path)) }.value
+        #expect(Set(there).count == 2)
+        let drops = try #require(env["YONDA_TEST_HOST_HOME"]) + "/.yonda/drops/"
+        for (file, path) in zip(files, there) {
+            #expect(path.hasPrefix(drops) && path.hasSuffix("-一张-picture.bin"))
+            #expect(try Data(contentsOf: URL(filePath: path)) == Data(contentsOf: file))
+        }
+        await #expect(throws: YondaError.self) {
+            try await Task.detached { try sendFiles(host: target, sshArgs: ["-F", ssh], files: [folder.path]) }.value
+        }
+    }
+
     @Test func useTheNativeSessionOverSsh() async throws {
         let env = ProcessInfo.processInfo.environment
         let ssh = try #require(env["YONDA_TEST_SSH_CONFIG"])

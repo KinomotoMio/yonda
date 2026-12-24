@@ -13,9 +13,11 @@ pub type Moment = (i64, i64, i64, i64, i64, i64);
 /// A file name that needs no quoting when pasted into a prompt or a shell: when it was
 /// dropped, then the original name with every run of awkward characters turned into one
 /// dash. `at` is for the platform to say, which knows the local time; [`utc`] will do.
+/// `which` tells files of one name apart that are dropped in the same second: 1 is the first,
+/// and the platform goes on to 2 when it finds that name taken.
 ///
-/// Seam (entry): a platform says what the local time is.
-pub fn remote_name(path: &str, at: Moment) -> String {
+/// Seam (entry): a platform says what the local time is, and which names are taken.
+pub fn remote_name(path: &str, at: Moment, which: u32) -> String {
     let base = Path::new(path)
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
@@ -26,8 +28,10 @@ pub fn remote_name(path: &str, at: Moment) -> String {
         .collect::<Vec<_>>()
         .join("-");
     let (year, month, day, hour, minute, second) = at;
+    // Before the name, which so keeps its ending.
+    let which = if which > 1 { format!("-{which}") } else { String::new() };
     format!(
-        "{year:04}{month:02}{day:02}-{hour:02}{minute:02}{second:02}-{}",
+        "{year:04}{month:02}{day:02}-{hour:02}{minute:02}{second:02}{which}-{}",
         if cleaned.is_empty() { "file" } else { &cleaned }
     )
 }
@@ -67,11 +71,11 @@ mod tests {
 
     #[test]
     fn remote_names_need_no_quoting() {
-        let name = remote_name("/Users/x/Desktop/截屏 2026-12-06 'final' (1).png", utc(0));
+        let name = remote_name("/Users/x/Desktop/截屏 2026-12-06 'final' (1).png", utc(0), 1);
 
         assert!(name.ends_with("-截屏-2026-12-06-final-1-.png"), "{name}");
         assert!(!name.contains(' ') && !name.contains('\'') && !name.contains('('));
-        assert!(remote_name("/tmp/ ", utc(0)).ends_with("-file"));
+        assert!(remote_name("/tmp/ ", utc(0), 1).ends_with("-file"));
     }
 
     #[test]
@@ -79,9 +83,23 @@ mod tests {
         let name = remote_name(
             "shot.png",
             utc(seconds(UNIX_EPOCH + std::time::Duration::from_secs(1_800_000_000))),
+            1,
         );
         let stamp = name.strip_suffix("-shot.png").expect("keeps the file name");
         assert_eq!(stamp, "20270115-080000");
+    }
+
+    #[test]
+    fn a_name_that_is_taken_gets_a_number_and_keeps_its_ending() {
+        let names = [1, 2, 3].map(|which| remote_name("/a/shot.png", utc(0), which));
+        assert_eq!(
+            names,
+            [
+                "19700101-000000-shot.png",
+                "19700101-000000-2-shot.png",
+                "19700101-000000-3-shot.png"
+            ]
+        );
     }
 
     #[test]
