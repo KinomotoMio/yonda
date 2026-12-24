@@ -2,14 +2,23 @@
 
 use yonda_host::away::Presence;
 
-/// Whether the screen is locked cannot be told on another system than macOS, so far, nor
-/// without a session that has one, as over SSH. It is then taken not to be.
+/// Where it cannot be told whether the screen is locked, it is taken not to be.
 pub fn here() -> Presence {
+    Presence::new(
+        crate::connected::is_anybody(),
+        crate::attach::is_streaming(),
+        is_locked().unwrap_or(false),
+    )
+}
+
+/// Whether the screen is locked or shows somebody else's session. `None` where that cannot be
+/// told: on another system than macOS, so far, and without a session that has a screen, as
+/// over SSH.
+pub fn is_locked() -> Option<bool> {
     #[cfg(target_os = "macos")]
-    let is_locked = macos::is_locked().unwrap_or(false);
+    return macos::is_locked();
     #[cfg(not(target_os = "macos"))]
-    let is_locked = false;
-    Presence::new(crate::connected::is_anybody(), crate::attach::is_streaming(), is_locked)
+    None
 }
 
 #[cfg(target_os = "macos")]
@@ -33,7 +42,6 @@ mod macos {
         fn CFRelease(value: Reference);
     }
 
-    /// Whether the screen is locked or shows somebody else's session. `None` without a session.
     pub fn is_locked() -> Option<bool> {
         // SAFETY: returns a dictionary that is released below, or null.
         let session = unsafe { CGSessionCopyCurrentDictionary() };

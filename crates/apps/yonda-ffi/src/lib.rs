@@ -378,6 +378,14 @@ impl host::WindowProvider for ProviderBridge {
         Ok(windows.into_iter().map(Into::into).collect())
     }
 
+    /// Not asked of the app: the adapter for the system knows.
+    fn is_locked(&self) -> Option<bool> {
+        #[cfg(unix)]
+        return yonda_unix::presence::is_locked();
+        #[cfg(not(unix))]
+        None
+    }
+
     fn start(
         &self,
         capture: u64,
@@ -494,6 +502,9 @@ pub trait WindowObserver: Send + Sync {
     /// The host answered. Nothing else is reported before this.
     fn connected(&self, hostname: Option<String>);
     fn windows(&self, windows: Vec<WindowInfo>);
+    /// Whether the host's screen is locked or shows another person's session, so that its
+    /// windows cannot be used. Said before each `windows`, by a host that can tell.
+    fn locked(&self, is_locked: bool);
     /// Frames for `window` follow, `width` × `height` pixels, starting with a keyframe.
     fn opened(&self, window: u32, width: u32, height: u32, codec: String);
     fn frame(&self, keyframe: bool, timestamp_us: u64, data: Vec<u8>);
@@ -547,6 +558,9 @@ impl yonda_client::WindowObserver for ObserverBridge {
     }
     fn windows(&self, windows: Vec<attach::WindowInfo>) {
         self.0.windows(windows.into_iter().map(Into::into).collect());
+    }
+    fn locked(&self, is_locked: bool) {
+        self.0.locked(is_locked);
     }
     fn opened(&self, window: u32, width: u32, height: u32, codec: String) {
         self.0.opened(window, width, height, codec);

@@ -170,6 +170,12 @@ final class Probe: WindowObserver, @unchecked Sendable {
         }
     }
 
+    func locked(isLocked: Bool) {
+        events.async {
+            if isLocked, !self.asked { print("the host is locked") }
+        }
+    }
+
     func windows(windows: [WindowInfo]) {
         events.async {
             guard !self.asked else { return }
