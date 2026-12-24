@@ -34,6 +34,8 @@ impl PortSource for LibprocPortSource {
                     cwd: cwd.clone(),
                     worktree: project.as_ref().is_some_and(|project| project.worktree),
                     project: project.as_ref().map(|project| project.name.clone()),
+                    started: None,
+                    agent: None,
                 };
                 match best.get(&port) {
                     Some(existing) if !prefer(&candidate, existing) => {}

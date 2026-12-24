@@ -375,6 +375,8 @@ mod tests {
             cwd: Some("/x/app".to_string()),
             project: Some("app".to_string()),
             worktree: false,
+            started: None,
+            agent: None,
         }
     }
 

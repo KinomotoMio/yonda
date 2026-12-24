@@ -3,9 +3,10 @@
 //! Two channels exist. The port stream (this module) is one-way: the host writes one JSON
 //! object per line and the client reads them. The window channel ([`attach`]) is two-way and
 //! carries video. A [`call`] is neither: it is kept on the host until it is answered, and a
-//! [`notice`] until the agent goes on; the port stream tells of both. Nor is what
-//! [`doctor`] goes by, which an app leaves on its own machine. Nothing here opens a
-//! connection, so this crate builds for every platform a host or a client may run on.
+//! [`notice`] until the agent goes on; the port stream tells of both. What came of
+//! [stopping](stop) a server is what one command prints. Nor is what [`doctor`] goes by a
+//! message, which an app leaves on its own machine. Nothing here opens a connection, so this
+//! crate builds for every platform a host or a client may run on.
 
 pub mod attach;
 pub mod call;
@@ -15,6 +16,7 @@ pub mod keys;
 pub mod notice;
 pub mod record;
 pub mod spare;
+pub mod stop;
 pub mod strategy;
 
 use serde::de::DeserializeOwned;
@@ -43,6 +45,15 @@ pub struct ListeningPort {
     /// The process was started in a linked git worktree.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub worktree: bool,
+    /// When the process was started, in microseconds since 1970: with `pid` it says which one
+    /// was seen, also after the system gave the number to another. Only there if the host would
+    /// [stop](stop) the server. Version 0.2.0 never does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started: Option<u64>,
+    /// The coding agent that started it, as people call it: `Claude Code`. Which of its
+    /// conversations that was stays on the host.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -184,6 +195,8 @@ mod tests {
             cwd: Some("/x/app".to_string()),
             project: Some("app".to_string()),
             worktree: false,
+            started: None,
+            agent: None,
         }
     }
 

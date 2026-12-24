@@ -116,7 +116,21 @@ mod then {
         Ping,
     }
 
-    /// Without the ports, which have not changed.
+    #[derive(Debug, PartialEq, Serialize, Deserialize)]
+    pub struct ListeningPort {
+        pub port: u16,
+        #[serde(rename = "connectHost")]
+        pub connect_host: String,
+        pub pid: i32,
+        pub process: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub cwd: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub project: Option<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        pub worktree: bool,
+    }
+
     #[derive(Debug, PartialEq, Serialize, Deserialize)]
     pub struct HostMessage {
         #[serde(rename = "type")]
@@ -125,6 +139,8 @@ mod then {
         pub version: Option<u32>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub hostname: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub ports: Option<Vec<ListeningPort>>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub calls: Option<Vec<Kept>>,
     }
@@ -244,4 +260,36 @@ fn what_a_later_version_adds_costs_only_itself() {
     let notices = HostMessage::decode(line).unwrap().notices.unwrap();
     assert_eq!(notices.len(), 1);
     assert_eq!(notices[0].about, NoticeAbout::Unknown);
+}
+
+#[test]
+fn a_port_that_can_be_stopped_is_a_port_like_any_other_to_an_older_client() {
+    let port = yonda_protocol::ListeningPort {
+        port: 5173,
+        connect_host: "::1".to_string(),
+        pid: 7,
+        process: "node".to_string(),
+        cwd: Some("/x/shop".to_string()),
+        project: Some("shop".to_string()),
+        worktree: true,
+        started: Some(1_766_000_000_123_456),
+        agent: Some("Codex".to_string()),
+    };
+    let line = HostMessage::snapshot(vec![port.clone()]).encoded_line();
+    assert_eq!(
+        HostMessage::decode(line.trim_end()).unwrap().ports,
+        Some(vec![port.clone()])
+    );
+    let read: then::HostMessage = serde_json::from_str(&line).expect("0.2.0 reads the message");
+    let then = &read.ports.as_ref().unwrap()[0];
+    assert_eq!((then.port, then.pid, then.worktree), (5173, 7, true));
+
+    // As 0.2.0 writes the same one: nothing says that it could be stopped there.
+    let old = HostMessage::decode(&serde_json::to_string(&read).unwrap()).unwrap();
+    let without = yonda_protocol::ListeningPort {
+        started: None,
+        agent: None,
+        ..port
+    };
+    assert_eq!(old.ports, Some(vec![without]));
 }

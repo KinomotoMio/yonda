@@ -380,6 +380,8 @@ mod tests {
             cwd: None,
             project: Some("shop".to_string()),
             worktree: false,
+            started: None,
+            agent: None,
         }])
     }
 

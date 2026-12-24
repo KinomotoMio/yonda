@@ -440,6 +440,8 @@ mod tests {
             cwd: Some(cwd.to_string()),
             project: Some(project.to_string()),
             worktree: false,
+            started: None,
+            agent: None,
         }
     }
 

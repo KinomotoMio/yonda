@@ -167,6 +167,8 @@ mod tests {
             cwd: Some(cwd.to_string()),
             project: None,
             worktree: false,
+            started: None,
+            agent: None,
         }
     }
 
