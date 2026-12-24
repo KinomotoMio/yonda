@@ -7,7 +7,7 @@ import YondaCore
 /// The page a call is about, running, and the part of it the person points at.
 @MainActor
 @Observable
-final class LivePage: NSObject {
+class LivePage: NSObject {
     /// Whether the next click picks a part of the page instead of using it.
     private(set) var pointing = false
     private(set) var pointed: Pointed?
@@ -39,6 +39,7 @@ final class LivePage: NSObject {
     private(set) var uses = 0
 
     @ObservationIgnored private var system: NSKeyValueObservation?
+    @ObservationIgnored private var microphone: NSKeyValueObservation?
     @ObservationIgnored let view = PointableWebView()
     /// The places in it an agent marked.
     let marking = Marking()
@@ -66,6 +67,9 @@ final class LivePage: NSObject {
         // The window goes by the page, so the page has to go by the system and not the window.
         system = NSApp?.observe(\.effectiveAppearance, options: [.initial]) { [weak view] app, _ in
             MainActor.assumeIsolated { view?.web.appearance = app.effectiveAppearance }
+        }
+        microphone = view.web.observe(\.microphoneCaptureState) { [weak self] web, _ in
+            MainActor.assumeIsolated { self?.records(web.microphoneCaptureState != .none) }
         }
         view.web.used = { [weak self] in
             self?.uses += 1
@@ -261,6 +265,16 @@ final class LivePage: NSObject {
             marks.map { mark in
                 Self.box(mark).map { Marking.Spot(box: $0, opening: Self.box((mark as? [String: Any])?["open"])) }
             })
+    }
+
+    // MARK: The microphone
+
+    /// The person has turned away from it, and it runs on. It is not to hear them any more.
+    func stopRecording() { view.web.setMicrophoneCaptureState(.none, completionHandler: nil) }
+
+    /// A page that was allowed to once may begin again without asking.
+    func records(_ now: Bool) {
+        if now, !view.isInFront { stopRecording() }
     }
 
     // MARK: What the person saw

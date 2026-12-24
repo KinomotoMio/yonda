@@ -13,7 +13,7 @@ public struct ViewerView<Accessory: View>: View {
     private let accessory: Accessory
     @AppStorage("showTextBar") private var showTextBar = false
     @AppStorage("showStreamStats") private var showStats = false
-    @State private var pages = ServerPages()
+    @State private var pages: ServerPages
     @State private var pagesHere = ServerPages()
     @State private var here: ServersHere
     @State private var stills = Stills()
@@ -26,11 +26,12 @@ public struct ViewerView<Accessory: View>: View {
         self.init(session: session, calls: calls, here: ServersHere(), accessory: accessory)
     }
 
-    init(session: Session, calls: Calls?, here: ServersHere, shownHere: UInt16? = nil, @ViewBuilder accessory: () -> Accessory) {
+    init(session: Session, calls: Calls?, here: ServersHere, pages: ServerPages? = nil, shownHere: UInt16? = nil, @ViewBuilder accessory: () -> Accessory) {
         self.session = session
         self.calls = calls
         self.accessory = accessory()
         _here = State(initialValue: here)
+        _pages = State(initialValue: pages ?? ServerPages())
         _shownHere = State(initialValue: shownHere)
     }
 
@@ -69,7 +70,10 @@ public struct ViewerView<Accessory: View>: View {
             .onChange(of: session.seeks) { shownHere = nil }
             .onChange(of: calls?.homeVisits) { if !isHome { leave() } }
             // The connection stays: an agent there may call at any time.
-            .onDisappear(perform: session.closeWindow)
+            .onDisappear {
+                shownPage?.stopRecording()
+                session.closeWindow()
+            }
     }
 
     @ViewBuilder private var content: some View {
@@ -107,6 +111,7 @@ public struct ViewerView<Accessory: View>: View {
 
     /// Back to all that is running, where the page is seen as it was left.
     private func leave() {
+        shownPage?.stopRecording()
         if let page = shownPage, let address = shownAddress {
             Task { await stills.keep(address) { await page.still() } }
         }
