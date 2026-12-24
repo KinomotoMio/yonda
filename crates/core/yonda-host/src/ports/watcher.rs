@@ -67,6 +67,12 @@ impl PortWatcher {
             };
             ports.retain(|port| policy.should_mirror(port) || called(port.port));
         }
+        // Of one that would not be stopped nothing is said that is needed to ask for it.
+        for port in &mut ports {
+            if !self.policy.as_ref().is_some_and(|policy| policy.should_mirror(port)) {
+                (port.started, port.agent) = (None, None);
+            }
+        }
         ports
     }
 
@@ -222,6 +228,35 @@ mod tests {
             vec![project.clone()]
         );
         assert_eq!(watcher(scans, None).current_ports(), vec![project, chat_app]);
+    }
+
+    #[test]
+    fn only_a_server_that_would_be_stopped_says_what_is_needed_to_ask() {
+        use crate::calls::tests::{Memory, about};
+
+        let known = |number: u16, cwd: &str| ListeningPort {
+            started: Some(5),
+            agent: Some("Codex".to_string()),
+            ..port(number, cwd)
+        };
+        // The second is offered only because somebody is called to its page.
+        let scans = vec![vec![known(3000, "/Users/someone/app"), known(4001, "/opt/tool")]];
+        let calls = Calls::new(Memory::default());
+        let now = std::time::UNIX_EPOCH.elapsed().unwrap().as_secs();
+        calls.make(about("4001", "Good?", None), &scans[0], now).unwrap();
+        let mut watcher = watcher(scans.clone(), Some(MirrorPolicy::new("/Users/someone", 49152)));
+        watcher.calls = Some(calls);
+        assert_eq!(
+            watcher.current_ports(),
+            [known(3000, "/Users/someone/app"), port(4001, "/opt/tool")]
+        );
+        watcher.policy = None;
+        assert!(
+            watcher
+                .current_ports()
+                .iter()
+                .all(|port| port.started.is_none() && port.agent.is_none())
+        );
     }
 
     #[test]

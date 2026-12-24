@@ -17,11 +17,7 @@ pub struct LibprocPortSource;
 impl PortSource for LibprocPortSource {
     fn scan(&mut self, resolver: &mut ProjectResolver) -> Vec<ListeningPort> {
         let mut best: BTreeMap<u16, ListeningPort> = BTreeMap::new();
-        for pid in all_pids() {
-            let sockets = listening_sockets(pid);
-            if sockets.is_empty() {
-                continue;
-            }
+        for (pid, sockets) in listeners() {
             let cwd = working_directory(pid);
             let process = process_name(pid);
             let project = cwd.as_deref().and_then(|cwd| resolver.project(cwd));
@@ -47,6 +43,12 @@ impl PortSource for LibprocPortSource {
         }
         best.into_values().collect()
     }
+}
+
+/// What each process listens on: the ports, each with an address it is reached at from here.
+pub fn listeners() -> BTreeMap<pid_t, Vec<(u16, String)>> {
+    let all = all_pids().into_iter().map(|pid| (pid, listening_sockets(pid)));
+    all.filter(|(_, sockets)| !sockets.is_empty()).collect()
 }
 
 /// Deterministic choice when several sockets share a port (IPv4 + IPv6, forked workers),
@@ -156,7 +158,7 @@ fn listening_sockets(pid: pid_t) -> Vec<(u16, String)> {
     result
 }
 
-fn working_directory(pid: pid_t) -> Option<String> {
+pub fn working_directory(pid: pid_t) -> Option<String> {
     let mut info = std::mem::MaybeUninit::<libc::proc_vnodepathinfo>::zeroed();
     let size = size_of::<libc::proc_vnodepathinfo>() as c_int;
     // SAFETY: `info` is writable and exactly `size` bytes long.

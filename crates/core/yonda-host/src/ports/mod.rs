@@ -1,5 +1,5 @@
 //! Offering this machine's dev servers: which listening ports are worth mirroring, and when
-//! to tell a client about them.
+//! to tell a client about them; and [stopping] one that nobody needs any more.
 //!
 //! All of this is the same on every platform. Finding the listening ports is not: each
 //! operating system implements [`PortSource`], and says what a home directory is and where
@@ -7,10 +7,14 @@
 
 pub mod policy;
 pub mod project;
+pub mod stopping;
+pub mod tree;
 pub mod watcher;
 
 pub use policy::MirrorPolicy;
 pub use project::{Entry, Project, ProjectResolver};
+pub use stopping::{Processes, Stopping};
+pub use tree::{Conversation, Process};
 pub use watcher::PortWatcher;
 
 use yonda_protocol::ListeningPort;

@@ -86,6 +86,8 @@ the two differ, or when something named in the last column is not where the tabl
 | `MirrorPolicy::new` | entry | `crates/core/yonda-host/src/ports/policy.rs` | The user's home directory, and where the ports the system hands out begin. | `policy` in `crates/adapters/yonda-unix/src/ports.rs`, from `home_directory` and `ephemeral_start` in `crates/adapters/yonda-unix/src/system.rs` |
 | `ProjectResolver::new` | entry | `crates/core/yonda-host/src/ports/project.rs` | What is at a path: nothing, a directory, or a file and its text. Finds the repository and, in a linked worktree, the branch. | `resolver` in `crates/adapters/yonda-unix/src/ports.rs` |
 | `PortWatcher::new` | entry | `crates/core/yonda-host/src/ports/watcher.rs` | The three above, and the machine's name. | `watcher` in `crates/adapters/yonda-unix/src/ports.rs`, with `hostname` in `crates/adapters/yonda-unix/src/system.rs` |
+| `Processes` | platform | `crates/core/yonda-host/src/ports/stopping.rs` | This user's processes: what led to each, what it listens on, which agent it is or was started by. And ending one. | `SystemProcesses` in `crates/adapters/yonda-unix/src/table_macos.rs` |
+| `Stopping::new` | entry | `crates/core/yonda-host/src/ports/stopping.rs` | What `PortWatcher::new` asks for, and the processes. | `stop` in `crates/adapters/yonda-unix/src/ports.rs` |
 | `CallStore` | platform | `crates/core/yonda-host/src/calls.rs` | Keeping calls and their answers, whichever programs are running. | `CallDirectory` in `crates/adapters/yonda-unix/src/calls.rs` (a directory for each call, only for this user) |
 | `NoticeStore` | platform | `crates/core/yonda-host/src/notices.rs` | Keeping, for each conversation, that its agent stopped or waits. | `NoticeDirectory` in `crates/adapters/yonda-unix/src/notices.rs` (a file for each, only for this user) |
 | `Connection::heard` | entry | `crates/core/yonda-host/src/connection.rs` | When a connected client gave a sign of life, by which it counts as connected or not. | `while_heard` in `crates/adapters/yonda-unix/src/connected.rs` |
@@ -124,6 +126,7 @@ several languages. On macOS the Rust and Swift adapters work together.
 |---|---|---|---|
 | Unix integration | `crates/adapters/yonda-unix` | `PortForwarder`, SSH setup, serving, settings and system values | OpenSSH, sockets, libc and the environment |
 | macOS port discovery | `crates/adapters/yonda-unix/src/ports_macos.rs` | `PortSource` | libproc |
+| macOS processes | `crates/adapters/yonda-unix/src/table_macos.rs` | `Processes` | libproc, `sysctl` and signals |
 | Direct connection | `crates/adapters/yonda-direct` | `Offers`, `Link`, `Shortcut` and `Connector` | QUIC over UDP |
 | Native window integration | `platforms/darwin/Sources/macOS/YondaHostKit`, `YondaViewerKit` and `YondaVideo` | `WindowProvider` and `WindowObserver` through the FFI | ScreenCaptureKit, VideoToolbox, CoreGraphics and AppKit |
 

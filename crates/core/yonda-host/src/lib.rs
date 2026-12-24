@@ -2,7 +2,7 @@
 //!
 //! - [`calls`]: an agent here that needs a person, and what they answer;
 //! - [`notices`]: that an agent here stopped or waits, for a person who is not looking;
-//! - [`ports`]: which of its dev servers to offer a client, and when to say so;
+//! - [`ports`]: which of its dev servers to offer a client, when to say so, and stopping one;
 //! - [`share`]: its windows, shown to a client and acted on from there;
 //! - [`pacing`]: how much video to send, by exchangeable strategies;
 //! - [`record`]: what each stream and its path did, kept to be asked for and played back.

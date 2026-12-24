@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use yonda_host::ports::Entry;
 use yonda_host::{MirrorPolicy, PortSource, PortWatcher, ProjectResolver};
+use yonda_protocol::stop::Stopped;
 
 use crate::system;
 
@@ -46,6 +47,22 @@ pub fn watcher(include_all: bool) -> Option<PortWatcher> {
     watcher.calls = Some(crate::calls::here());
     watcher.notices = Some(crate::notices::here());
     Some(watcher)
+}
+
+/// Stops the server on a port of this machine: the process that was `seen` there, by its number
+/// and the time it was started, or whichever [`watcher`] tells of. Takes seven seconds at most.
+/// `None` where this operating system has no port source yet.
+pub fn stop(port: u16, seen: Option<(i32, u64)>, forced: bool) -> Option<Stopped> {
+    #[cfg(target_os = "macos")]
+    {
+        let processes = Box::new(crate::table_macos::SystemProcesses::default());
+        Some(yonda_host::ports::Stopping::new(source()?, policy(), resolver(), processes).stop(port, seen, forced))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (port, seen, forced);
+        None
+    }
 }
 
 /// The project the directory is in.

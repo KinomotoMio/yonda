@@ -1,0 +1,512 @@
+//! Which processes a dev server is made of. It is seldom one: a package manager starts a
+//! watcher, which starts the server, and ending only the one that listens leaves the others to
+//! start it again. What does not belong to it is close by: the shell the person types in, their
+//! editor, and the agent that started it.
+
+use std::fmt;
+
+use yonda_protocol::ListeningPort;
+
+use crate::calls::{AGENTS, PROGRAMS};
+
+/// A process of this user, as far as stopping a server needs to know it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Process {
+    pub pid: i32,
+    pub parent: i32,
+    pub group: i32,
+    /// In microseconds since 1970. With `pid` it says which process is meant.
+    pub started: u64,
+    /// What its program is called, without the way there.
+    pub name: String,
+    /// Its program is a part of an application, and not only a tool that one brings along.
+    pub in_an_app: bool,
+    /// Every port it listens on. Several processes can hold the same one.
+    pub listens: Vec<u16>,
+    /// The directory it works in. Known only of one that listens.
+    pub folder: Option<String>,
+    /// What people call the agent, if the program is one ([`agent_of`]).
+    pub agent: Option<String>,
+    pub conversation: Conversation,
+}
+
+impl Process {
+    /// Whether the two are the same process, whatever else has become of it.
+    pub fn is(&self, other: &Process) -> bool {
+        (self.pid, self.started) == (other.pid, other.started)
+    }
+}
+
+/// In which conversation with an agent a process was started, by the variables it was given.
+#[derive(Clone, PartialEq, Eq)]
+pub enum Conversation {
+    /// The system does not show with which it was started. macOS hides that of its own
+    /// programs, the shells included. It says nothing, and is not to be taken for `None`.
+    Hidden,
+    None,
+    /// `id` stays in this process: it is never printed, noted or sent.
+    Of {
+        agent: String,
+        id: String,
+    },
+}
+
+impl Conversation {
+    /// What a `variable` it was started with says.
+    pub fn from_variables(variable: impl Fn(&str) -> Option<String>) -> Self {
+        let mut agents = AGENTS.iter();
+        let found = agents.find_map(|(name, agent)| Some((*agent, variable(name).filter(|id| !id.is_empty())?)));
+        found.map_or(Conversation::None, |(agent, id)| Conversation::Of {
+            agent: agent.to_string(),
+            id,
+        })
+    }
+
+    fn agent(&self) -> Option<&str> {
+        match self {
+            Conversation::Of { agent, .. } => Some(agent),
+            Conversation::Hidden | Conversation::None => None,
+        }
+    }
+}
+
+impl fmt::Debug for Conversation {
+    fn fmt(&self, to: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Conversation::Hidden => to.write_str("Hidden"),
+            Conversation::None => to.write_str("None"),
+            Conversation::Of { agent, .. } => write!(to, "Of({agent})"),
+        }
+    }
+}
+
+/// These run the script they are given.
+const INTERPRETERS: [&str; 3] = ["node", "bun", "deno"];
+
+/// They run a command in their own group, and hold what was typed into them.
+const EDITORS: [&str; 7] = ["vi", "vim", "nvim", "emacs", "nano", "pico", "hx"];
+
+/// What people call the agent that a process is, by the path of its program and the arguments
+/// it was started with, its own name first.
+pub fn agent_of(program: &str, arguments: &[String]) -> Option<&'static str> {
+    let named = |path: &str| {
+        let mut programs = PROGRAMS.iter();
+        programs.find_map(|(name, _, agent)| (last(path) == *name).then_some(*agent))
+    };
+    // Claude Code's program is called what its version is.
+    let versioned = |path: &str| {
+        let (directory, _) = path.rsplit_once('/')?;
+        directory.ends_with("/claude/versions").then_some("Claude Code")
+    };
+    let script = || {
+        let mut given = arguments.iter().skip(1).take(2);
+        let script = given.find(|argument| !argument.starts_with('-'))?;
+        let mut programs = PROGRAMS.iter();
+        let packaged = programs.find_map(|(_, package, agent)| script.contains(package).then_some(*agent));
+        packaged.or_else(|| named(script))
+    };
+    named(program)
+        .or_else(|| versioned(program))
+        .or_else(|| named(arguments.first()?))
+        .or_else(|| INTERPRETERS.contains(&last(program)).then(script)?)
+}
+
+fn last(path: &str) -> &str {
+    path.rsplit('/').next().unwrap_or(path)
+}
+
+/// The processes that go when `server` is to stop listening on `port`, the one that led to the
+/// others first: as far up as each was started for this server alone, and all there is below.
+pub fn run_of(server: &Process, port: u16, all: &[Process]) -> Vec<Process> {
+    let mut top = server;
+    // Of the nearest process so far that shows it.
+    let mut said = &server.conversation;
+    // The list was not made in one moment, so nothing says that it is a tree.
+    for _ in all {
+        let Some(parent) = all.iter().find(|parent| parent.pid == top.parent) else {
+            break;
+        };
+        let is_shared = parent.group != server.group
+            || parent.in_an_app
+            || parent.agent.is_some()
+            || EDITORS.contains(&parent.name.as_str())
+            || (!parent.listens.contains(&port) && has_another_child(parent, top, server, port, all));
+        // The agent itself was not started in the conversation that it has.
+        let is_the_agent = matches!(said, Conversation::Of { .. })
+            && parent.conversation != Conversation::Hidden
+            && parent.conversation != *said;
+        if is_shared || is_the_agent {
+            break;
+        }
+        if parent.conversation != Conversation::Hidden {
+            said = &parent.conversation;
+        }
+        top = parent;
+    }
+    let mut run = vec![top.clone()];
+    let mut at = 0;
+    while at < run.len() {
+        let above = run[at].pid;
+        let below = all
+            .iter()
+            .filter(|process| process.parent == above && !run.iter().any(|known| known.pid == process.pid));
+        let below: Vec<Process> = below.cloned().collect();
+        run.extend(below);
+        at += 1;
+    }
+    run
+}
+
+/// Whether `parent` has a child beside the one that leads to `server`. Workers of the same
+/// server, which share its port, are no others.
+fn has_another_child(parent: &Process, child: &Process, server: &Process, port: u16, all: &[Process]) -> bool {
+    all.iter().any(|other| {
+        other.parent == parent.pid
+            && other.pid != child.pid
+            && !(other.listens.contains(&port) && other.folder.is_some() && other.folder == server.folder)
+    })
+}
+
+/// Whether an agent is at work inside the run, as in a terminal or a web page for agents that a
+/// server offers. One that an agent started is not meant: there the whole run is of the same
+/// conversation.
+pub fn works_inside(run: &[Process]) -> bool {
+    run.iter().any(|process| {
+        let is_in_another =
+            |above: &Process| above.conversation != Conversation::Hidden && above.conversation != process.conversation;
+        process.agent.is_some()
+            || (matches!(process.conversation, Conversation::Of { .. }) && above(process, run).any(is_in_another))
+    })
+}
+
+/// What people call the agent that started the server: what the nearest process says that
+/// shows with which variables it was started.
+pub fn started_by(server: &Process, run: &[Process]) -> Option<String> {
+    let mut known = std::iter::once(server).chain(above(server, run));
+    let nearest = known.find(|process| process.conversation != Conversation::Hidden)?;
+    nearest.conversation.agent().map(str::to_string)
+}
+
+/// The processes of `run` that led to `process`, the nearest first.
+fn above<'a>(process: &Process, run: &'a [Process]) -> impl Iterator<Item = &'a Process> {
+    let parent = |pid: i32| run.iter().find(move |other| other.pid == pid);
+    std::iter::successors(parent(process.parent), move |process| parent(process.parent)).take(run.len())
+}
+
+/// Says of a port what a client has to know to ask for its server to be stopped, if the
+/// server would be, and which agent started it.
+pub fn describe(port: &mut ListeningPort, all: &[Process]) {
+    let is_it = |process: &&Process| process.pid == port.pid && process.listens.contains(&port.port);
+    let Some(server) = all.iter().find(is_it) else { return };
+    let run = run_of(server, port.port, all);
+    port.agent = started_by(server, &run);
+    port.started = (!works_inside(&run)).then_some(server.started);
+}
+
+/// What people call the agents at work under a process, such as a terminal or an editor.
+/// `parent` also knows the processes of other users: between a terminal and its shell there may
+/// be one. What a terminal multiplexer runs is under no terminal.
+pub fn agents_below(pid: i32, all: &[Process], parent: impl Fn(i32) -> Option<i32>) -> Vec<String> {
+    let leads_there = |process: &&Process| {
+        let mut above = std::iter::successors(Some(process.pid), |pid| parent(*pid).filter(|parent| *parent > 0));
+        // No tree is so deep. The processes may change while it is looked at.
+        above.by_ref().skip(1).take(256).any(|above| above == pid)
+    };
+    let agents = all.iter().filter(|process| process.agent.is_some());
+    let mut names: Vec<String> = agents
+        .filter(leads_there)
+        .filter_map(|process| process.agent.clone())
+        .collect();
+    names.sort();
+    names.dedup();
+    names
+}
+
+#[cfg(test)]
+pub(super) mod tests {
+    use super::*;
+
+    pub const PORT: u16 = 5173;
+
+    /// One that shows it was started by the person, in a group of its own with the others made
+    /// here.
+    pub fn process(pid: i32, parent: i32, name: &str) -> Process {
+        Process {
+            pid,
+            parent,
+            group: 10,
+            started: u64::from(pid.unsigned_abs()) * 1000,
+            name: name.to_string(),
+            in_an_app: false,
+            listens: Vec::new(),
+            folder: None,
+            agent: None,
+            conversation: Conversation::None,
+        }
+    }
+
+    pub fn serving(pid: i32, parent: i32, name: &str) -> Process {
+        Process {
+            listens: vec![PORT],
+            folder: Some("/home/shop".to_string()),
+            ..process(pid, parent, name)
+        }
+    }
+
+    pub fn of(id: &str) -> Conversation {
+        Conversation::Of {
+            agent: "Claude Code".to_string(),
+            id: id.to_string(),
+        }
+    }
+
+    pub fn agent(pid: i32, parent: i32) -> Process {
+        Process {
+            agent: Some("Claude Code".to_string()),
+            ..process(pid, parent, "claude")
+        }
+    }
+
+    /// The person's shell, which has a group of its own.
+    pub fn shell(pid: i32) -> Process {
+        Process {
+            group: pid,
+            conversation: Conversation::Hidden,
+            ..process(pid, 1, "zsh")
+        }
+    }
+
+    fn hidden(process: Process) -> Process {
+        Process {
+            conversation: Conversation::Hidden,
+            ..process
+        }
+    }
+
+    fn within(id: &str, process: Process) -> Process {
+        Process {
+            conversation: of(id),
+            ..process
+        }
+    }
+
+    /// The run of the process `pid`, by number.
+    fn run(pid: i32, all: &[Process]) -> Vec<i32> {
+        let server = all.iter().find(|process| process.pid == pid).unwrap();
+        run_of(server, PORT, all).iter().map(|process| process.pid).collect()
+    }
+
+    fn inside(pid: i32, all: &[Process]) -> bool {
+        let server = all.iter().find(|process| process.pid == pid).unwrap();
+        works_inside(&run_of(server, PORT, all))
+    }
+
+    #[test]
+    fn a_package_manager_and_a_watcher_go_with_the_server_and_the_shell_stays() {
+        let all = [
+            shell(5),
+            process(10, 5, "npm"),
+            hidden(process(11, 10, "sh")),
+            process(12, 11, "nodemon"),
+            serving(13, 12, "node"),
+            process(14, 13, "esbuild"),
+        ];
+        assert_eq!(run(13, &all), [10, 11, 12, 13, 14]);
+    }
+
+    #[test]
+    fn a_shell_that_starts_it_again_and_again_goes_also_where_its_variables_are_hidden() {
+        for conversation in [Conversation::None, of("a")] {
+            let of_it = |process: Process| Process {
+                conversation: conversation.clone(),
+                ..process
+            };
+            let all = [
+                hidden(process(10, 1, "sh")),
+                hidden(process(11, 10, "sh")),
+                of_it(serving(12, 11, "node")),
+            ];
+            assert_eq!(run(12, &all), [10, 11, 12]);
+        }
+    }
+
+    #[test]
+    fn what_was_started_beside_it_is_left_alone() {
+        // One script starts two servers, in one group.
+        let mut all = vec![
+            process(10, 1, "sh"),
+            serving(11, 10, "node"),
+            Process {
+                listens: vec![8787],
+                ..process(12, 10, "wrangler")
+            },
+        ];
+        assert_eq!(run(11, &all), [11]);
+        // A group is no sign of belonging together: a stranger may have joined it.
+        all[2].parent = 1;
+        assert_eq!(run(11, &all), [10, 11]);
+    }
+
+    #[test]
+    fn an_application_and_an_editor_that_run_it_stay() {
+        let editor = Process {
+            in_an_app: true,
+            ..process(10, 1, "Editor Helper")
+        };
+        let below = [process(11, 10, "npm"), serving(12, 11, "node")];
+        assert_eq!(run(12, &[std::slice::from_ref(&editor), &below].concat()), [11, 12]);
+        // It runs the server with a program of its own.
+        let own = Process {
+            in_an_app: true,
+            ..serving(12, 10, "Editor Helper")
+        };
+        assert_eq!(run(12, &[editor, own.clone()]), [12]);
+        // An application that is being worked on goes with what started it.
+        assert_eq!(run(12, &[process(10, 5, "npm"), own]), [10, 12]);
+        let all = [process(10, 5, "vim"), process(11, 10, "sh"), serving(12, 11, "node")];
+        assert_eq!(run(12, &all), [11, 12]);
+    }
+
+    #[test]
+    fn it_ends_below_the_agent_that_started_it() {
+        // Its only child, in its group.
+        let known = [
+            agent(10, 5),
+            hidden(within("a", process(11, 10, "zsh"))),
+            within("a", serving(12, 11, "node")),
+        ];
+        assert_eq!(run(12, &known), [11, 12]);
+        assert!(!inside(12, &known));
+        // Under a name nobody knows. It was not started in the conversation it has.
+        for conversation in [Conversation::None, of("whoever started it")] {
+            let mut unknown = known.clone();
+            unknown[0].agent = None;
+            unknown[0].conversation = conversation;
+            assert_eq!(run(12, &unknown), [11, 12]);
+        }
+    }
+
+    #[test]
+    fn a_master_goes_with_its_workers_and_a_helper() {
+        let master = [
+            serving(10, 5, "python"),
+            process(11, 10, "tracker"),
+            serving(12, 10, "python"),
+            serving(13, 10, "python"),
+        ];
+        assert_eq!(run(12, &master), [10, 11, 12, 13]);
+        // It gave the socket away.
+        let mut without = master.to_vec();
+        without.remove(1);
+        without[0].listens.clear();
+        assert_eq!(run(12, &without), [10, 12, 13]);
+        // The same number, for another project.
+        without[2].folder = Some("/home/blog".to_string());
+        assert_eq!(run(12, &without), [12]);
+    }
+
+    #[test]
+    fn an_agent_at_work_inside_is_noticed() {
+        let mut all = vec![process(10, 5, "npm"), serving(11, 10, "node"), agent(12, 11)];
+        assert!(inside(11, &all));
+        // Of one that is not known, by what it runs.
+        all[2] = process(12, 11, "helper");
+        assert!(!inside(11, &all));
+        all.push(hidden(process(13, 12, "sh")));
+        all.push(within("b", process(14, 13, "cargo")));
+        assert!(inside(11, &all));
+        // Also in a server that an agent started itself.
+        for process in &mut all[..3] {
+            process.conversation = of("a");
+        }
+        assert!(inside(11, &all));
+        all[4].conversation = of("a");
+        assert!(!inside(11, &all));
+    }
+
+    #[test]
+    fn a_port_says_who_started_its_server_and_whether_it_would_be_stopped() {
+        let mut port = ListeningPort {
+            port: PORT,
+            connect_host: "::1".to_string(),
+            pid: 12,
+            process: "ruby".to_string(),
+            cwd: None,
+            project: None,
+            worktree: false,
+            started: None,
+            agent: None,
+        };
+        let mut all = vec![
+            within("a", process(10, 1, "npm")),
+            hidden(process(11, 10, "sh")),
+            hidden(serving(12, 11, "ruby")),
+        ];
+        describe(&mut port, &all);
+        assert_eq!(
+            (port.started, port.agent.as_deref()),
+            (Some(12_000), Some("Claude Code"))
+        );
+        all.push(agent(13, 12));
+        describe(&mut port, &all);
+        assert_eq!((port.started, port.agent.as_deref()), (None, Some("Claude Code")));
+    }
+
+    #[test]
+    fn agents_are_found_below_an_application_past_what_belongs_to_the_system() {
+        let mut all = vec![process(10, 1, "Terminal"), agent(13, 12), agent(23, 22), agent(33, 1)];
+        all[2].agent = Some("Codex".to_string());
+        // 11 is `login`, which is not in the list.
+        let parent = |pid: i32| {
+            Some(
+                [(13, 12), (12, 11), (11, 10), (23, 11), (10, 1), (33, 1)]
+                    .iter()
+                    .find(|it| it.0 == pid)?
+                    .1,
+            )
+        };
+        assert_eq!(agents_below(10, &all, parent), ["Claude Code", "Codex"]);
+        assert_eq!(agents_below(33, &all, parent), [""; 0]);
+        assert_eq!(agents_below(12, &all, parent), ["Claude Code"]);
+    }
+
+    #[test]
+    fn an_agent_is_known_by_its_program_or_its_script() {
+        let is = |program: &str, arguments: &[&str]| {
+            let arguments: Vec<String> = arguments.iter().map(|argument| argument.to_string()).collect();
+            agent_of(program, &arguments)
+        };
+        let node = "/opt/homebrew/bin/node";
+        assert_eq!(is("/x/bin/claude", &["claude"]), Some("Claude Code"));
+        assert_eq!(is("/x/share/claude/versions/2.1.9", &["-"]), Some("Claude Code"));
+        assert_eq!(
+            is("/Applications/Codex.app/Contents/Resources/codex", &[]),
+            Some("Codex")
+        );
+        assert_eq!(is(node, &["node", "/opt/homebrew/bin/codex"]), Some("Codex"));
+        let package = "/x/node_modules/@anthropic-ai/claude-code/cli.js";
+        assert_eq!(is(node, &["node", "--no-warnings", package]), Some("Claude Code"));
+        // One that gave itself a name.
+        assert_eq!(is(node, &["claude", "", ""]), Some("Claude Code"));
+
+        assert_eq!(is("/Applications/Claude.app/Contents/MacOS/Claude", &[]), None);
+        assert_eq!(is(node, &["node", "/x/claude/versions/server.js"]), None);
+        assert_eq!(is(node, &["node", "build.js", "claude"]), None);
+        assert_eq!(is("/usr/bin/vim", &["vim", package]), None);
+        assert_eq!(is("/usr/bin/tail", &["tail", "/x/codex"]), None);
+    }
+
+    #[test]
+    fn a_conversation_is_known_by_its_variable_and_never_printed() {
+        let started = |given: &'static [(&str, &str)]| {
+            Conversation::from_variables(|name| {
+                let found = given.iter().find(|(given, _)| *given == name);
+                found.map(|(_, value)| value.to_string())
+            })
+        };
+        assert_eq!(started(&[("CODEX_THREAD_ID", "")]), Conversation::None);
+        let both = started(&[("CLAUDE_CODE_SESSION_ID", "secret"), ("CODEX_THREAD_ID", "secret")]);
+        assert_eq!(both.agent(), Some("Codex"));
+        assert!(!format!("{both:?}").contains("secret"));
+    }
+}

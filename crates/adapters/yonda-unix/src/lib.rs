@@ -10,6 +10,7 @@
 //! | The core asks for | Here |
 //! |---|---|
 //! | `ports::PortSource` | [`ports`] (macOS so far) |
+//! | `ports::Processes` | [`ports`], which stops a server (macOS so far) |
 //! | a home directory, a host name, where system ports begin | [`system`] |
 //! | `calls::CallStore` | [`calls`] |
 //! | `notices::NoticeStore` | [`notices`] |
@@ -51,6 +52,8 @@ pub mod signals;
 pub mod ssh_control;
 pub mod system;
 pub mod system_ssh;
+#[cfg(target_os = "macos")]
+mod table_macos;
 
 /// Every strategy a host on this platform can be told to use: the core's for pacing, and
 /// the direct connection's for transport.
