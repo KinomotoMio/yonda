@@ -68,6 +68,7 @@ public final class Session {
     public private(set) var recentHosts: [String] = []
 
     @ObservationIgnored let video = VideoView()
+    @ObservationIgnored let unseen: Unseen
     @ObservationIgnored let clipboard: SharedClipboard
     @ObservationIgnored private let sshArgs: [String]
     @ObservationIgnored private let remoteYonda: String?
@@ -94,6 +95,7 @@ public final class Session {
     init(arguments: Arguments, servers: HostServers, clipboard: SharedClipboard) {
         self.servers = servers
         self.clipboard = clipboard
+        unseen = Unseen(video)
         sshArgs = arguments.values("--ssh-arg")
         remoteYonda = arguments.value("--remote-yonda")
         remembersHosts = arguments.value("--host") == nil
@@ -103,6 +105,10 @@ public final class Session {
         video.send = { [weak self] event in
             debugLog("input \(event)")
             try? self?.connection?.input(event: event)
+        }
+        unseen.changed = { [weak self] resting in
+            debugLog(resting ? "nobody sees the picture: resting" : "the picture is seen again")
+            try? self?.connection?.rest(resting: resting)
         }
         video.willPaste = { [weak self] in self?.bringClipboard() }
         video.edgeChanged = { [weak self] edge in
@@ -233,6 +239,8 @@ public final class Session {
         viewer = nextViewerState(state: viewer, event: .connected(attempt: attempt))
         windowsHostname = hostname
         remember(host)
+        // It was said to the connection before this one, and holds for that one only.
+        if unseen.isResting { try? connection?.rest(resting: true) }
         refresh()
     }
 

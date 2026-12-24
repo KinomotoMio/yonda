@@ -195,6 +195,36 @@ private func flush(_ listener: Listener) async {
         }
     }
 
+    @Test func thatNobodyLooksIsSaidAgainToANewConnection() async throws {
+        let session = Session(
+            arguments: Arguments(["--host", "1"]), servers: HostServers(), clipboard: SharedClipboard())
+        var (isVisible, now) = (true, 100.0)
+        session.unseen.isVisible = { isVisible }
+        session.unseen.now = { now }
+        func connect() async throws -> TestConnection {
+            let listener = try #require(session.beginConnection())
+            let connection = TestConnection()
+            session.finishConnection(.success(connection), for: listener)
+            listener.connected(hostname: nil)
+            await flush(listener)
+            return connection
+        }
+        let first = try await connect()
+        #expect(first.recorded.rests.isEmpty)
+        isVisible = false
+        session.unseen.look()
+        now += 3
+        session.unseen.look()
+        #expect(first.recorded.rests == [true])
+        let second = try await connect()
+        #expect(second.recorded.rests == [true])
+        isVisible = true
+        session.unseen.look()
+        #expect(second.recorded.rests == [true, false])
+        #expect(first.recorded.rests == [true])
+        session.disconnect()
+    }
+
     @Test func aHostWithoutPeriodicFeedbackCanBeQuiet() async throws {
         let (session, listener) = try startedSession()
         #expect(session.phase == .connecting)

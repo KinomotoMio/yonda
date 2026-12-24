@@ -396,6 +396,11 @@ if "$REMOTE_BIN" help | grep -q "host attach"; then
         swift test --package-path "$YONDA_TEST_SWIFT_PACKAGE" --skip-build --no-parallel --filter SessionLoopbackTests
     fi
 
+    step "app: nothing is sent while nobody sees the picture, and it is there at once afterwards"
+    OUT="$("$APP" --probe --host yonda-it "${ssh_opts[@]}" --window 1 --frames 40 --rest 3 2>&1)" || die "the picture did not come back: $OUT"
+    printf '%s\n' "$OUT" | grep '^rest: '
+    case "$OUT" in *"rest: 0 frames in"*"rest: first picture"*) ;; *) die "frames came while the client rested: $OUT" ;; esac
+
     step "app: a client that says it lost frames is mended by the encoder, without a keyframe"
     here() { YONDA_HOME="$TMP/home/.yonda" "$BIN" host "$@"; }
     lost() { "$BIN" window yonda-it 1 --frames 90 --lose-after 60 "${ssh_opts[@]}" 2>&1 | grep -o '([0-9]* keyframes, [0-9]* that mend'; }

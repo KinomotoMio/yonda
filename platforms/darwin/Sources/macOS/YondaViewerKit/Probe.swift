@@ -26,6 +26,9 @@ final class Probe: WindowObserver, @unchecked Sendable {
         var age = false
         /// The largest picture to ask for, as the app does for the room it has.
         var size: (width: UInt32, height: UInt32)?
+        /// Have the host rest for this many seconds halfway through, as the app does when
+        /// its window is covered.
+        var rest: Double?
     }
 
     private let options: Options
@@ -42,6 +45,11 @@ final class Probe: WindowObserver, @unchecked Sendable {
     private var clicked = false
     private var asked = false
     private var lastPicture: CVPixelBuffer?
+    /// Frames that came while the host was to rest, and when it was told to go on.
+    private var cameAtRest: Int?
+    private var woken: Date?
+    private var told = false
+    private var hasRested = false
     private lazy var decoder = H264Decoder { [unowned self] picture in
         self.lastPicture = picture
         self.decoded += 1
@@ -60,7 +68,9 @@ final class Probe: WindowObserver, @unchecked Sendable {
             fail(message(of: error))
         }
         events.resume()
-        DispatchQueue.global().asyncAfter(deadline: .now() + 30) { self.fail("gave up after 30 seconds") }
+        DispatchQueue.global().asyncAfter(deadline: .now() + 30 + (options.rest ?? 0)) {
+            self.fail("gave up after 30 seconds")
+        }
         dispatchMain()
     }
 
@@ -74,7 +84,7 @@ final class Probe: WindowObserver, @unchecked Sendable {
     }
 
     private func finishIfDone() {
-        guard decoded >= options.frames, let picture = lastPicture else { return }
+        guard decoded >= options.frames, let picture = lastPicture, options.rest == nil || hasRested else { return }
         if let click = options.click, lit(in: picture) != TestPattern.quarter(atX: click.x, y: click.y) { return }
         if let path = options.savePath, !writePNG(picture, to: path) { fail("could not save \(path)") }
         let quarters = (0..<4).map { index -> String in
@@ -87,6 +97,18 @@ final class Probe: WindowObserver, @unchecked Sendable {
         print("quarters: \(quarters.joined(separator: " "))")
         connection?.disconnect()
         exit(0)
+    }
+
+    /// Counts what still comes a second after saying so: what was on its way is there by then.
+    private func rest(for seconds: Double) {
+        try? connection?.rest(resting: true)
+        events.asyncAfter(deadline: .now() + 1) { self.cameAtRest = 0 }
+        events.asyncAfter(deadline: .now() + 1 + seconds) {
+            print("rest: \(self.cameAtRest ?? 0) frames in \(seconds) s")
+            self.cameAtRest = nil
+            self.woken = Date()
+            try? self.connection?.rest(resting: false)
+        }
     }
 
     private func sayAge() {
@@ -131,6 +153,7 @@ final class Probe: WindowObserver, @unchecked Sendable {
     func frame(keyframe: Bool, timestampUs: UInt64, data: Data) {
         events.async {
             self.received += 1
+            if let came = self.cameAtRest { self.cameAtRest = came + 1 }
             let decoded = self.decoder.decode(data, timestampUs: timestampUs)
             try? self.connection?.shown(timestampUs: timestampUs)
             if decoded {
@@ -138,6 +161,15 @@ final class Probe: WindowObserver, @unchecked Sendable {
                 self.sinceSaid += 1
             } else {
                 try? self.connection?.requestKeyframe()
+            }
+            if let woken = self.woken, decoded {
+                print("rest: first picture \(Int(Date().timeIntervalSince(woken) * 1000)) ms after waking\(keyframe ? ", a keyframe" : "")")
+                self.woken = nil
+                self.hasRested = true
+            }
+            if let rest = self.options.rest, !self.told, self.decoded >= self.options.frames / 2 {
+                self.told = true
+                self.rest(for: rest)
             }
             if let click = self.options.click, !self.clicked, self.decoded >= self.options.frames / 2 {
                 self.clicked = true
@@ -171,7 +203,7 @@ final class Probe: WindowObserver, @unchecked Sendable {
 }
 
 /// `--probe --host <host> [--window <id>] [--frames <n>] [--click <x,y>] [--save <file.png>] [--stats]
-/// [--fps <n>] [--bitrate <bits a second>] [--age] [--size <w>x<h>]
+/// [--fps <n>] [--bitrate <bits a second>] [--age] [--size <w>x<h>] [--rest <seconds>]
 /// [--ssh-arg <arg>]... [--remote-yonda <path>]`
 public enum ProbeCommand {
     public static func run(_ arguments: Arguments) -> Never {
@@ -186,6 +218,7 @@ public enum ProbeCommand {
         options.framesPerSecond = arguments.value("--fps").flatMap(UInt32.init) ?? 30
         options.bitrate = arguments.value("--bitrate").flatMap(UInt32.init)
         options.age = arguments.has("--age")
+        options.rest = arguments.value("--rest").flatMap(Double.init)
         if let size = arguments.value("--size")?.split(separator: "x").compactMap({ UInt32($0) }), size.count == 2 {
             options.size = (size[0], size[1])
         }

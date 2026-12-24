@@ -11,6 +11,8 @@ final class VideoView: NSView {
     var willPaste: (() -> Void)?
     /// Told what the picture's top edge looks like, when it begins and while it changes.
     var edgeChanged: ((PictureEdge) -> Void)?
+    /// Told when the view has come into a window, or out of one.
+    var windowChanged: (() -> Void)?
     /// How round the corners of what is shown are, as a share of its width. What a picture
     /// has outside of them is black, and is left out.
     var roundness: CGFloat = 0 {
@@ -56,6 +58,11 @@ final class VideoView: NSView {
                 [weak self] _ in self?.letGo()
             }
         }
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        windowChanged?()
     }
 
     /// Has everything come up that the host was told is down. From here on this view does not

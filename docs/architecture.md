@@ -212,6 +212,13 @@ or statistics report. With a window open, the core reports whole seconds
 of silence starting at 2.5 seconds, and only for a host that has declared
 periodic feedback. An older host can stay quiet on a static picture.
 
+When the picture has been out of sight for three seconds, because its window is covered,
+minimised, on another desktop or on a display that is off, the
+[viewer](../platforms/darwin/Sources/macOS/YondaViewerKit/Unseen.swift) has the host
+[rest](#a-window-from-one-machine-to-the-other), and has it go on as soon as the picture
+can be seen again. The last picture stays meanwhile. This is said again to each new
+connection. A host of version 0.2.0 does not know it and goes on sending.
+
 The [picture policy](../crates/core/yonda-client/src/picture.rs) converts
 viewer choices to capture options. Size, frame rate and bitrate are chosen
 apart from each other: fitting the window (the default), full size, 1080p or
