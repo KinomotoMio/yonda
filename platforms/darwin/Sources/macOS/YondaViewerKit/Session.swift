@@ -84,10 +84,22 @@ public final class Session {
     /// something: the connection is not carrying. Nil while it is.
     public private(set) var silentSeconds: Int?
     public private(set) var recentHosts: [String] = []
+    /// Files on their way there, one lot at a time, or there and not pasted yet.
+    private(set) var bringing: Bringing?
 
     @ObservationIgnored let video = VideoView()
     @ObservationIgnored let unseen: Unseen
     @ObservationIgnored let clipboard: SharedClipboard
+    /// Copies files to a host reached with these arguments. Takes its time.
+    @ObservationIgnored var copyFiles: @Sendable (String, [String], [String]) throws -> [String] = {
+        try sendFiles(host: $0, sshArgs: $1, files: $2)
+    }
+    /// Which lot of files is the present one.
+    @ObservationIgnored private var lot = 0
+    /// Goes up whenever the person types or clicks in the window.
+    @ObservationIgnored private var deeds = 0
+    /// Files that arrived while no window was there to give them to.
+    @ObservationIgnored private var undelivered: (Clipboard, Bringing)?
     @ObservationIgnored private let player: SoundPlaying
     @ObservationIgnored private let soundDefaults: UserDefaults
     @ObservationIgnored private let sshArgs: [String]
@@ -130,6 +142,7 @@ public final class Session {
         host = arguments.value("--host") ?? recent.first ?? ""
         video.send = { [weak self] event in
             debugLog("input \(event)")
+            if event.isDeed { self?.deeds += 1 }
             try? self?.connection?.input(event: event)
         }
         unseen.changed = { [weak self] resting in
@@ -137,6 +150,13 @@ public final class Session {
             try? self?.connection?.rest(resting: resting)
         }
         video.willPaste = { [weak self] in self?.bringClipboard() }
+        video.willPasteFiles = { [weak self] in
+            guard let self, let (files, state) = clipboard.filesToPaste() else { return false }
+            bring(files: files, pasting: state)
+            return true
+        }
+        video.takesFiles = { [weak self] in self?.canBring ?? false }
+        video.filesDropped = { [weak self] in self?.bring(files: $0) }
         video.edgeChanged = { [weak self] edge in
             if let self, pictureSize != nil { pictureEdge = edge }
         }
@@ -340,6 +360,9 @@ public final class Session {
         windowsHostname = nil
         clipboard.forget()
         isLocked = false
+        lot += 1
+        bringing = nil
+        undelivered = nil
         windows = []
         clearPicture()
     }
@@ -396,6 +419,7 @@ public final class Session {
             guard let video = self?.video else { return }
             video.window?.makeFirstResponder(video)
         }
+        deliver()
     }
 
     func failed(message: String) {
@@ -482,16 +506,74 @@ public final class Session {
     /// to the host: its input method never sees it.
     public func sendTyped() {
         guard !typed.isEmpty else { return }
+        deeds += 1
         try? connection?.input(event: .text(text: typed))
         typed = ""
     }
 
     /// Goes ahead of the keys that paste it.
     private func bringClipboard() {
+        if bringing?.isThere == true { bringing = nil }
         switch clipboard.toPaste() {
         case .nothingNew: break
         case .clipboard(let clipboard): try? connection?.input(event: .clipboard(clipboard: clipboard))
         case .tooLarge: problem = String(localized: "What you copied is too large to paste on \(hostLabel). Copy a smaller part of it.")
+        }
+    }
+
+    private var canBring: Bool { openWindow != nil && opening == nil && bringing?.isThere != false }
+
+    /// Copies files to the other Mac and pastes them where its cursor is. `state` is that of the
+    /// pasteboard they are from, if they were not dropped. That can take a while, and the
+    /// person may have gone on by then: a paste in the middle of what they are typing would
+    /// only do harm, so then it is theirs to do.
+    func bring(files: [URL], pasting state: Int? = nil) {
+        guard canBring, let window = openWindow else { return }
+        if let refusal = Bringing.refusal(of: files) { return problem = refusal }
+        lot += 1
+        let (lot, deeds) = (lot, deeds)
+        let (host, sshArgs, copyFiles) = (host, sshArgs, copyFiles)
+        bringing = Bringing(files)
+        DispatchQueue.global(qos: .userInitiated).async {
+            let result = Result { try copyFiles(host, sshArgs, files.map(\.path)) }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, lot == self.lot, let brought = bringing else { return }
+                bringing = nil
+                switch result {
+                case .failure(let error): problem = message(of: error)
+                case .success(let paths):
+                    let clipboard = Clipboard(text: paths.joined(separator: "\n"), png: nil, files: paths)
+                    if openWindow == window, opening == nil, deeds == self.deeds {
+                        paste(clipboard)
+                        self.clipboard.gave(filesOf: state)
+                    } else {
+                        undelivered = (clipboard, brought)
+                        deliver()
+                    }
+                }
+            }
+        }
+    }
+
+    private func paste(_ clipboard: Clipboard) {
+        try? connection?.input(event: .clipboard(clipboard: clipboard))
+        // The key that has a V on most keyboards.
+        guard let usage = usageForMacKey(keyCode: 0x09) else { return }
+        for down in [true, false] { try? connection?.input(event: .key(usage: usage, down: down, modifiers: modifierBits().meta)) }
+    }
+
+    /// Leaves files that have arrived on the other Mac's clipboard, once a window is open: only
+    /// with one does the other Mac take a clipboard.
+    private func deliver() {
+        guard let (clipboard, brought) = undelivered, openWindow != nil, opening == nil else { return }
+        undelivered = nil
+        try? connection?.input(event: .clipboard(clipboard: clipboard))
+        self.clipboard.leaveToHost()
+        bringing = brought
+        bringing?.isThere = true
+        let lot = lot
+        DispatchQueue.main.asyncAfter(deadline: .now() + 10) { [weak self] in
+            if let self, lot == self.lot, bringing?.isThere == true { bringing = nil }
         }
     }
 
@@ -531,6 +613,18 @@ public final class Session {
         recentHosts = Array(recentHosts.prefix(6))
         UserDefaults.standard.set(recentHosts, forKey: "recentHosts")
         UserDefaults.standard.set(host, forKey: Self.connectedKey)
+    }
+}
+
+extension InputEvent {
+    /// Typing or clicking, after which the cursor may be elsewhere. A modifier key alone is
+    /// neither: ⌘Tab begins with one.
+    fileprivate var isDeed: Bool {
+        switch self {
+        case .pointerDown, .text: true
+        case .key(let usage, let down, _): down && !(0xE0...0xE7).contains(usage) && usage != 0x39
+        default: false
+        }
     }
 }
 

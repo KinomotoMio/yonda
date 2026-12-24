@@ -148,6 +148,12 @@
 "Write here, then send it all at once" = "在这里写好，一次送过去";
 "The window’s stream ended: %@" = "窗口的画面中断了：%@";
 "What you copied is too large to paste on %@. Copy a smaller part of it." = "你拷贝的内容太大，没法粘贴到 %@。请只拷贝其中一部分。";
+"Copying %@ to %@" = "正在把 %1$@ 拷贝到 %2$@";
+"Copying %lld files to %@" = "正在把 %1$lld 个文件拷贝到 %2$@";
+"%@ is on %@. Press ⌘V to paste it." = "%1$@ 已在 %2$@ 上，按 ⌘V 粘贴。";
+"%lld files are on %@. Press ⌘V to paste them." = "%1$lld 个文件已在 %2$@ 上，按 ⌘V 粘贴。";
+"Folders cannot be copied yet. Choose files." = "还不能拷贝文件夹，请选择文件。";
+"That is too large to drop here. Use yonda drop in a terminal." = "文件太大，不能拖到这里。请在终端里用 yonda drop。";
 "Stream Statistics" = "画面数据";
 "No signal for %lld s" = "%lld 秒没有信号";
 "Keep Stream Statistics in the Toolbar" = "在工具栏里一直显示画面数据";

@@ -7,7 +7,7 @@ import YondaSupport
 
 /// Exercise the same observer and handle handoff as SSH, with explicit
 /// control of the order in which attempts and requests complete.
-private final class TestConnection: WindowConnectionProtocol {
+final class TestConnection: WindowConnectionProtocol {
     struct Calls {
         var disconnected = false
         var lists = 0
@@ -43,7 +43,7 @@ private final class TestConnection: WindowConnectionProtocol {
 
 /// A callback travels through the listener's serial queue and then the main
 /// queue. Wait for both without sleeping or relying on a real SSH connection.
-private func flush(_ listener: Listener) async {
+func flush(_ listener: Listener) async {
     await withCheckedContinuation { done in
         listener.events.async {
             DispatchQueue.main.async { done.resume() }

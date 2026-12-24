@@ -11,11 +11,16 @@ final class SharedClipboard {
     /// The pasteboard as the host has it too.
     private var shared: Int?
 
-    init(pasteboard: NSPasteboard = .general) {
-        self.pasteboard = pasteboard
-    }
+    private let isShared: () -> Bool
+    private var isOn: Bool { isShared() }
 
-    private var isOn: Bool { UserDefaults.standard.object(forKey: Self.key) as? Bool ?? true }
+    init(
+        pasteboard: NSPasteboard = .general,
+        isOn: @escaping () -> Bool = { UserDefaults.standard.object(forKey: SharedClipboard.key) as? Bool ?? true }
+    ) {
+        self.pasteboard = pasteboard
+        isShared = isOn
+    }
 
     enum Content: Equatable {
         case nothingNew
@@ -32,6 +37,24 @@ final class SharedClipboard {
         shared = pasteboard.changeCount
         return .clipboard(clipboard)
     }
+
+    /// The files copied here last, if the host has not been given them, and the state of the
+    /// pasteboard that is so.
+    func filesToPaste() -> (files: [URL], state: Int)? {
+        let state = pasteboard.changeCount
+        guard isOn, state != shared,
+            let files = pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
+            !files.isEmpty
+        else { return nil }
+        return (files, state)
+    }
+
+    /// The host has been given files. They are what was on the pasteboard in this state, or,
+    /// with none, were dropped: then what was copied here is still what a paste is to be of.
+    func gave(filesOf state: Int?) { shared = state }
+
+    /// What the host has now is what the next paste is to be of, whatever was copied here.
+    func leaveToHost() { shared = pasteboard.changeCount }
 
     func copiedThere(_ clipboard: Clipboard) {
         guard isOn else { return }

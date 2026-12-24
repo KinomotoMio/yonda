@@ -336,7 +336,7 @@ connection carries latency-sensitive traffic once it is established.
 |---|---|---|---|
 | Reaching the host, and knowing it is the right one | `ssh <host>` | OpenSSH uses the configured destination, host key checks and credentials. | works |
 | Mirroring the host's dev servers | forwards on the SSH connection | A port is a byte stream, and every dev tool works through one. | works, in the app and with `yonda up` |
-| Dropping a file on the host | the SSH connection | Rare, and has to arrive whole. | works (command only) |
+| Dropping a file on the host, or pasting one there | the SSH connection, beside the window's channel | Rare, and has to arrive whole, while keys must not wait for it. Its path follows the way input goes, on the clipboard, and then the keys that paste it. | works, in the app (up to 200 MB) and with `yonda drop` |
 | Listing, opening and closing windows, and whether the host is locked; the offer of a direct connection | the SSH connection | Rare, ordered, and has to arrive. | works |
 | Video of a window | datagrams on a direct QUIC connection over UDP; inside SSH where UDP does not get through | A late picture is worth nothing, so nothing may wait for a lost packet. | works (macOS) |
 | Input and client feedback about frame processing | a stream of the direct connection or SSH | Must arrive in order without queuing behind video. | works (macOS) |
@@ -345,7 +345,7 @@ connection carries latency-sensitive traffic once it is established.
 | That an agent stopped, or asks or waits for a permission in its conversation | a file for each conversation under `~/.yonda/notices`, for half a day at most; to another machine, `yonda host watch` tells of them | It is told late or not at all without harm, and only the latest matters. | works, on one machine or two |
 | What an open app says of itself: whether it shares windows, what macOS allows it | a file for each process under `~/.yonda/running`, written about once a minute, or every few seconds while something is not allowed, and removed when the app quits | Only the app can ask macOS about itself, and it listens on no socket while nothing is shared. | written by the full app, read by `yonda doctor` |
 | Numeric stream records | a separate SSH connection, even during a stream | Fetch a complete record for [analysis and pacing replay](streaming.md#finding-out-why-a-stream-behaves-as-it-does). | works (command only) |
-| The clipboard | the way input goes, both text and pictures up to 12 MB | It has to be there before the keys that paste it. It is sent when the person pastes, and comes back when they copy in the window; [what a program there copies by itself does not](../crates/core/yonda-host/src/share/copying.rs). | works (macOS) |
+| The clipboard | the way input goes, both text and pictures up to 12 MB; of files only their paths, once they are on the host | It has to be there before the keys that paste it. It is sent when the person pastes, and comes back when they copy in the window; [what a program there copies by itself does not](../crates/core/yonda-host/src/share/copying.rs). | works (macOS) |
 | Sound of a window | datagrams of the direct connection, with the packet before again where the path loses some; a frame of its own inside SSH otherwise | It has to be there within a tenth of a second or not at all. It does not wait behind pictures, and nothing is sent of silence. | works (macOS), tested with a tone; real applications have yet to be heard |
 
 When a new thing is added, its row is decided first: what it needs from a connection
@@ -687,5 +687,6 @@ capture still needs a manual check with permission to record the screen.
   enough. The app then says why, and shows calls in its
   menu bar item and window.
 - **Controls.** The app offers the size, frame rate and bitrate of the picture. Strategy
-  selection, record export, port mirroring and file drop use the CLI.
+  selection, record export and port mirroring without the app use the CLI. So do files
+  over 200 MB. Folders cannot be copied.
   Agents can invoke the CLI directly. There is no MCP server.

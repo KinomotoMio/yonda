@@ -50,12 +50,20 @@ public struct ViewerView<Accessory: View>: View {
             // A page has the top of the window to itself, with its own bar on it.
             .background { WindowAppearance(isDark: isPicture ? session.pictureEdge?.isDark : nil) }
             .overlay(alignment: .top) {
-                if session.phase == .connected, let problem = session.notice {
-                    ProblemBanner(text: problem, dismiss: session.dismissProblem)
-                        .padding(.top, isPage ? 28 : 12)
-                        .transition(.move(edge: .top).combined(with: .opacity))
+                VStack(spacing: 8) {
+                    if session.phase == .connected, let problem = session.notice {
+                        ProblemBanner(text: problem, dismiss: session.dismissProblem)
+                            .transition(.move(edge: .top).combined(with: .opacity))
+                    }
+                    // What is there can be pasted only into a window.
+                    if let bringing = session.bringing, !bringing.isThere || isPicture {
+                        BringingNote(bringing: bringing, host: session.hostLabel)
+                            .transition(.move(edge: .top).combined(with: .opacity))
+                    }
                 }
+                .padding(.top, isPage ? 28 : 12)
             }
+            .animation(.snappy, value: session.bringing)
             .animation(.snappy, value: session.problem)
             .animation(.smooth(duration: 0.25), value: isHome)
             .task(id: session.phase) {

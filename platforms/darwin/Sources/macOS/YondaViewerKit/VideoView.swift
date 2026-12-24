@@ -9,6 +9,12 @@ final class VideoView: NSView {
     var send: ((InputEvent) -> Void)?
     /// Called before the keys that paste are sent.
     var willPaste: (() -> Void)?
+    /// Called before that: whether files are to be pasted, which takes longer. The keys are
+    /// then not sent now.
+    var willPasteFiles: (() -> Bool)?
+    /// Whether files can be dropped here now, and what takes them.
+    var takesFiles: (() -> Bool)?
+    var filesDropped: (([URL]) -> Void)?
     /// Told what the picture's top edge looks like, when it begins and while it changes.
     var edgeChanged: ((PictureEdge) -> Void)?
     /// Told when the view has come into a window, or out of one.
@@ -42,6 +48,7 @@ final class VideoView: NSView {
         layer?.contentsGravity = .resizeAspect
         layer?.cornerCurve = .continuous
         layer?.masksToBounds = true
+        registerForDraggedTypes([.fileURL])
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -266,9 +273,31 @@ final class VideoView: NSView {
         guard window?.firstResponder === self, event.type == .keyDown, event.modifierFlags.contains(.command),
             event.charactersIgnoringModifiers?.lowercased() != "q"
         else { return super.performKeyEquivalent(with: event) }
-        if event.charactersIgnoringModifiers?.lowercased() == "v" { willPaste?() }
+        if event.charactersIgnoringModifiers?.lowercased() == "v" {
+            // With another key held it is another command, such as Finder's to move files.
+            if event.modifierFlags.isDisjoint(with: [.shift, .option, .control]), willPasteFiles?() == true { return true }
+            willPaste?()
+        }
         key(event, down: true)
         key(event, down: false)
         return true
+    }
+
+    // MARK: Files dropped here. They go where the host's cursor is and not where they are let
+    // go of: a click there could press a button.
+
+    override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        sender.draggingSourceOperationMask.contains(.copy) && takesFiles?() == true && !files(of: sender).isEmpty ? .copy : []
+    }
+
+    override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        let files = files(of: sender)
+        guard !files.isEmpty, takesFiles?() == true else { return false }
+        filesDropped?(files)
+        return true
+    }
+
+    private func files(of sender: any NSDraggingInfo) -> [URL] {
+        sender.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
     }
 }
