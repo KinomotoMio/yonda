@@ -167,6 +167,10 @@ public final class ScreenWindowProvider: WindowProvider, @unchecked Sendable {
         }
     }
 
+    public func hear(capture: UInt64, bitrate: UInt32?) throws {
+        if bitrate != nil { throw YondaError.Failed(message: "this Mac cannot send its sound yet") }
+    }
+
     public func clipboardChanges() -> UInt64? { HostClipboard.changes }
     public func clipboard() -> Clipboard { HostClipboard.read() }
 

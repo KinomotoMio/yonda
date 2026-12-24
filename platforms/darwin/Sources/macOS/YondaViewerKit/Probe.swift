@@ -1,5 +1,6 @@
 import CoreVideo
 import Foundation
+import YondaAudio
 import YondaCore
 import YondaSupport
 import YondaVideo
@@ -29,6 +30,8 @@ final class Probe: WindowObserver, @unchecked Sendable {
         /// Have the host rest for this many seconds halfway through, as the app does when
         /// its window is covered.
         var rest: Double?
+        /// Ask for sound too, and say what tone it is. It is decoded and never played.
+        var sound = false
     }
 
     private let options: Options
@@ -50,6 +53,15 @@ final class Probe: WindowObserver, @unchecked Sendable {
     private var woken: Date?
     private var told = false
     private var hasRested = false
+    /// A queue of its own, as a player has, so that decoding a picture does not hold it up.
+    private let listening = DispatchQueue(label: "yonda.viewer.probe.sound")
+    private let soundDecoder = OpusDecoder()
+    private var samples: [Float] = []
+    private var soundPackets = 0, madeUp = 0
+    private var isListening = false
+    /// The host said whether sound comes; and it was heard, or there is none to be.
+    private var wasAnswered = false
+    private var isSoundDone = false
     private lazy var decoder = H264Decoder { [unowned self] picture in
         self.lastPicture = picture
         self.decoded += 1
@@ -84,7 +96,9 @@ final class Probe: WindowObserver, @unchecked Sendable {
     }
 
     private func finishIfDone() {
-        guard decoded >= options.frames, let picture = lastPicture, options.rest == nil || hasRested else { return }
+        guard decoded >= options.frames, let picture = lastPicture, options.rest == nil || hasRested,
+            !options.sound || isSoundDone
+        else { return }
         if let click = options.click, lit(in: picture) != TestPattern.quarter(atX: click.x, y: click.y) { return }
         if let path = options.savePath, !writePNG(picture, to: path) { fail("could not save \(path)") }
         let quarters = (0..<4).map { index -> String in
@@ -111,6 +125,41 @@ final class Probe: WindowObserver, @unchecked Sendable {
         }
     }
 
+    /// Asks for sound at the speed it would be played at, each time when the last would be
+    /// over. What it is late by is lost, as it is to whoever listens. On `listening`.
+    private func listen(to connection: WindowConnection, at due: DispatchTime) {
+        var due = max(due, .now()), frames: [Float] = []
+        switch connection.nextSound() {
+        case .packet(let data, let speed):
+            frames = soundDecoder?.decode(data) ?? []
+            due = due + 0.02 / speed
+        case .conceal:
+            frames = soundDecoder?.conceal() ?? []
+            madeUp += 1
+            due = due + 0.02
+        case .rest:
+            due = .now() + 0.005
+        }
+        if !frames.isEmpty {
+            soundPackets += 1
+            // A decoder takes a few packets to be where the encoder was.
+            if soundPackets > 5 { samples += frames }
+        }
+        if samples.count >= Int(SoundFormat.sampleRate / 2) * SoundFormat.channels {
+            let frequency = Tone.frequency(of: samples).map { "\(Int($0.rounded())) Hz" } ?? "no tone"
+            let text = "\(frequency), \(madeUp) of \(soundPackets) packets made up"
+            return events.async { self.finishSound(text) }
+        }
+        listening.asyncAfter(deadline: due) { self.listen(to: connection, at: due) }
+    }
+
+    private func finishSound(_ text: String) {
+        guard !isSoundDone else { return }
+        print("sound: \(text)")
+        isSoundDone = true
+        finishIfDone()
+    }
+
     private func sayAge() {
         events.asyncAfter(deadline: .now() + 1) {
             let now = UInt64(Date().timeIntervalSince1970 * 1_000_000)
@@ -128,7 +177,10 @@ final class Probe: WindowObserver, @unchecked Sendable {
             print("connected to \(hostname ?? self.options.host)")
             if self.options.age { self.sayAge() }
             // A host knows its displays by the list it last made, so ask for one first.
-            do { try self.connection?.list() } catch { self.fail(message(of: error)) }
+            do {
+                if self.options.sound { try self.connection?.hear(on: true) }
+                try self.connection?.list()
+            } catch { self.fail(message(of: error)) }
         }
     }
 
@@ -147,7 +199,14 @@ final class Probe: WindowObserver, @unchecked Sendable {
     }
 
     func opened(window: UInt32, width: UInt32, height: UInt32, codec: String) {
-        events.async { print("opened window \(window): \(width)x\(height) \(codec)") }
+        events.async {
+            print("opened window \(window): \(width)x\(height) \(codec)")
+            guard self.options.sound else { return }
+            // Said right after this by a host that knows of sound.
+            self.events.asyncAfter(deadline: .now() + 2) {
+                if !self.wasAnswered { self.finishSound("this host sends none") }
+            }
+        }
     }
 
     func frame(keyframe: Bool, timestampUs: UInt64, data: Data) {
@@ -187,6 +246,21 @@ final class Probe: WindowObserver, @unchecked Sendable {
         }
     }
 
+    func hears(can: Bool, problem: String?) {
+        events.async {
+            self.wasAnswered = true
+            if !can { self.finishSound("none, \(problem ?? "not asked for")") }
+        }
+    }
+
+    func audible() {
+        events.async {
+            guard !self.isListening, let connection = self.connection else { return }
+            self.isListening = true
+            self.listening.async { self.listen(to: connection, at: .now()) }
+        }
+    }
+
     func closed(reason: String) {
         events.async { self.fail("the window's stream ended: \(reason)") }
     }
@@ -203,7 +277,7 @@ final class Probe: WindowObserver, @unchecked Sendable {
 }
 
 /// `--probe --host <host> [--window <id>] [--frames <n>] [--click <x,y>] [--save <file.png>] [--stats]
-/// [--fps <n>] [--bitrate <bits a second>] [--age] [--size <w>x<h>] [--rest <seconds>]
+/// [--fps <n>] [--bitrate <bits a second>] [--age] [--size <w>x<h>] [--rest <seconds>] [--sound]
 /// [--ssh-arg <arg>]... [--remote-yonda <path>]`
 public enum ProbeCommand {
     public static func run(_ arguments: Arguments) -> Never {
@@ -218,6 +292,7 @@ public enum ProbeCommand {
         options.framesPerSecond = arguments.value("--fps").flatMap(UInt32.init) ?? 30
         options.bitrate = arguments.value("--bitrate").flatMap(UInt32.init)
         options.age = arguments.has("--age")
+        options.sound = arguments.has("--sound")
         options.rest = arguments.value("--rest").flatMap(Double.init)
         if let size = arguments.value("--size")?.split(separator: "x").compactMap({ UInt32($0) }), size.count == 2 {
             options.size = (size[0], size[1])

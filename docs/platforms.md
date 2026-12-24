@@ -63,12 +63,13 @@ the same window provider and Rust server. The app manages them through
 | Call a person and take the answer | CLI and full app, on one machine | CLI builds, unverified | Missing | Missing |
 | Capture and control | ScreenCaptureKit and Accessibility | Missing | Missing | Outside the proposed viewer scope |
 | Decode and display | VideoToolbox and AppKit | Missing | Missing | Missing |
+| Sound | Carried, not yet captured or played | Missing | Missing | Missing |
 | End-to-end validation | Local SSH loopback with a test pattern | None | None | None |
 
 Only macOS has a working application. The Windows and WebAssembly checks build
 the three core crates. They exercise neither native APIs nor the platform
 adapters. On ARM64 iOS device and simulator targets, the Rust FFI passes
-`cargo check` and the three shared Swift modules compile against generated
+`cargo check` and the four shared Swift modules compile against generated
 headers. Linking a mobile app, opening a connection and displaying video on
 iOS remain unverified. The [FFI entry points](../crates/apps/yonda-ffi/src/lib.rs) currently
 use the Unix adapter to start a host or open a connection. Generating bindings
@@ -106,7 +107,7 @@ flowchart TB
         controls --> host
         app --> viewer["YondaViewerKit"]
         standalone["Standalone viewer"] --> viewer
-        host --> video["YondaVideo"]
+        host --> video["YondaVideo · YondaAudio"]
         viewer --> video
         host --> bridge["YondaCore · generated bindings"]
         controls --> bridge
@@ -220,11 +221,12 @@ when porting a viewer. The native boundary sits at the ends of each path.
 |---|---|---|
 | Control | List, open and close over SSH. One active stream per window connection. Closing the stream leaves the host window open. | Authenticate, reach the running host, enumerate accessible windows and present the results. |
 | Video | Encoded frames travel as QUIC datagrams when possible and through SSH otherwise. Rust handles assembly, pacing and loss feedback. | Capture, encode, decode and present frames. Report progress and decoder failures. |
+| Sound | Opus packets of 20 ms travel as QUIC datagrams when possible and through SSH otherwise. Rust leaves silence out, takes the bits from the video and says when to play each packet. | Capture, encode, decode and play. Not done on any platform yet, except for a test tone on macOS. |
 | Input | Pointer positions are fractions of the picture. Keys use USB HID usages. Composed text travels as text. Input and feedback use a direct stream or fall back to SSH. | Map native events, compose text, check permissions and deliver input on the host. |
 
 The [wire format](../crates/core/yonda-protocol/src/attach.rs) is independent
 of the generated language bindings. The window channel uses length-prefixed
-control and video frames over SSH. The [port feed](../crates/core/yonda-protocol/src/lib.rs)
+control, video and sound frames over SSH. The [port feed](../crates/core/yonda-protocol/src/lib.rs)
 uses one JSON object per line. Preserve protocol version 1 semantics during
 refactors. Older peers must be able to skip unknown messages and omit new fields.
 
@@ -237,7 +239,7 @@ products. Shared code lives alongside the platform-specific integration.
 platforms/darwin/
   Package.swift
   Sources/
-    Shared/      YondaCore (generated), YondaSupport and YondaVideo
+    Shared/      YondaCore (generated), YondaSupport, YondaVideo and YondaAudio
     macOS/       app entry points, hosting and viewing
   Tests/
 ```

@@ -32,6 +32,8 @@ private final class TestConnection: WindowConnectionProtocol {
     func shown(timestampUs: UInt64) {}
     func requestKeyframe() {}
     func rest(resting: Bool) { calls.withLock { $0.rests.append(resting) } }
+    func hear(on: Bool) {}
+    func nextSound() -> SoundTurn { .rest }
 }
 
 /// A callback travels through the listener's serial queue and then the main
