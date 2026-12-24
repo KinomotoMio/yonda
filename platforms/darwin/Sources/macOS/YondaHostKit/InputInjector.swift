@@ -18,13 +18,19 @@ final class InputInjector {
     private let source = CGEventSource(stateID: .hidSystemState)
     private var buttonsDown: Set<UInt8> = []
     private var accessibilityWindow: AXUIElement?
-    private var lastConfirmedInFront: ContinuousClock.Instant?
+    private let front: FrontWindow
     private let modifierBits = YondaCore.modifierBits()
     private let keyboard = LatinKeyboard()
 
-    init(target: Target) {
+    /// Everything that acts on this Mac shares one `front`, and does so on one queue.
+    init(target: Target, front: FrontWindow) {
         self.target = target
+        self.front = front
     }
+
+    /// How long an app is waited for, in seconds: one that hangs must not hold up keys for the
+    /// windows of others.
+    private static let patience: Float = 0.3
 
     static var isAllowed: Bool { AXIsProcessTrusted() }
 
@@ -132,52 +138,61 @@ final class InputInjector {
         return flags
     }
 
+    /// Clicks and keys go to what is in front, so the window has to be. Called when the window
+    /// is first shown to a client, and before every press and key.
+    func bringToFront() {
+        guard Self.isAllowed, case .window(let window, let process) = target else { return }
+        front.bring(Raising(window: window, process: process, injector: self))
+    }
+
+    private struct Raising: Raisable {
+        let window: CGWindowID
+        let process: pid_t
+        let injector: InputInjector
+
+        func isInFront() -> Bool? { injector.isInFront(process: process) }
+        func raise() { injector.raise(process: process) }
+    }
+
     /// Whether this window is where clicks and keys go: its app is the active one and it is
     /// that app's main window. Asked of the app itself rather than read off the window list,
     /// where small windows that are not really in the way (tooltips, badges other apps keep
-    /// on top) come first.
-    private func isInFront(process: pid_t) -> Bool {
-        let application = AXUIElementCreateApplication(process)
-        guard boolean(application, kAXFrontmostAttribute) else { return false }
+    /// on top) come first. Nil if the app does not say.
+    private func isInFront(process: pid_t) -> Bool? {
+        let application = AccessibilityWindows.application(process, patience: Self.patience)
+        guard let isActive = boolean(application, kAXFrontmostAttribute) else { return nil }
+        guard isActive else { return false }
         if accessibilityWindow == nil { accessibilityWindow = findAccessibilityWindow() }
         guard let window = accessibilityWindow else { return true }
-        return boolean(window, kAXMainAttribute) && !boolean(window, kAXMinimizedAttribute)
+        guard let isMain = boolean(window, kAXMainAttribute), let isInTheDock = boolean(window, kAXMinimizedAttribute)
+        else { return nil }
+        return isMain && !isInTheDock
     }
 
-    private func boolean(_ element: AXUIElement, _ attribute: String) -> Bool {
+    /// False where the element has no such attribute, or is gone. Nil if its app does not say.
+    private func boolean(_ element: AXUIElement, _ attribute: String) -> Bool? {
         var value: CFTypeRef?
-        return AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success && (value as? Bool) == true
-    }
-
-    /// Clicks and keys go to what is in front, so the window has to be: this puts it there if
-    /// it is not, and waits until it is, so that the event that follows lands on it. Called
-    /// when the window is first shown to a client, and before every press and key.
-    func bringToFront() {
-        guard Self.isAllowed, case .window(_, let process) = target else { return }
-        // Asking costs a round trip to the app; while typing, the last answer is good enough.
-        if let confirmed = lastConfirmedInFront, ContinuousClock.now - confirmed < .milliseconds(250) { return }
-        if !isInFront(process: process) {
-            raise(process: process)
-            let deadline = ContinuousClock.now + .milliseconds(500)
-            while !isInFront(process: process), ContinuousClock.now < deadline { usleep(15_000) }
+        switch AXUIElementCopyAttributeValue(element, attribute as CFString, &value) {
+        case .success: return (value as? Bool) == true
+        case .cannotComplete: return nil
+        default: return false
         }
-        lastConfirmedInFront = .now
     }
 
     /// Done through accessibility, as a person's assistant would: an app that is not in front
     /// itself is not allowed to simply activate another one.
     private func raise(process: pid_t) {
-        let application = AXUIElementCreateApplication(process)
         // Looked up afresh: a window that was moved or renamed may not have been found before.
         accessibilityWindow = findAccessibilityWindow()
         if let window = accessibilityWindow {
             // A window in the Dock comes back out; one on another desktop takes the host there.
-            if boolean(window, kAXMinimizedAttribute) {
+            if boolean(window, kAXMinimizedAttribute) == true {
                 AXUIElementSetAttributeValue(window, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
             }
             AXUIElementPerformAction(window, kAXRaiseAction as CFString)
             AXUIElementSetAttributeValue(window, kAXMainAttribute as CFString, kCFBooleanTrue)
         }
+        let application = AccessibilityWindows.application(process, patience: Self.patience)
         AXUIElementSetAttributeValue(application, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
         NSRunningApplication(processIdentifier: process)?.activate()
     }
@@ -186,7 +201,7 @@ final class InputInjector {
     /// raising the wrong one does no harm.
     private func findAccessibilityWindow() -> AXUIElement? {
         guard case .window(let window, let process) = target else { return nil }
-        switch AccessibilityWindows.find(window: window, of: process) {
+        switch AccessibilityWindows.find(window: window, of: process, patience: Self.patience) {
         case .window(let found): return found
         case .unsure(let alike): return alike.first
         case .notReachable, .notAnswering: return nil

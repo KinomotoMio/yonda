@@ -13,6 +13,10 @@ public final class ScreenWindowProvider: WindowProvider, @unchecked Sendable {
     private let listing = NSLock()
     private var catalog = WindowCatalog()
     private var captures: [UInt64: Capture] = [:]
+    /// One for all captures: there is one window in front and one pointer here, and nothing for
+    /// another window may come between raising one and the key for it.
+    private let inputQueue = DispatchQueue(label: "yonda.host.input")
+    private let front = FrontWindow()
     private var displayEntries: [UInt32: CGDirectDisplayID] = [:]
     private var nextDisplayEntry: UInt32 = 0x8000_0000
 
@@ -127,7 +131,7 @@ public final class ScreenWindowProvider: WindowProvider, @unchecked Sendable {
 
         let state = Capture(
             encoder: encoder, handedOver: handedOver, sink: sink,
-            injector: InputInjector(target: target), sounding: sounding, awake: awake)
+            injector: InputInjector(target: target, front: front), sounding: sounding, awake: awake)
         let stream = SCStream(filter: filter, configuration: configuration, delegate: state)
         state.stream = stream
         state.configuration = configuration
@@ -140,7 +144,7 @@ public final class ScreenWindowProvider: WindowProvider, @unchecked Sendable {
         lock.withLock { captures[capture] = state }
         // Showing a window to a client is choosing to work in it: put it in front now, so
         // that moving the pointer over it and scrolling reach it before the first click does.
-        state.inputQueue.async { state.injector.bringToFront() }
+        inputQueue.async { state.injector.bringToFront() }
         return PictureFormat(width: UInt32(width), height: UInt32(height), codec: "h264")
     }
 
@@ -149,12 +153,12 @@ public final class ScreenWindowProvider: WindowProvider, @unchecked Sendable {
         state.sound?.stop()
         state.queue.sync { state.stopped = true }
         state.stream?.stopCapture { _ in }
-        state.inputQueue.async { state.injector.finish() }
+        inputQueue.async { state.injector.finish() }
     }
 
     public func input(capture: UInt64, event: InputEvent) throws {
         guard let state = lock.withLock({ captures[capture] }) else { return }
-        try state.inputQueue.sync { try state.injector.handle(event) }
+        try inputQueue.sync { try state.injector.handle(event) }
     }
 
     public func setRate(capture: UInt64, bitrate: UInt32, framesPerSecond: UInt32) {
@@ -257,7 +261,6 @@ public final class ScreenWindowProvider: WindowProvider, @unchecked Sendable {
 /// One window being captured. Frames arrive on `queue`, where all its state lives.
 private final class Capture: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
     let queue = DispatchQueue(label: "yonda.host.capture")
-    let inputQueue = DispatchQueue(label: "yonda.host.input")
     let encoder: H264Encoder
     let handedOver: HandedOver
     let sink: FrameSink
