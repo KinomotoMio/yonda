@@ -414,6 +414,13 @@ public final class Session {
         shownServer = port
     }
 
+    /// The person has a page of this Mac before them. A window that is still to be shown, again
+    /// or for the first time, would open behind it, where it could only be heard.
+    func turnedToPageHere() {
+        interrupted = nil
+        sought = nil
+    }
+
     /// Shows neither a page nor a window, and stays connected.
     func leave() {
         if openWindow != nil || opening != nil { closeWindow() }

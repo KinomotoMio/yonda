@@ -62,6 +62,7 @@ public struct ViewerView<Accessory: View>: View {
                     session.refresh()
                 }
             }
+            .onChange(of: shownHere, initial: true) { if shownHere != nil { session.turnedToPageHere() } }
             // The person followed something here, in place of what they left open.
             .onChange(of: session.seeks) { shownHere = nil }
             .onChange(of: calls?.homeVisits) { if !isHome { leave() } }

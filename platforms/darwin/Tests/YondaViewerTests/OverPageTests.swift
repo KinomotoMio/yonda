@@ -85,4 +85,21 @@ import YondaSupport
         for (upper, lower) in zip(lines, lines.dropFirst()) { #expect(upper.minY >= lower.maxY, "\(lines)") }
         window.close()
     }
+
+    @Test(arguments: [nil, UInt16(5173)]) func aWindowDoesNotComeBackBehindAPageOfThisMac(shownHere: UInt16?) async throws {
+        let (_, first) = try await connect()
+        first.windows(windows: screen)
+        first.opened(window: 4, width: 64, height: 48, codec: "h264")
+        first.disconnected(failure: ConnectionFailure(kind: .transport, message: "gone"))
+        await flush(first)
+        let window = window(shownHere: shownHere)
+        // The view has appeared, and so has what follows from that.
+        try await Task.sleep(for: .milliseconds(200))
+        let (connection, second) = try await connect()
+        second.windows(windows: screen)
+        await flush(second)
+        #expect(connection.recorded.opened == (shownHere == nil ? [4] : []))
+        #expect(session.opening == (shownHere == nil ? 4 : nil))
+        window.close()
+    }
 }
