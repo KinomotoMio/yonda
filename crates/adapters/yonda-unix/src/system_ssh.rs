@@ -9,13 +9,14 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use yonda_protocol::call::{Answer, encode};
+use yonda_protocol::stop::Stopped;
 use yonda_protocol::{HostMessage, Kind, SIGN_OF_LIFE};
 
 use yonda_client::session::SIGN_OF_LIFE_EVERY;
 use yonda_client::{MirrorEvent, MirrorSession};
 
 use crate::shell::shell_quote;
-use crate::ssh_control::{SshControl, exit_code};
+use crate::ssh_control::{RunResult, SshControl, exit_code};
 
 #[derive(Debug, Clone, Default)]
 pub struct Options {
@@ -129,9 +130,7 @@ impl SystemSshMirror {
         if result.status == 0 {
             return Ok(());
         }
-        let said = result.stderr.lines().map(str::trim).rfind(|line| !line.is_empty());
-        let said = said.map(|line| line.strip_prefix("yonda: ").unwrap_or(line).to_string());
-        Err(said.unwrap_or_else(|| format!("ssh exited with status {}", result.status)))
+        Err(complaint(&result))
     }
 
     fn running(&self) -> MutexGuard<'_, Running> {
@@ -249,6 +248,54 @@ impl SystemSshMirror {
     }
 }
 
+/// What went wrong, in the words of whoever said something last.
+fn complaint(result: &RunResult) -> String {
+    let said = result.stderr.lines().map(str::trim).rfind(|line| !line.is_empty());
+    let said = said.map(|line| line.strip_prefix("yonda: ").unwrap_or(line).to_string());
+    said.unwrap_or_else(|| format!("ssh exited with status {}", result.status))
+}
+
+/// Has the host stop the server on one of its ports, over the connection there is or one of its
+/// own: the process that was `seen` there, by its number and the time it was started. Takes as
+/// long as the host does, about seven seconds at most. After an `Err` nobody knows what came of
+/// it: the host goes on without the connection.
+pub fn stop_server(
+    control: &SshControl,
+    remote_yonda: Option<&str>,
+    port: u16,
+    seen: Option<(i32, u64)>,
+    forced: bool,
+) -> Result<Stopped, String> {
+    let mut arguments = format!("host stop {port} --json");
+    if let Some((pid, started)) = seen {
+        arguments.push_str(&format!(" --as {pid}:{started}"));
+    }
+    if forced {
+        arguments.push_str(" --force");
+    }
+    let command = host_command(remote_yonda, &arguments);
+    let result = SshControl::run_with(&control.session_arguments(&command), Vec::new());
+    what_came(&control.host, port, &result)
+}
+
+/// The command says with its status whether the server is gone, so any may come with an answer.
+fn what_came(host: &str, port: u16, result: &RunResult) -> Result<Stopped, String> {
+    let answer = result.stdout.lines().rev().find_map(Stopped::decode);
+    if let Some(stopped) = answer.filter(|stopped| stopped.port == port) {
+        return Ok(stopped);
+    }
+    // Version 0.2.0 stumbles over the arguments before it gets to the command.
+    let unknown = ["unknown command", "unknown option", "unexpected argument"];
+    let complaint = complaint(result);
+    Err(match result.status {
+        2 if unknown.iter().any(|words| complaint.starts_with(words)) => {
+            format!("{host} has an older Yonda, which cannot stop a server. Update it there.")
+        }
+        127 if result.stderr.trim().is_empty() => Failure::HostNotInstalled.message(host),
+        _ => complaint,
+    })
+}
+
 /// An app is ended by a signal if it writes to an `ssh` that has gone, unlike a program of
 /// Rust's own. Not one that writes to this.
 pub(crate) fn outlive(ssh: &ChildStdin) {
@@ -347,6 +394,32 @@ mod tests {
             host_command(None, "host watch"),
             r#"sh -c 'for y in yonda "$HOME/.local/bin/yonda" /opt/homebrew/bin/yonda /usr/local/bin/yonda /Applications/Yonda.app/Contents/Helpers/yonda "$HOME/Applications/Yonda.app/Contents/Helpers/yonda"; do if command -v "$y" >/dev/null 2>&1; then exec "$y" host watch; fi; done; exit 127'"#
         );
+    }
+
+    #[test]
+    fn what_came_of_stopping_a_server_is_told_apart_from_not_knowing() {
+        let came = |status: i32, stdout: &str, stderr: &str| {
+            let (stdout, stderr) = (stdout.to_string(), stderr.to_string());
+            let result = RunResult { status, stdout, stderr };
+            what_came("studio", 5173, &result).map(|stopped| stopped.came)
+        };
+        use yonda_protocol::stop::Came;
+        assert_eq!(came(0, "{\"port\":5173,\"came\":\"closed\"}\n", ""), Ok(Came::Closed));
+        // Somebody's login shell greets.
+        let still = "Welcome\n{\"port\":5173,\"came\":\"still\"}\n";
+        assert_eq!(came(1, still, "a warning"), Ok(Came::Still));
+        let older = "studio has an older Yonda, which cannot stop a server. Update it there.";
+        for stumbles in [
+            "yonda: unexpected argument 5173",
+            "yonda: unknown option --as",
+            "yonda: unknown command: host stop",
+        ] {
+            assert_eq!(came(2, "", stumbles), Err(older.to_string()));
+        }
+        assert_eq!(came(127, "", ""), Err("yonda is not installed on studio".to_string()));
+        let lost = "client_loop: send disconnect: Broken pipe";
+        assert_eq!(came(255, "", lost), Err(lost.to_string()));
+        assert_eq!(came(255, "", ""), Err("ssh exited with status 255".to_string()));
     }
 
     #[test]

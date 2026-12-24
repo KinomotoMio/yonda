@@ -3,6 +3,7 @@ mod doctor;
 mod hook;
 mod host;
 mod record_commands;
+mod stop_command;
 mod support;
 
 #[cfg(unix)]
@@ -36,6 +37,9 @@ On this machine:
   yonda drop <host> <file>...   Copy files to the host; their paths land on the clipboard
       --no-copy                  Only print the paths
       --ssh-arg <arg>
+  yonda stop <host> <port>      Stop the dev server on a port of the host, with what started it
+      --force                    End it at once if it does not stop: what it has not saved is lost
+      --remote-yonda <path>, --ssh-arg <arg>
   yonda windows <host>          List the host's windows that can be opened
   yonda window <host> <id>      Open one and report what arrives (a check, not a viewer)
       --frames <n>               Stop after this many frames (default 30)
@@ -65,6 +69,7 @@ On either:
 
 On the host:
   yonda host ports [--all] [--json]    Show what would be mirrored
+  yonda host stop <port> [--force] [--json]    As `yonda stop`, of a server here
   yonda host watch [--all]             Stream port changes (what `up` runs over SSH)
   yonda host attach                    Connect a client to the host program (run over SSH)
   yonda host report                    As `yonda report`, of the streams this machine sent:
@@ -124,20 +129,33 @@ fn run(tokens: &[String]) -> Result<(), UsageError> {
             }
             drop_files(host, files, args.values("--ssh-arg"), !args.has("--no-copy"));
         }
+        "stop" => {
+            let args = Arguments::parse(rest, &["--force"], &["--remote-yonda", "--ssh-arg"])?;
+            let [host, port] = args.positionals.as_slice() else {
+                return Err(UsageError("usage: yonda stop <host> <port>".to_string()));
+            };
+            stop_command::run(
+                host,
+                stop_command::port(port)?,
+                args.has("--force"),
+                args.values("--ssh-arg"),
+                args.value("--remote-yonda"),
+            );
+        }
         "host" => {
             let Some((subcommand, rest)) = rest.split_first() else {
                 return Err(UsageError(
-                    "usage: yonda host ports|watch|answer|later|attach|report|pacing|transport|repair|serve"
+                    "usage: yonda host ports|stop|watch|answer|later|attach|report|pacing|transport|repair|serve"
                         .to_string(),
                 ));
             };
             let args = Arguments::parse(
                 rest,
-                &["--all", "--json", "--demo"],
-                &["--interval", "--socket", "--back", "--output", "--every"],
+                &["--all", "--json", "--demo", "--force"],
+                &["--interval", "--socket", "--back", "--output", "--every", "--as"],
             )?;
             let allowed = match subcommand.as_str() {
-                "pacing" | "transport" | "repair" | "answer" => 1,
+                "pacing" | "transport" | "repair" | "answer" | "stop" => 1,
                 "later" => 2,
                 _ => 0,
             };
@@ -151,6 +169,15 @@ fn run(tokens: &[String]) -> Result<(), UsageError> {
                     args.positionals.first().map(String::as_str),
                 ),
                 "ports" => host::run_ports(args.has("--all"), args.has("--json")),
+                "stop" => {
+                    let port = args.positionals.first().ok_or_else(|| {
+                        UsageError(
+                            "usage: yonda host stop <port> [--as <pid>:<started>] [--force] [--json]".to_string(),
+                        )
+                    })?;
+                    let seen = args.value("--as").map(stop_command::seen).transpose()?;
+                    stop_command::run_here(stop_command::port(port)?, seen, args.has("--force"), args.has("--json"))
+                }
                 "watch" => {
                     let interval = args
                         .value("--interval")

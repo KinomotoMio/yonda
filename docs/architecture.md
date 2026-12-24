@@ -17,6 +17,8 @@ when a client disconnects. Closing a stream stops capture for that stream
 and leaves the original window open. On the client, the viewer manages its
 own window connection. Separately, `yonda up` keeps port forwards alive
 while the command runs. Quitting the viewer does not stop that command.
+A dev server ends from another machine only when somebody
+[asks for it](#stopping-a-server).
 
 See the [product vision](vision.md) for why these lifetimes matter.
 
@@ -331,11 +333,12 @@ connection carries latency-sensitive traffic once it is established.
 |---|---|---|---|
 | Reaching the host, and knowing it is the right one | `ssh <host>` | OpenSSH uses the configured destination, host key checks and credentials. | works |
 | Mirroring the host's dev servers | forwards on the SSH connection | A port is a byte stream, and every dev tool works through one. | works, in the app and with `yonda up` |
+| Stopping a server | a command over the SSH connection, `yonda host stop` | Rare, and whoever asked waits to hear what came of it. | works (command only, macOS hosts) |
 | Dropping a file on the host | the SSH connection | Rare, and has to arrive whole. | works (command only) |
 | Listing, opening and closing windows; the offer of a direct connection | the SSH connection | Rare, ordered, and has to arrive. | works |
 | Video of a window | datagrams on a direct QUIC connection over UDP; inside SSH where UDP does not get through | A late picture is worth nothing, so nothing may wait for a lost packet. | works (macOS) |
 | Input and client feedback about frame processing | a stream of the direct connection or SSH | Must arrive in order without queuing behind video. | works (macOS) |
-| Other programs and agents using Yonda | the `yonda` command | `yonda host ports`, `yonda strategies`, `yonda call`, `yonda calls` and `yonda doctor` print JSON with `--json`. | CLI only |
+| Other programs and agents using Yonda | the `yonda` command | `yonda host ports`, `yonda host stop`, `yonda strategies`, `yonda call`, `yonda calls` and `yonda doctor` print JSON with `--json`. | CLI only |
 | An agent that needs the person, and their answer | files the agent's machine keeps for a week, under `~/.yonda/calls`; from another machine, `yonda host watch` tells of them and `yonda host answer` takes the answer | Neither has to be there while the other is. | works, on one machine or two |
 | That an agent stopped, or asks or waits for a permission in its conversation | a file for each conversation under `~/.yonda/notices`, for half a day at most; to another machine, `yonda host watch` tells of them | It is told late or not at all without harm, and only the latest matters. | works, on one machine or two |
 | What an open app says of itself: whether it shares windows, what macOS allows it | a file for each process under `~/.yonda/running`, written about once a minute, or every few seconds while something is not allowed, and removed when the app quits | Only the app can ask macOS about itself, and it listens on no socket while nothing is shared. | written by the full app, read by `yonda doctor` |
@@ -396,6 +399,41 @@ and is sent nothing. A client of that version says nothing, and counts while the
 
 The window channel has the same rule for whether a window is looked at. There the sign is a
 message of its own (`here`), which version 0.2.0 skips like any it does not know.
+
+## Stopping a server
+
+`yonda stop <host> <port>` runs `yonda host stop` there, over the connection there is. It ends
+what `lsof` and `kill` would, with less to get wrong, and gives nobody a new power: whoever can
+connect over SSH can end any process of that user already. Nor does it hold back an agent on the
+host, which can start the server again.
+
+A server is a tree of processes. [The core](../crates/core/yonda-host/src/ports/tree.rs) goes up
+from the one that listens for as long as each was started for this server alone, and ends the
+topmost and all below, that one first: if only the listener ends, npm or a watcher starts it
+again. It goes no further than the process group, and stops below a process with something else
+to look after, an application, an editor in a terminal, and the agent that started the server.
+
+[Before anything is touched](../crates/core/yonda-host/src/ports/stopping.rs) it has to be the
+process that was seen, by its number and the time it was started; one that the mirroring policy
+offers for what it is, and not only because a call names its page; not one the command itself
+runs in; and not one with an agent at work inside, such as a terminal in the browser. What came of
+it is then looked at for up to seven seconds in all. If the connection is lost meanwhile the host
+goes on, and the next list of ports tells.
+
+A port in that list has `started` only if its server would be stopped, and `agent` if an agent
+started it. Which conversation it was is read from the variables of the process and goes nowhere.
+A host of version 0.2.0 knows neither the fields nor the command, and the client says so.
+
+What to expect:
+
+- A launcher that looks after something else as well, as `concurrently` and `wrangler` do, is left
+  alone. It may start the server again, which is then said, or end the rest, which is said too.
+- A server that ends properly may wait for its open connections, a page in a browser among them.
+  If it takes no new ones meanwhile, it counts as closed, though its process is still there. If it
+  does, it counts as not stopped yet.
+- `--force` leaves a server no time: a database may lose what it has not written.
+- An agent is known by the name of its program or by the variables it sets. One that Yonda does
+  not know, and that has run nothing yet, is not noticed.
 
 ## A call, from an agent to the person
 
@@ -665,5 +703,5 @@ capture still needs a manual check with permission to record the screen.
   enough. The app then says why, and shows calls in its
   menu bar item and window.
 - **Controls.** The app offers the size, frame rate and bitrate of the picture. Strategy
-  selection, record export, port mirroring and file drop use the CLI.
+  selection, record export, stopping a server, port mirroring and file drop use the CLI.
   Agents can invoke the CLI directly. There is no MCP server.

@@ -36,6 +36,7 @@ local host process. The CLI can run on either side without a viewer.
 | Use a native window | Full app or Viewer | Full app with sharing enabled or running `YondaHost`, plus the SSH helper |
 | Check frame delivery | `yonda window` counts frames without decoding them | Same window service and helper |
 | Try a dev server from the client, in the app or a local browser | The app or Viewer while connected, or `yonda up` | SSH runs `yonda host watch` for port discovery. Window sharing can stay off. |
+| Stop a dev server | `yonda stop` | SSH runs `yonda host stop`. Window sharing can stay off. |
 | Send a file | `yonda drop` | SSH and a shell suffice |
 
 For windows, SSH runs `yonda host attach` to reach the host service through
@@ -59,7 +60,7 @@ the same window provider and Rust server. The app manages them through
 |---|---|---|---|---|
 | Client connection | System SSH via `yonda-unix` | Unix adapter available, unverified | No adapter | No client integration |
 | Direct transport | QUIC via `yonda-direct` | Unverified | Unverified | iOS device and simulator builds only. Android unverified. |
-| Discover host ports | libproc | Missing | Missing | Outside the proposed viewer scope |
+| Discover host ports, stop a server | libproc | Missing | Missing | Outside the proposed viewer scope |
 | Call a person and take the answer | CLI and full app, on one machine | CLI builds, unverified | Missing | Missing |
 | Capture and control | ScreenCaptureKit and Accessibility | Missing | Missing | Outside the proposed viewer scope |
 | Decode and display | VideoToolbox and AppKit | Missing | Missing | Missing |
