@@ -249,18 +249,24 @@ impl SystemSshMirror {
     }
 }
 
+/// An app is ended by a signal if it writes to an `ssh` that has gone, unlike a program of
+/// Rust's own. Not one that writes to this.
+pub(crate) fn outlive(ssh: &ChildStdin) {
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::fd::AsRawFd;
+        // SAFETY: `ssh` is open, and the call only sets a flag of it.
+        unsafe { libc::fcntl(ssh.as_raw_fd(), libc::F_SETNOSIGPIPE, 1) };
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = ssh;
+}
+
 /// Tells the host that this client is there, at once and then `every` so often, until what is
 /// returned is dropped or nothing takes it any more. On a thread of its own: setting up a
 /// forward may take longer than the host waits.
 fn give_signs(mut host: ChildStdin, every: Duration) -> Sender<Infallible> {
-    // An app is ended by a signal if it writes to an `ssh` that has gone, unlike a program
-    // of Rust's own.
-    #[cfg(target_os = "macos")]
-    {
-        use std::os::fd::AsRawFd;
-        // SAFETY: `host` is open, and the call only sets a flag of it.
-        unsafe { libc::fcntl(host.as_raw_fd(), libc::F_SETNOSIGPIPE, 1) };
-    }
+    outlive(&host);
     let (going_on, over) = channel();
     std::thread::spawn(move || {
         while host.write_all(SIGN_OF_LIFE).is_ok() {

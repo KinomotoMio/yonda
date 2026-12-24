@@ -182,6 +182,10 @@ pub enum ClientMessage {
         options: CaptureOptions,
     },
     Close,
+    /// This side is still there, said every so often. A laptop whose lid was closed says no
+    /// goodbye, and its connection can stay open at the host for minutes. Hosts that do not
+    /// know it ignore it.
+    Here,
     Input {
         event: InputEvent,
     },

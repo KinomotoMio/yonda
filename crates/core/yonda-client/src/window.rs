@@ -6,7 +6,9 @@
 //! a two-way byte stream, and beside it a [`Shortcut`] for what must not wait, when there
 //! is one. Making those is a transport's part (see `connect`).
 
+use std::convert::Infallible;
 use std::io::{self, Read, Write};
+use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -15,6 +17,8 @@ use yonda_protocol::attach::{
     WindowInfo, read_frame, write_frame,
 };
 use yonda_protocol::datagram::Arrival;
+
+use crate::session::SIGN_OF_LIFE_EVERY;
 
 /// The evidence available when a window channel ends unexpectedly.
 /// The display message is kept separately so callers never need to parse it.
@@ -343,6 +347,17 @@ impl WindowClient {
         }
     }
 
+    /// Tells the host that this side is there. `false` once that cannot be said. Why the
+    /// connection ended is for its reading side to find out, so nothing is concluded here.
+    fn give_sign(&self) -> bool {
+        let mut writer = self.writer.lock().unwrap();
+        writer.as_mut().is_some_and(|stream| {
+            write_frame(stream, FRAME_CONTROL, &ClientMessage::Here.encode())
+                .and_then(|()| stream.flush())
+                .is_ok()
+        })
+    }
+
     fn send(&self, message: &ClientMessage) -> io::Result<()> {
         // What says how the stream is doing, and what the person does to the window, must
         // not wait behind anything. The rest is rare and must not be lost.
@@ -405,6 +420,19 @@ fn keep_shortcut(client: &Arc<WindowClient>, offer: &Offer, connector: &Connecto
     }
 }
 
+/// Tells the host that this side is there, at once and then `every` so often, until what is
+/// returned is dropped or nothing takes it any more.
+fn give_signs(client: &Arc<WindowClient>, every: Duration) -> Sender<Infallible> {
+    let (going_on, over) = channel();
+    let client = Arc::clone(client);
+    std::thread::spawn(
+        move || {
+            while client.give_sign() && over.recv_timeout(every) == Err(RecvTimeoutError::Timeout) {}
+        },
+    );
+    going_on
+}
+
 /// Returns why reading stopped, when it was not a clean end.
 fn read_all(
     mut reader: impl Read,
@@ -413,6 +441,8 @@ fn read_all(
     connector: Option<Connector>,
 ) -> End {
     let mut greeted = false;
+    // For as long as this reads. Not before the host has answered: there may be none.
+    let mut _signs = None;
     let mut refused = None;
     loop {
         match read_frame(&mut reader) {
@@ -427,6 +457,7 @@ fn read_all(
             Ok(Some((FRAME_CONTROL, payload))) => match ServerMessage::decode(&payload) {
                 Some(ServerMessage::Hello { hostname, .. }) => {
                     greeted = true;
+                    _signs = Some(give_signs(client, SIGN_OF_LIFE_EVERY));
                     observer.connected(hostname)
                 }
                 Some(ServerMessage::Windows { windows }) => observer.windows(windows),
@@ -497,8 +528,7 @@ fn read_all(
 #[cfg(all(test, unix))]
 mod tests {
     use std::os::unix::net::UnixStream;
-    use std::sync::mpsc::{Receiver, Sender, channel};
-    use std::time::Duration;
+    use std::sync::mpsc::Receiver;
 
     use super::*;
 
@@ -563,7 +593,17 @@ mod tests {
             write_frame(&mut self.0, FRAME_CONTROL, &message.encode()).unwrap();
         }
 
+        /// What is said besides that the client is there.
         fn hears(&mut self) -> ClientMessage {
+            loop {
+                let message = self.hears_all();
+                if message != ClientMessage::Here {
+                    return message;
+                }
+            }
+        }
+
+        fn hears_all(&mut self) -> ClientMessage {
             let (kind, payload) = read_frame(&mut self.0).unwrap().expect("a message");
             assert_eq!(kind, FRAME_CONTROL);
             ClientMessage::decode(&payload).expect("a known message")
@@ -871,6 +911,26 @@ mod tests {
             next(&events),
             r#"disconnected Some("studio is not sharing its windows")"#
         );
+    }
+
+    #[test]
+    fn signs_of_life_are_given_once_the_host_answered_and_while_it_is_connected() {
+        let (client, mut host, events) = connect();
+        host.says(ServerMessage::Hello {
+            version: 1,
+            hostname: None,
+        });
+        assert_eq!(host.hears_all(), ClientMessage::Here);
+        let signs = give_signs(&client, Duration::from_millis(5));
+        for _ in 0..3 {
+            assert_eq!(host.hears_all(), ClientMessage::Here);
+        }
+        // One that cannot be given is not what ended the connection.
+        assert_eq!(next(&events), "connected None");
+        drop(host);
+        assert_eq!(next(&events), r#"disconnected Some("the host closed the connection")"#);
+        assert!(!client.give_sign());
+        drop(signs);
     }
 
     #[test]

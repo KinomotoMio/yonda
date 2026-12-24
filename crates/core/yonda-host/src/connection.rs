@@ -1,7 +1,7 @@
-//! Whether the person is connected to this machine from another device. What a client runs
-//! here for as long as it is connected can outlive it by minutes: a laptop whose lid was closed,
-//! or that lost its network, does not say goodbye, and nothing here notices. Decided here: when
-//! such a client no longer counts.
+//! Whether a client that is connected to this machine is still there. Its connection, and what
+//! it runs here, can outlive it by minutes: a laptop whose lid was closed, or that lost its
+//! network, does not say goodbye, and nothing here notices. Decided here: when such a client no
+//! longer counts, as connected or as looking at a window.
 
 use std::time::{Duration, Instant};
 
@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 /// long as it leaves between two of them.
 const GONE_AFTER: Duration = Duration::from_secs(30);
 
-/// One client's connection, for as long as what it runs here goes on.
+/// One connection of a client, for as long as it is open here.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Connection {
     heard: Option<Instant>,

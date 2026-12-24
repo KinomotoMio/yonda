@@ -22,7 +22,7 @@ pub fn over_system_ssh(
     use std::process::{Command, Stdio};
 
     use crate::ssh_control::exit_code;
-    use crate::system_ssh::host_command;
+    use crate::system_ssh::{host_command, outlive};
 
     let mut ssh = Command::new("ssh")
         .args(control.session_arguments(&host_command(remote_yonda, "host attach")))
@@ -31,6 +31,7 @@ pub fn over_system_ssh(
         .stderr(Stdio::piped())
         .spawn()?;
     let input = ssh.stdin.take().expect("stdin is piped");
+    outlive(&input);
     let output = ssh.stdout.take().expect("stdout is piped");
     let mut errors = ssh.stderr.take().expect("stderr is piped");
     let host = control.host.clone();

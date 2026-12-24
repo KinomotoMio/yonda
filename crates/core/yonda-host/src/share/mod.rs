@@ -19,6 +19,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
+use crate::connection::Connection;
 use crate::pacing::{self, Pacer, Probe, Rate, Turn};
 use crate::record::{Record, Records};
 use crate::repair::{self, Repair, Spares};
@@ -513,6 +514,8 @@ struct Session {
     /// The capture being sent. 0 means no window is open.
     current: Arc<AtomicU64>,
     current_sink: Mutex<Option<Arc<CaptureSink>>>,
+    /// Whether anybody is still at the other end.
+    connection: Mutex<Connection>,
     /// What the client says can come over two connections. It is acted on one at a time.
     turn: Mutex<()>,
     /// The pacing strategy to use instead of the default one, and where another is chosen.
@@ -620,9 +623,9 @@ impl Session {
         capture != 0
     }
 
-    /// Whether the client is being sent a window.
-    fn is_streaming(&self) -> bool {
-        self.current.load(Ordering::SeqCst) != 0
+    /// Whether the client is being sent a window, and is there to see it.
+    fn is_streaming(&self, now: Instant) -> bool {
+        self.current.load(Ordering::SeqCst) != 0 && self.connection.lock().unwrap().is_there(now)
     }
 
     /// The sink of the capture being sent, if there is one.
@@ -749,6 +752,7 @@ impl Session {
                     });
                 }
             }
+            ClientMessage::Here => self.connection.lock().unwrap().heard(Instant::now()),
             ClientMessage::Input { event } => {
                 let capture = current.load(Ordering::SeqCst);
                 if capture == 0 {
@@ -948,7 +952,8 @@ pub struct Serving {
     /// still runs.
     pub records: Arc<Records>,
     /// Told when this client begins to be sent a window, and when that is over, however it
-    /// ends. Up to a quarter of a second late.
+    /// ends. Up to a quarter of a second late. One that is [no longer heard](Connection) is
+    /// taken to look at nothing.
     pub on_streaming: Option<Arc<dyn Fn(bool) + Send + Sync>>,
 }
 
@@ -983,6 +988,7 @@ pub fn serve(
         outbox: Arc::clone(&outbox),
         current: Arc::new(AtomicU64::new(0)),
         current_sink: Mutex::new(None),
+        connection: Mutex::default(),
         turn: Mutex::new(()),
         pacing: serving.pacing,
         offers: listener.clone(),
@@ -1011,7 +1017,7 @@ pub fn serve(
             let mut written: (usize, Option<u64>) = (0, None);
             while !finished.load(Ordering::SeqCst) {
                 std::thread::park_timeout(Duration::from_millis(250));
-                tell_streaming(session.is_streaming());
+                tell_streaming(session.is_streaming(Instant::now()));
                 let Some(sink) = session.sink() else { continue };
                 session.follow_choice(&sink);
                 let stopped = sink.settle(|_, _| None);

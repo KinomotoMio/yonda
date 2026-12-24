@@ -391,6 +391,9 @@ client that has been silent for thirty. The command then lets go of the lock, an
 when it hears the client. The host says in its greeting that it listens. Version 0.2.0 does not,
 and is sent nothing. A client of that version says nothing, and counts while the command runs.
 
+The window channel has the same rule for whether a window is looked at. There the sign is a
+message of its own (`here`), which version 0.2.0 skips like any it does not know.
+
 ## A call, from an agent to the person
 
 An agent that has Yonda's hook knows of calls without being told by the person. When a
@@ -400,9 +403,10 @@ whether to remind it, once, that it can call about what only the person can sett
 while they are away, which means [connected](#who-is-connected) from another device, and not
 while a call of its own or of its project waits or soon after one was set aside. Nor while the
 host program sends a window or a display to a client: that may be the conversation itself. It says
-so with a lock like the one above, under `~/.yonda/streaming`. A page the project serves is
-named to it, and is no condition. Both agents it is for, Claude Code and Codex, hand a hook the same event and understand the same
-reply. It never keeps an agent from stopping because something went wrong in it.
+so with a lock like the one above, under `~/.yonda/streaming`, until the window ends on either
+side. A page the project serves is named to it, and is no condition. Both agents it is for,
+Claude Code and Codex, hand a hook the same event and understand the same reply. It never keeps
+an agent from stopping because something went wrong in it.
 
 People take hours to answer, and an agent does not wait that long. Claude Code is woken when
 a command it left running ends, so there `yonda call` waits. Codex is not. There the hook

@@ -27,7 +27,8 @@ UP_PID="" SRV_PID="" SSHD_PID="" HOST_PID="" WATCH_PID=""
 
 cleanup() {
   for pid in "$UP_PID" "$SRV_PID" "$HOST_PID" "$WATCH_PID" "$SSHD_PID"; do
-    if [ -n "$pid" ]; then kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; fi
+    # One that is held up has to go on to be ended.
+    if [ -n "$pid" ]; then kill "$pid" 2>/dev/null || true; kill -CONT "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; fi
   done
   pkill -f -- "-S $STATE" 2>/dev/null || true
   rm -rf "$TMP" "$STATE" "$STATE.app"
@@ -370,6 +371,16 @@ if "$REMOTE_BIN" help | grep -q "host attach"; then
     wait "$WATCH_PID" || die "could not open a window"
     WATCH_PID=""
     wait_until 3 reminds || die "a window that was closed still counts as open"
+    # The connection stays, and nobody is at that end of it. Somebody is connected from elsewhere.
+    "$BIN" window yonda-it 2 --frames 300 "${ssh_opts[@]}" > "$TMP/left.log" 2>&1 &
+    WATCH_PID=$!
+    wait_until 3 silent || die "the agent was reminded while a window is open elsewhere"
+    kill -STOP "$WATCH_PID"
+    sleep 20
+    silent || die "a window was given up a moment after its client was heard"
+    wait_until 15 reminds || die "a window left open on a device that fell silent still counts as open"
+    kill "$WATCH_PID"; kill -CONT "$WATCH_PID"; wait "$WATCH_PID" 2> /dev/null || true
+    WATCH_PID=""
   fi
 
   APP="build/Yonda.app/Contents/MacOS/Yonda"
