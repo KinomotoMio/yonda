@@ -74,7 +74,7 @@ final class VideoView: NSView {
 
     /// Has everything come up that the host was told is down. From here on this view does not
     /// hear of it: after ⌘Tab, Command comes up in another app.
-    private func letGo() {
+    func letGo() {
         let (x, y) = lastPosition
         for button in pressed.sorted() { send?(.pointerUp(x: x, y: y, button: button)) }
         for code in keysDown.sorted() + modifiersDown.sorted() {

@@ -16,8 +16,14 @@ struct ShapedWindow: NSViewRepresentable {
     }
 
     let shape: Shape?
+    /// The window is there for this only, and keeps its size.
+    var keepsSize = false
 
-    func makeNSView(context: Context) -> ShapingView { ShapingView() }
+    func makeNSView(context: Context) -> ShapingView {
+        let view = ShapingView()
+        view.keepsSize = keepsSize
+        return view
+    }
     func updateNSView(_ nsView: ShapingView, context: Context) { nsView.shape = shape }
 
     /// The size of the picture in a room of `room`: no larger than `most` times what it is on
@@ -40,6 +46,7 @@ final class ShapingView: NSView {
         didSet { if shape != oldValue { settle() } }
     }
 
+    var keepsSize = false
     /// The window as it was before, as it was last made, and as the person took hold of it.
     private var before: NSRect?
     private var made: NSRect?
@@ -131,7 +138,7 @@ final class ShapingView: NSView {
 
     /// Unless the person has made it another size since, or closed it.
     private func giveBack() {
-        guard let shaped, let before, let made, shaped.isVisible, !shaped.styleMask.contains(.fullScreen) else { return }
+        guard !keepsSize, let shaped, let before, let made, shaped.isVisible, !shaped.styleMask.contains(.fullScreen) else { return }
         // What is shown next may already have made it wider, where it was too narrow for that.
         guard shaped.frame == made || made.width < shaped.contentMinSize.width else { return }
         let frame = NSRect(x: made.minX, y: made.maxY - before.height, width: before.width, height: before.height)

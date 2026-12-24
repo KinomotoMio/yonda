@@ -1,0 +1,542 @@
+import AppKit
+import SwiftUI
+import Synchronization
+import Testing
+import YondaCore
+import YondaSupport
+@testable import YondaViewerKit
+
+/// Several windows of the other Mac at once, each with a window and a connection of its own.
+@MainActor
+@Suite final class OtherWindowsTests {
+    /// Connects at once, unless it is to refuse.
+    private final class Host: Sendable {
+        struct Made {
+            let connection: TestConnection
+            let listener: Listener
+        }
+        let made = Mutex([Made]())
+        let refuses = Mutex(false)
+        func reach(_ observer: any WindowObserver) throws -> any WindowConnectionProtocol {
+            let made = Made(connection: TestConnection(), listener: try #require(observer as? Listener))
+            self.made.withLock { $0.append(made) }
+            if refuses.withLock({ $0 }) {
+                made.listener.disconnected(failure: ConnectionFailure(kind: .transport, message: "Permission denied"))
+            } else {
+                made.listener.connected(hostname: "studio")
+            }
+            return made.connection
+        }
+        var all: [Made] { made.withLock { $0 } }
+    }
+
+    private let host = Host()
+    private let mirrors = TestMirrors()
+    private let pasteboard = NSPasteboard.withUniqueName()
+    private let session: Session
+    private let shown: Shown
+    private var forward: [RemoteWindow] = []
+
+    private static func window(_ id: UInt32, _ app: String, title: String? = nil, kind: WindowKind = .window) -> WindowInfo {
+        WindowInfo(id: id, title: title ?? "\(app) \(id)", app: app, width: 640, height: 480, kind: kind, deeds: kind == .window ? ["close", "quit"] : [])
+    }
+    private let (editor, notes, mail) = (window(4, "Editor"), window(5, "Notes"), window(6, "Mail"))
+    private let display = window(1000, "Desktop", title: "Studio Display", kind: .display)
+    private var list: [WindowInfo] { [display, editor, notes, mail] }
+
+    init() {
+        let defaults = UserDefaults(suiteName: "yonda-test-\(UUID().uuidString)")!
+        session = Session(
+            arguments: Arguments(["--host", "studio"]), servers: mirrors.servers(), clipboard: SharedClipboard(pasteboard: pasteboard),
+            player: TestPlayer(), soundDefaults: defaults, anotherPlayer: { TestPlayer() })
+        shown = Shown(session: session, here: ServersHere { [] })
+        session.reach = { [host] _, _, _, observer in try host.reach(observer) }
+        session.bringsForward = { [weak self] in self?.forward.append($0) }
+    }
+
+    isolated deinit {
+        session.disconnect()
+        pasteboard.releaseGlobally()
+    }
+
+    private func until(at place: SourceLocation = #_sourceLocation, _ done: () -> Bool) async throws {
+        for _ in 0..<400 where !done() { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(done(), sourceLocation: place)
+    }
+
+    /// The main window's connection, with the list of windows.
+    private func connected(_ list: [WindowInfo]? = nil) async throws -> (TestConnection, Listener) {
+        let listener = try #require(session.first.beginConnection()), connection = TestConnection()
+        session.first.finishConnection(.success(connection), for: listener)
+        listener.connected(hostname: "studio")
+        listener.windows(windows: list ?? self.list)
+        await flush(listener)
+        return (connection, listener)
+    }
+
+    private func show(_ window: UInt32, _ listener: Listener) async {
+        listener.opened(window: window, width: 64, height: 48, codec: "h264")
+        await flush(listener)
+    }
+
+    /// Opened in a window of its own, with its picture there.
+    private func turnedOut(_ window: WindowInfo) async throws -> (RemoteWindow, TestConnection, Listener) {
+        let count = host.all.count
+        let place = try #require(session.turnOut(window))
+        let other = try #require(session.other(at: place))
+        try await until { host.all.count == count + 1 && other.opening == window.id }
+        let made = host.all[count]
+        await show(window.id, made.listener)
+        #expect(other.standing == .shown && other.openWindowInfo == window)
+        return (other, made.connection, made.listener)
+    }
+
+    // MARK: Opening and closing
+
+    @Test func eachHasItsOwnConnectionAndEndsWithoutTheOther() async throws {
+        let (one, listener) = try await connected()
+        session.open(4)
+        await show(4, listener)
+        let (other, two, _) = try await turnedOut(notes)
+        #expect(two.recorded.opened == [5] && one.recorded.opened == [4] && two.recorded.lists == 0)
+        #expect(session.windows == list && session.first.openWindow == 4)
+        other.video.send?(.text(text: "for the notes"))
+        session.first.video.send?(.text(text: "for the editor"))
+        #expect(two.recorded.input == [.text(text: "for the notes")] && one.recorded.input == [.text(text: "for the editor")])
+
+        // It has a window already, which is found again.
+        #expect(session.turnOut(notes).map(ViewerPlace.window) == other.place && session.others.count == 1 && host.all.count == 1)
+        // So does a plain click.
+        session.open(5)
+        #expect(forward.map(ObjectIdentifier.init) == [ObjectIdentifier(other)] && one.recorded.opened == [4])
+
+        session.end(other)
+        #expect(two.recorded.disconnected && session.others.isEmpty && other.pictureSize == nil)
+        #expect(!one.recorded.disconnected && session.first.openWindow == 4 && session.first.pictureSize != nil && session.windows == list)
+        _ = try await turnedOut(notes)
+    }
+
+    @Test func noMoreAreOpenThanTheConnectionCanCarry() async throws {
+        #expect(mostWindows() == 2)
+        let (one, listener) = try await connected()
+        session.open(4)
+        await show(4, listener)
+        let (other, _, _) = try await turnedOut(notes)
+        #expect(session.turnOut(mail) == nil && host.all.count == 1)
+        #expect(session.problem == "Two windows are open. Close one to open another.")
+        // The one in the main window gives way to another, and may move out.
+        session.open(6)
+        #expect(one.recorded.opened == [4, 6])
+        await show(6, listener)
+        #expect(session.problem == nil)
+        _ = try await turnedOut(mail)
+        #expect(one.recorded.closes == 1)
+        listener.closed(reason: "closed")
+        await flush(listener)
+        #expect(session.first.selection == nil && session.others.count == 2 && session.problem == nil)
+        session.open(4)
+        #expect(session.problem == "Two windows are open. Close one to open another." && one.recorded.opened == [4, 6])
+        session.end(other)
+        session.open(4)
+        #expect(one.recorded.opened == [4, 6, 4] && session.problem == nil)
+    }
+
+    @Test func aHostThatTakesNoMoreConnectionsLeavesTheOthers() async throws {
+        let (one, listener) = try await connected()
+        session.open(4)
+        await show(4, listener)
+        host.refuses.withLock { $0 = true }
+        let place = try #require(session.turnOut(notes)), other = try #require(session.other(at: place))
+        #expect(other.standing == .opening)
+        try await until { other.standing == .failed("No further window can be opened on studio.") }
+        #expect(!one.recorded.disconnected && session.first.openWindow == 4 && session.problem == nil)
+        // It does not count while it has no stream.
+        #expect(!other.isWanted)
+        host.refuses.withLock { $0 = false }
+        session.tryAgain(other)
+        try await until { other.opening == 5 }
+        #expect(session.others.count == 1 && host.all.count == 2)
+    }
+
+    @Test func leavingTheMacEndsThemAll() async throws {
+        _ = try await connected()
+        let (_, one, _) = try await turnedOut(editor), (_, two, _) = try await turnedOut(notes)
+        // The same one again is no reason to.
+        session.host = "studio"
+        session.disconnect()
+        #expect(one.recorded.disconnected && two.recorded.disconnected && session.others.isEmpty)
+    }
+
+    // MARK: What becomes of a window there
+
+    @Test func oneThatIsClosedThereSaysSo() async throws {
+        let (_, listener) = try await connected()
+        let (other, connection, its) = try await turnedOut(notes)
+        its.closed(reason: "the window was closed")
+        await flush(its)
+        #expect(other.standing == .opening && other.pictureSize == nil, "the list tells")
+        listener.windows(windows: [editor])
+        await flush(listener)
+        #expect(other.standing == .gone && session.problem == nil && connection.recorded.disconnected && !other.isWanted)
+        #expect(session.apart(5) == nil)
+
+        // The window is there, and only its picture ended.
+        let (second, _, last) = try await turnedOut(editor)
+        last.closed(reason: "no display")
+        await flush(last)
+        listener.windows(windows: [editor])
+        await flush(listener)
+        #expect(second.standing == .failed("The window’s stream ended: no display"))
+        listener.windows(windows: [])
+        await flush(listener)
+        #expect(second.standing == .gone)
+    }
+
+    @Test func withoutAListItSaysWhatItKnows() async throws {
+        _ = try await connected()
+        let (other, _, its) = try await turnedOut(notes)
+        other.waitsForList = 0.05
+        its.closed(reason: "no display")
+        try await until { other.standing == .failed("The window’s stream ended: no display") }
+    }
+
+    /// The picture may end before or after the other Mac says that the window is closed.
+    @Test(arguments: [true, false]) func closingItThereFromHereClosesItsWindow(endsFirst: Bool) async throws {
+        let (one, listener) = try await connected()
+        session.open(4)
+        await show(4, listener)
+        let (_, two, its) = try await turnedOut(notes)
+        session.managing.close(notes)
+        #expect(one.recorded.acts.map(\.window) == [5] && two.recorded.acts.isEmpty, "the first connection carries it")
+        if endsFirst {
+            its.closed(reason: "the window was closed")
+            await flush(its)
+        }
+        listener.acted(window: 5, what: "close", came: .done, message: nil)
+        await flush(listener)
+        #expect(session.others.isEmpty && two.recorded.disconnected)
+        #expect(session.problem == nil && session.managing.said == nil && session.first.openWindow == 4 && one.recorded.closes == 0)
+    }
+
+    @Test func quittingEndsEveryWindowOfTheApplicationAndNoOther() async throws {
+        let second = Self.window(7, "Editor")
+        let (_, listener) = try await connected(list + [second])
+        session.open(6)
+        await show(6, listener)
+        session.end(try await turnedOut(notes).0)
+        let (other, _, its) = try await turnedOut(second)
+        session.managing.askToQuit(editor)
+        session.managing.confirm(try #require(session.managing.question))
+        listener.acted(window: 4, what: "quit", came: .done, message: nil)
+        await flush(listener)
+        #expect(session.others.count == 1, "it may be of a second copy")
+        its.closed(reason: "the application quit")
+        await flush(its)
+        #expect(session.others.isEmpty && other.notice == nil && session.first.openWindow == 6 && session.problem == nil)
+    }
+
+    @Test func whatIsAskedThereIsInViewOnlyInTheWindowThatIsUsed() async throws {
+        let (_, listener) = try await connected()
+        session.open(4)
+        await show(4, listener)
+        let (other, _, _) = try await turnedOut(notes)
+        shown.use(.main)
+        shown.use(other.place)
+        let deeds = session.managing
+        deeds.close(notes)
+        listener.acted(window: 5, what: "close", came: .asks, message: nil)
+        await flush(listener)
+        #expect(deeds.said?.offer == nil && deeds.said != nil)
+        #expect(SessionNotes(shown: shown, place: other.place).said.count == 1 && SessionNotes(shown: shown).said.isEmpty)
+        deeds.close(editor)
+        listener.acted(window: 4, what: "close", came: .asks, message: nil)
+        await flush(listener)
+        #expect(deeds.said?.offer == .show(editor))
+        shown.use(.main)
+        deeds.close(notes)
+        listener.acted(window: 5, what: "close", came: .asks, message: nil)
+        await flush(listener)
+        deeds.dismiss()
+        #expect(deeds.said?.offer == .show(notes))
+        deeds.take(.show(notes))
+        #expect(forward.last === other && session.first.openWindow == 4)
+    }
+
+    // MARK: After the connection was lost
+
+    @Test func eachComesBackAndTheOneUsedLastComesLast() async throws {
+        let (_, listener) = try await connected()
+        let (one, _, itsOne) = try await turnedOut(editor), (two, _, itsTwo) = try await turnedOut(notes)
+        shown.use(two.place)
+        shown.use(one.place)
+        let size = one.pictureSize
+        let gone = ConnectionFailure(kind: .transport, message: "gone")
+        for each in [itsOne, itsTwo, listener] {
+            each.disconnected(failure: gone)
+            await flush(each)
+        }
+        #expect(one.isLost && two.isLost && one.pictureSize == size && size != nil && session.windows.isEmpty)
+        // It is said why nothing comes only where nothing will.
+        #expect(!session.canReturn && one.standing == .failed("gone"))
+        #expect(session.first.standing != .returning && session.first.pictureSize == nil)
+        session.servers.connect(host: "studio", sshArgs: [], remoteYonda: nil)
+        #expect(one.standing == .returning && two.standing == .returning)
+
+        // Its screen is known by another number now.
+        _ = try await connected()
+        try await until { host.all.count == 3 }
+        try await until { two.opening == 5 }
+        #expect(one.phase == .idle, "one after the other")
+        await show(5, host.all[2].listener)
+        #expect(two.standing == .shown)
+        try await until { host.all.count == 4 && one.opening == 4 }
+        await show(4, host.all[3].listener)
+        #expect(one.standing == .shown && one.pictureSize != nil && session.others.count == 2)
+    }
+
+    @Test func whatWasInTheMainWindowTakesItsTurn() async throws {
+        let (_, listener) = try await connected()
+        let (other, _, its) = try await turnedOut(notes)
+        session.open(4)
+        await show(4, listener)
+        shown.use(.main)
+        for each in [its, listener] {
+            each.disconnected(failure: ConnectionFailure(kind: .transport, message: "gone"))
+            await flush(each)
+        }
+        let (again, _) = try await connected()
+        #expect(again.recorded.opened.isEmpty)
+        try await until { host.all.count == 2 && other.opening == 5 }
+        await show(5, host.all[1].listener)
+        #expect(again.recorded.opened == [4])
+    }
+
+    @Test func anotherWindowIsNeverShownInItsPlace() async throws {
+        let (_, listener) = try await connected()
+        let (one, _, its) = try await turnedOut(notes), (screen, _, last) = try await turnedOut(display)
+        for each in [its, last, listener] {
+            each.disconnected(failure: ConnectionFailure(kind: .transport, message: "gone"))
+            await flush(each)
+        }
+        // Its number is another application's by now, and the display has another number.
+        let there = Self.window(1003, "Desktop", title: "Studio Display", kind: .display)
+        _ = try await connected([there, Self.window(5, "Mail"), Self.window(8, "Notes")])
+        #expect(one.standing == .gone && one.pictureSize == nil)
+        try await until { host.all.count == 3 && screen.opening == 1003 }
+        #expect(host.all[2].connection.recorded.opened == [1003])
+    }
+
+    @Test func itIsNotTriedForEver() async throws {
+        let (_, listener) = try await connected()
+        let (other, _, its) = try await turnedOut(notes)
+        host.refuses.withLock { $0 = true }
+        its.disconnected(failure: ConnectionFailure(kind: .transport, message: "gone"))
+        await flush(its)
+        #expect(other.standing == .returning && session.first.phase == .connected)
+        for count in 2...4 {
+            listener.windows(windows: list)
+            await flush(listener)
+            try await until { host.all.count == count && other.phase == .idle }
+        }
+        #expect(other.standing == .failed("No further window can be opened on studio.") && other.pictureSize == nil)
+        listener.windows(windows: list)
+        await flush(listener)
+        #expect(host.all.count == 4)
+    }
+
+    // MARK: Sound, keys and files
+
+    /// A window brings the sound of its application, and a display that of all of them.
+    @Test func nothingIsHeardTwice() async throws {
+        let second = Self.window(7, "Editor")
+        let (one, listener) = try await connected(list + [second])
+        session.open(4)
+        await show(4, listener)
+        #expect(one.recorded.hears == [true], "alone nothing is said of it but at the beginning")
+        let (same, two, _) = try await turnedOut(second)
+        #expect(one.recorded.hears == [true, false] && two.recorded.hears.last == true)
+        shown.use(same.place)
+        shown.use(.main)
+        #expect(one.recorded.hears == [true, false, true] && two.recorded.hears.last == false)
+        // Turned off and on for all, which wakes only the one that is heard.
+        session.play(sound: false)
+        #expect(one.recorded.hears.last == false && two.recorded.hears.last == false)
+        session.play(sound: true)
+        #expect(one.recorded.hears.last == true && two.recorded.hears.last == false)
+        session.end(same)
+
+        // Two applications are heard both, and beside a display none.
+        let (notes, three, _) = try await turnedOut(notes)
+        #expect(session.first.isHeard && notes.isHeard && three.recorded.hears == [true])
+        session.end(notes)
+        let (screen, _, _) = try await turnedOut(display)
+        #expect(!session.first.isHeard && screen.isHeard)
+        session.first.audible()
+        session.end(screen)
+        #expect(session.first.isHeard && one.recorded.hears.last == true)
+    }
+
+    @Test func whatIsHeldInOneComesUpThere() async throws {
+        _ = try await connected()
+        let (one, first, its) = try await turnedOut(editor), (_, second, _) = try await turnedOut(notes)
+        let window = PageDownloadTests.Window(contentRect: CGRect(x: 0, y: 0, width: 64, height: 48), styleMask: .titled, backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        window.contentView = one.video
+        func command(_ flags: NSEvent.ModifierFlags) {
+            one.video.flagsChanged(with: NSEvent.keyEvent(
+                with: .flagsChanged, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: 0x37)!)
+        }
+        command(.command)
+        NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: window)
+        #expect(first.recorded.input.count == 2 && second.recorded.input.isEmpty)
+        // A connection that is lost has let go of what was held, and the next hears nothing of it.
+        command(.command)
+        its.disconnected(failure: ConnectionFailure(kind: .transport, message: "gone"))
+        await flush(its)
+        let listener = try #require(one.beginConnection()), next = TestConnection()
+        one.finishConnection(.success(next), for: listener)
+        NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: window)
+        #expect(next.recorded.input.isEmpty)
+        window.contentView = nil
+    }
+
+    @Test func filesGoIntoTheirWindowUnlessThePersonHasGoneOnInAnother() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "yonda-others-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appending(path: "a.txt")
+        try Data("a".utf8).write(to: file)
+        let (one, listener) = try await connected()
+        session.open(4)
+        await show(4, listener)
+        let (other, two, _) = try await turnedOut(notes)
+        let arrives = DispatchSemaphore(value: 0)
+        for window in [session.first!, other] {
+            window.copyFiles = { _, _, files in
+                arrives.wait()
+                return files.map { "/there/" + URL(filePath: $0).lastPathComponent }
+            }
+        }
+        let clipboard = InputEvent.clipboard(clipboard: Clipboard(text: "/there/a.txt", png: nil, files: ["/there/a.txt"]))
+        other.video.filesDropped?([file])
+        #expect(other.bringing != nil && session.first.bringing == nil)
+        arrives.signal()
+        try await until { other.bringing == nil }
+        #expect(two.recorded.input.first == clipboard && two.recorded.input.count == 3 && one.recorded.input.isEmpty)
+
+        // The person types in the other one meanwhile: a paste would take that window there away.
+        other.video.filesDropped?([file])
+        session.first.video.send?(.text(text: "a"))
+        arrives.signal()
+        try await until { other.bringing?.isThere == true }
+        #expect(two.recorded.input.count == 4 && two.recorded.input.last == clipboard)
+        // They are on the one clipboard there, and a paste in either window is of them.
+        session.first.video.willPaste?()
+        #expect(other.bringing == nil && one.recorded.input == [.text(text: "a")])
+    }
+
+    // MARK: Being led to one
+
+    @Test func anAgentsWindowComesForwardWhereItIsOpen() async throws {
+        let (shop, blog) = (Self.window(8, "Terminal", title: "shop — zsh"), Self.window(9, "Terminal", title: "blog — zsh"))
+        let (one, listener) = try await connected([shop, blog])
+        let (other, _, _) = try await turnedOut(blog)
+        #expect(session.seek(.init(name: "Terminal", project: "blog")) == false)
+        #expect(forward.last === other && one.recorded.opened.isEmpty && one.recorded.lists == 1)
+        // The one of another project is opened in the main window.
+        #expect(session.seek(.init(name: "Terminal", project: "shop")))
+        listener.windows(windows: [shop, blog])
+        await flush(listener)
+        #expect(one.recorded.opened == [8] && forward.count == 1)
+        await show(8, listener)
+        // Which of them it is about is not known.
+        #expect(session.seek(.init(name: "Terminal", project: "other")))
+        listener.windows(windows: [shop, blog])
+        await flush(listener)
+        #expect(forward.count == 2)
+    }
+
+    @Test func theApplicationInHandIsThatOfTheWindowInUse() async throws {
+        var bundled = notes
+        bundled.bundle = "com.notes"
+        _ = try await connected([bundled])
+        let (other, _, _) = try await turnedOut(bundled)
+        let window = PageDownloadTests.Window(contentRect: CGRect(x: 0, y: 0, width: 64, height: 48), styleMask: .titled, backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        window.contentView = other.video
+        window.isInUse = false
+        #expect(session.applicationInHand == nil)
+        window.isInUse = true
+        #expect(session.applicationInHand == "com.notes")
+        window.contentView = nil
+    }
+
+    // MARK: The window
+
+    private func inWindow(_ place: WindowPlace, closes: @escaping () -> Void = {}) -> NSWindow {
+        let window = PageDownloadTests.Window(
+            contentRect: CGRect(x: -20000, y: -20000, width: 900, height: 560), styleMask: [.titled, .closable, .resizable, .fullSizeContentView],
+            backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = NSHostingView(rootView: AnyView(RemoteInWindow(place: place, shown: shown, main: "main", close: closes)))
+        window.contentView?.layoutSubtreeIfNeeded()
+        return window
+    }
+
+    @Test func closingItsWindowEndsOnlyTheView() async throws {
+        let (one, _) = try await connected()
+        let (other, connection, _) = try await turnedOut(notes)
+        guard case .window(let place) = other.place else { return }
+        let window = inWindow(place)
+        try await until { other.video.window === window && shown.inUse == other.place }
+        #expect(other.nsWindow === window)
+        (window.contentView as? NSHostingView<AnyView>)?.rootView = AnyView(EmptyView())
+        window.close()
+        try await until { session.others.isEmpty }
+        #expect(connection.recorded.disconnected && connection.recorded.acts.isEmpty && one.recorded.acts.isEmpty && shown.inUse == .main)
+    }
+
+    @Test func itsWindowClosesWithTheMacAndFromTheMenu() async throws {
+        for fromMenu in [true, false] {
+            _ = try await connected()
+            let (other, _, _) = try await turnedOut(notes)
+            guard case .window(let place) = other.place else { return }
+            var closes = 0
+            let window = inWindow(place) { closes += 1 }
+            try await until { other.video.window === window }
+            #expect(closes == 0)
+            if fromMenu { session.stopViewing(other) } else { session.disconnect() }
+            try await until { closes == 1 }
+            window.close()
+        }
+    }
+
+    /// The main window alone has it asked for every five seconds, and so do several together.
+    @Test func severalWindowsKeepOneListCurrent() async throws {
+        let (one, _) = try await connected()
+        let before = one.recorded.lists
+        let keeping = (0..<3).map { _ in Task { await session.keepListed() } }
+        try await Task.sleep(for: .seconds(5.5))
+        #expect(one.recorded.lists == before + 1)
+        // The one that did it is closed.
+        keeping[0].cancel()
+        try await until { one.recorded.lists > before + 1 }
+        keeping.forEach { $0.cancel() }
+        for each in keeping { await each.value }
+    }
+
+    @Test func itIsOpenedInTheShapeOfItsPictureAndOnTheScreen() {
+        let screen = CGRect(x: 0, y: 25, width: 1500, height: 900)
+        func frame(_ width: UInt32, _ height: UInt32, beside: CGRect? = nil) -> CGRect {
+            RemoteInWindow.frame(
+                for: WindowInfo(id: 1, title: "", app: "", width: width, height: height, kind: .window), in: screen, beside: beside)
+        }
+        #expect(frame(800, 500, beside: CGRect(x: 100, y: 100, width: 900, height: 600)) == CGRect(x: 128, y: 128, width: 800, height: 552))
+        // No larger than two thirds of the screen, in its own shape.
+        #expect(frame(3000, 1500).size == CGSize(width: 1000, height: 552))
+        #expect(frame(1500, 3000).size == CGSize(width: 460, height: 652))
+        let last = frame(800, 500, beside: CGRect(x: 1400, y: 800, width: 900, height: 600))
+        #expect(last.maxX == screen.maxX && last.maxY == screen.maxY)
+    }
+}

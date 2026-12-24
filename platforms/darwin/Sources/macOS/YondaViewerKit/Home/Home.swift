@@ -10,6 +10,7 @@ struct Home: View {
     let calls: Calls?
     let shown: Shown
     let openApart: (PageKey) -> Void
+    let turnOut: (WindowInfo) -> Void
     @Environment(\.controlActiveState) private var activity
 
     private var here: ServersHere { shown.here }
@@ -21,7 +22,7 @@ struct Home: View {
                 if let calls, !calls.waiting.isEmpty { waiting(calls) }
                 if session.phase == .connected {
                     HostPages(session: session, shown: shown, openApart: openApart, except: called(on: session.hostLabel))
-                    HostWindows(session: session)
+                    HostWindows(session: session, turnOut: turnOut)
                 }
                 if let calls, hasNews(calls) { NewsShelf(calls: calls) }
                 if calls != nil, !pagesHere.isEmpty { thisMac }
@@ -225,10 +226,10 @@ struct Tile<Icon: View, Entries: View>: View {
                     Text(verbatim: title).font(.body).foregroundStyle(.primary).opacity(underWay == nil ? 1 : 0.5)
                     if let underWay {
                         UnderWay(words: underWay).font(.caption).foregroundStyle(.secondary)
-                    } else if let detail {
+                    } else if detail != nil || isApart {
                         HStack(spacing: 5) {
                             if isApart { ApartMark() }
-                            Text(verbatim: detail)
+                            if let detail { Text(verbatim: detail) }
                         }
                         .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                     }
@@ -505,7 +506,7 @@ extension PageCard {
     }
 }
 
-/// Beside a page that has a window of its own.
+/// Beside a page or a window that has a window of its own here.
 private struct ApartMark: View {
     var body: some View {
         Image(systemName: "macwindow")

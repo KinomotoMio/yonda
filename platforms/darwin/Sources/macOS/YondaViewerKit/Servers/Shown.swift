@@ -24,6 +24,14 @@ struct PageKey: Hashable, Codable {
 enum ViewerPlace: Hashable {
     case main
     case page(PageKey)
+    case window(WindowPlace)
+}
+
+/// A window of the viewer that is there for one window of the other Mac. By a number of its own:
+/// a display has another there after the other Mac has started again.
+struct WindowPlace: Hashable, Codable {
+    var host: String
+    var number: Int
 }
 
 /// The pages of this Mac and the other as they were left, and which of them are before the
@@ -71,6 +79,7 @@ package final class Shown {
         for managing in [session.managing, here.managing] {
             managing.inUse = { [weak self] in MainActor.assumeIsolated { self?.inUse ?? .main } }
         }
+        session.managing.before = { [weak self] in MainActor.assumeIsolated { self?.before } }
         here.managing.letGo = { [weak pages = self.pages] in await pages?.letGo($0, on: nil) }
         serving(here.running, on: nil)
         serving(session.servers.running, on: there)
@@ -128,7 +137,20 @@ package final class Shown {
         guard windows.last != window else { return }
         windows.removeAll { $0 == window }
         windows.append(window)
+        session.used(window)
     }
+
+    /// What a window of the viewer shows of the other Mac, or is there to show.
+    func remote(in window: ViewerPlace) -> RemoteWindow? {
+        switch window {
+        case .main: session.first
+        case .page: nil
+        case .window(let place): session.other(at: place)
+        }
+    }
+
+    /// The window of the other Mac that the person has before them.
+    private var before: UInt32? { inUse == .main && front != nil ? nil : remote(in: inUse)?.selection }
 
     func gone(_ window: ViewerPlace) {
         windows.removeAll { $0 == window }

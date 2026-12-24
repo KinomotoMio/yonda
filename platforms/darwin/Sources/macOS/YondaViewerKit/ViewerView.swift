@@ -13,7 +13,6 @@ struct ViewerView<Accessory: View>: View {
     private let shown: Shown
     private let accessory: Accessory
     @AppStorage("showTextBar") private var showTextBar = false
-    @AppStorage("showStreamStats") private var showStats = false
     @State private var width: CGFloat = 1180
     @Environment(\.openWindow) private var openWindow
 
@@ -31,6 +30,11 @@ struct ViewerView<Accessory: View>: View {
     private func open(apart page: PageKey) {
         shown.turnOut(page)
         openWindow(id: PageWindow.id, value: page)
+    }
+
+    /// The same for a window of the other Mac.
+    private func turnOut(_ window: WindowInfo) {
+        if let place = session.turnOut(window) { openWindow(id: RemoteWindows.id, value: place) }
     }
 
     var body: some View {
@@ -56,10 +60,7 @@ struct ViewerView<Accessory: View>: View {
             .animation(.smooth(duration: 0.25), value: isHome)
             .task(id: session.phase) {
                 // Windows come and go on the host; keep the list current while connected.
-                while session.phase == .connected, !Task.isCancelled {
-                    try? await Task.sleep(for: .seconds(5))
-                    session.refresh()
-                }
+                await session.keepListed()
             }
             // It may have been asked for while there was no window.
             .onChange(of: calls?.homeVisits ?? 0, initial: true) { _, visits in
@@ -81,7 +82,7 @@ struct ViewerView<Accessory: View>: View {
         } else if isPicture {
             RemotePicture(window: window, showTextBar: showTextBar)
         } else {
-            Home(session: session, calls: calls, shown: shown, openApart: open(apart:))
+            Home(session: session, calls: calls, shown: shown, openApart: open(apart:), turnOut: turnOut(_:))
                 .transition(.opacity)
         }
     }
@@ -93,20 +94,14 @@ struct ViewerView<Accessory: View>: View {
     private var title: String {
         if let page = shown.front { return shown.title(of: page) }
         guard let window = window.shownWindowInfo else { return "Yonda" }
-        // The whole screen is that Mac; which of its displays it is comes second.
-        return window.kind == .display ? session.hostLabel : window.title
+        return session.title(of: window)
     }
 
     private var subtitle: String {
         if let page = shown.front { return shown.subtitle(of: page) }
         return switch session.phase {
         case .idle, .connecting: ""
-        case .connected:
-            switch window.shownWindowInfo {
-            case let display? where display.kind == .display: display.title
-            case let window?: String(localized: "\(window.app) on \(session.hostLabel)")
-            case nil: session.hostLabel
-            }
+        case .connected: window.shownWindowInfo.map(session.subtitle(of:)) ?? session.hostLabel
         }
     }
 
@@ -127,23 +122,7 @@ struct ViewerView<Accessory: View>: View {
 
         ToolbarSpacer(.flexible)
 
-        // Without the toolbar's own glass: the toolbar gives an item its final size at once,
-        // so glass that is to grow smoothly has to be the readout's own.
-        ToolbarItem {
-            StreamReadout(stats: window.stats, size: window.pictureSize, silent: window.silentSeconds, pinned: $showStats)
-        }
-        .sharedBackgroundVisibility(.hidden)
-        .hidden(window.openWindow == nil)
-
-        ToolbarItemGroup {
-            if window.openWindow != nil {
-                PictureMenu(session: session, window: window)
-                if window.sound != .unknown { SoundButton(session: session, window: window) }
-                Toggle("Text Bar", systemImage: "keyboard", isOn: $showTextBar)
-                    .help("Show the bar for sending text typed on this Mac")
-            }
-        }
-        .hidden(window.openWindow == nil)
+        PictureTools(session: session, window: window, turnOut: turnOut(_:))
 
         ToolbarSpacer(.fixed)
 
@@ -167,6 +146,8 @@ struct SessionNotes: View {
     var showMain: () -> Void = {}
 
     var session: Session { shown.session }
+    /// The window of the other Mac that this is over, or that is chosen in here.
+    var window: RemoteWindow? { shown.remote(in: place) }
     private var here: Deeds { shown.here.managing }
     private var isInUse: Bool { shown.inUse == place }
 
@@ -176,25 +157,25 @@ struct SessionNotes: View {
                 note(of: session.managing)
                 note(of: here)
             }
-            if place == .main { ofTheConnection }
+            if let window { ofTheConnection(of: window) }
         }
-        .animation(.snappy, value: session.first.bringing)
-        .animation(.snappy, value: session.problem)
+        .animation(.snappy, value: window?.bringing)
+        .animation(.snappy, value: window?.problem)
         .animation(.snappy, value: said)
         .animation(.snappy, value: actInView)
     }
 
-    @ViewBuilder private var ofTheConnection: some View {
+    @ViewBuilder private func ofTheConnection(of window: RemoteWindow) -> some View {
         if let act = actInView {
             ActNote(act: act)
                 .transition(.move(edge: .top).combined(with: .opacity))
         }
-        if session.phase == .connected, let problem = session.first.notice {
-            ProblemBanner(text: problem, dismiss: session.dismissProblem)
+        if session.phase == .connected, place == .main || isOverPicture, let problem = window.notice {
+            ProblemBanner(text: problem) { window.problem = nil }
                 .transition(.move(edge: .top).combined(with: .opacity))
         }
         // What is there can be pasted only into a window.
-        if let bringing = session.first.bringing, !bringing.isThere || isOverPicture {
+        if let bringing = window.bringing, !bringing.isThere || isOverPicture {
             BringingNote(bringing: bringing, host: session.hostLabel)
                 .transition(.move(edge: .top).combined(with: .opacity))
         }
@@ -202,7 +183,7 @@ struct SessionNotes: View {
 
     @ViewBuilder private func note(of managing: Deeds) -> some View {
         if let said = managing.said {
-            DeedNote(managing: managing, said: said, showMain: showMain)
+            DeedNote(managing: managing, said: said, isApart: { session.apart($0.id) != nil }, showMain: showMain)
                 .transition(.move(edge: .top).combined(with: .opacity))
         }
     }
@@ -211,7 +192,7 @@ struct SessionNotes: View {
     var said: [Deeds.Said] { isInUse ? [session.managing, here].compactMap(\.said) : [] }
 
     /// Of the window whose picture this is over.
-    private var actInView: Deeds.Act? { isOverPicture ? session.first.shownWindowInfo.flatMap(session.managing.act(on:)) : nil }
+    private var actInView: Deeds.Act? { isOverPicture ? window?.shownWindowInfo.flatMap(session.managing.act(on:)) : nil }
 }
 
 private struct ProblemBanner: View {

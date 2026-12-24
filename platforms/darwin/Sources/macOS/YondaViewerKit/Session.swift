@@ -15,6 +15,10 @@ public final class Session {
     /// which windows there are, and that closes them.
     @ObservationIgnored private(set) var first: RemoteWindow!
 
+    /// Windows of the host that have a window of their own here, each over a connection of its own.
+    private(set) var others: [RemoteWindow] = []
+    var all: [RemoteWindow] { [first] + others }
+
     /// The host's dev servers, reached beside its windows and without them.
     public let servers: HostServers
 
@@ -37,6 +41,21 @@ public final class Session {
     @ObservationIgnored private var interrupted: UInt32?
     /// The window to show as soon as the host says which there are.
     @ObservationIgnored private var sought: SoughtWindow?
+    /// Goes up with each list of the windows there, which says who has been tried again with it.
+    @ObservationIgnored private var listing = 0
+    @ObservationIgnored private var hasList = false
+    /// Goes up whenever the person types or clicks in a window there, whichever it is.
+    @ObservationIgnored var touches = 0
+    @ObservationIgnored private var uses: UInt64 = 0
+    @ObservationIgnored private var placed = 0
+    /// Those who have the list kept up to date. The first of them does it.
+    @ObservationIgnored private var listers: [UUID] = []
+    /// Brings the window of this Mac forward that a window there is shown in.
+    @ObservationIgnored var bringsForward: (RemoteWindow) -> Void = { $0.comeForward() }
+    /// Connects to a host's windows. Takes its time.
+    @ObservationIgnored var reach: @Sendable (String, [String], String?, any WindowObserver) throws -> any WindowConnectionProtocol = {
+        try WindowConnection.connect(host: $0, sshArgs: $1, remoteYonda: $2, observer: $3)
+    }
     /// Called when a window there is to be shown in place of whatever is.
     @ObservationIgnored var turnsThere: () -> Void = {}
     /// Told which Mac the person has turned to, or nil when they have left it.
@@ -66,6 +85,8 @@ public final class Session {
 
     @ObservationIgnored let clipboard: SharedClipboard
     @ObservationIgnored private let soundDefaults: UserDefaults
+    /// What a window of its own plays its sound with.
+    @ObservationIgnored private let anotherPlayer: () -> SoundPlaying
     @ObservationIgnored let sshArgs: [String]
     @ObservationIgnored let remoteYonda: String?
     @ObservationIgnored private let remembersHosts: Bool
@@ -78,11 +99,12 @@ public final class Session {
 
     init(
         arguments: Arguments, servers: HostServers, clipboard: SharedClipboard, player: SoundPlaying,
-        soundDefaults: UserDefaults = .standard
+        soundDefaults: UserDefaults = .standard, anotherPlayer: @escaping () -> SoundPlaying = { SoundPlayer() }
     ) {
         self.servers = servers
         self.clipboard = clipboard
         self.soundDefaults = soundDefaults
+        self.anotherPlayer = anotherPlayer
         playsSound = soundDefaults.object(forKey: Self.playsSoundKey) as? Bool ?? true
         sshArgs = arguments.values("--ssh-arg")
         remoteYonda = arguments.value("--remote-yonda")
@@ -104,7 +126,8 @@ public final class Session {
             guard let self else { throw Deeds.NotReached() }
             try first.act(window, act, sure: sure)
         }
-        managing.shown = { [weak self] in self?.first.selection }
+        managing.shown = { [weak self] in Set(self?.all.compactMap(\.selection) ?? []) }
+        managing.before = { [weak self] in self?.first.selection }
         managing.open = { [weak self] in self?.follow($0) }
         managing.list = { [weak self] in self?.refresh() }
     }
@@ -125,6 +148,7 @@ public final class Session {
         interrupted = nil
         managing.forget()
         guard let listener = first.beginConnection() else { return }
+        for other in others where other.host != host { end(other) }
         turnsTo(host)
         servers.connect(host: host, sshArgs: sshArgs, remoteYonda: remoteYonda)
         first.connect(listener)
@@ -150,6 +174,9 @@ public final class Session {
         remember(host)
         // Its ssh can take minutes to notice what the servers' has already recovered from.
         if first.silentSeconds != nil { first.disconnected(failure: ConnectionFailure(kind: .transport, message: String(localized: "The connection was lost."))) }
+        for other in others where other.silentSeconds != nil {
+            other.disconnected(failure: ConnectionFailure(kind: .transport, message: String(localized: "The connection was lost.")))
+        }
         if first.connectionFailure?.kind != .refused { retryWindows() }
     }
 
@@ -161,31 +188,46 @@ public final class Session {
         shownServer = nil
         managing.forget()
         servers.disconnect(andWait: andWait)
+        others.forEach(end)
         first.disconnect()
         turnsTo(nil)
     }
 
     func listed(_ windows: [WindowInfo]) {
         self.windows = windows
+        (listing, hasList) = (listing + 1, true)
         managing.listed(windows)
+        for other in others { other.see(windows) }
         if let sought {
             self.sought = nil
             interrupted = nil
-            if let found = sought.among(windows) {
+            if let found = sought.among(windows, open: others.compactMap(\.subject)) {
                 open(found.id)
                 noteLocked()
             } else {
                 problem = String(localized: "\(sought.name) has no window on \(hostLabel) that can be shown.")
             }
-            return
         }
-        guard let interrupted else { return }
-        self.interrupted = nil
-        if windows.contains(where: { $0.id == interrupted }) {
-            open(interrupted)
-            noteLocked()
-        }
+        bringBack()
     }
+
+    /// Opens again what was shown when the connection was lost, one after the other. The one used
+    /// last comes last, since each comes to the front on the other Mac.
+    func bringBack() {
+        guard hasList, !others.contains(where: \.isComingBack) else { return }
+        let next = others.filter { $0.isLost && $0.triedWith != listing }.min { $0.lastUsed < $1.lastUsed }
+        if let interrupted, next.map({ first.lastUsed < $0.lastUsed }) ?? true {
+            self.interrupted = nil
+            if windows.contains(where: { $0.id == interrupted }) {
+                open(interrupted)
+                noteLocked()
+            }
+        }
+        next?.comeBack(among: windows, listed: listing)
+    }
+
+    /// Whether a window whose connection was lost comes back without anybody doing something.
+    var canReturn: Bool { phase != .idle && !(servers.state == .connected && first.phase == .idle) }
 
     /// Said each time the windows are listed. Over a window that is shown it is noted once, and
     /// that is taken back when it is no longer so.
@@ -229,28 +271,133 @@ public final class Session {
         isLocked = false
         takeBackLocked()
         windows = []
+        hasList = false
         managing.forgetWindows()
     }
 
     public func refresh() { first.list() }
 
-    /// Shows a window of the host in the main window.
+    /// Keeps the list current for as long as somebody has a window there before them. Several that
+    /// do share one.
+    @MainActor func keepListed() async {
+        let me = UUID()
+        listers.append(me)
+        defer { listers.removeAll { $0 == me } }
+        while phase == .connected, !Task.isCancelled {
+            try? await Task.sleep(for: .seconds(5))
+            if listers.first == me { refresh() }
+        }
+    }
+
+    /// Shows a window of the host in the main window, or brings its own forward if it has one.
     public func open(_ window: UInt32) {
+        if let other = apart(window) { return bringsForward(other) }
+        // One that is shown gives way to it.
+        if first.selection == nil, isFull() { return problem = Self.fullNote }
         if first.open(window) { shownServer = nil }
     }
 
+    // MARK: Windows of their own
+
+    /// The window of its own that a window there has, if it has one.
+    func apart(_ window: UInt32) -> RemoteWindow? { others.first { $0.subject?.id == window && !$0.isGone } }
+    func other(at place: WindowPlace) -> RemoteWindow? { others.first { $0.place == .window(place) } }
+
+    /// Whether no more can be open beside those that are. One that the main window is leaving may
+    /// still be shown there for a moment.
+    private func isFull(without left: UInt32? = nil) -> Bool {
+        let inMain = first.selection.map { $0 != left } ?? false
+        return others.count(where: \.isWanted) + (inMain ? 1 : 0) >= Int(mostWindows())
+    }
+    private static var fullNote: String { String(localized: "Two windows are open. Close one to open another.") }
+
+    /// Gives a window there one of its own, for which one is to be opened here, or finds the one
+    /// it has. Nil if there are too many already, which is said.
+    func turnOut(_ window: WindowInfo) -> WindowPlace? {
+        if let other = apart(window.id), case .window(let place) = other.place { return place }
+        guard !isFull(without: window.id) else {
+            problem = Self.fullNote
+            return nil
+        }
+        // The main window lets go of it first.
+        if first.selection == window.id { leave() }
+        placed += 1
+        let place = WindowPlace(host: host, number: placed)
+        let other = RemoteWindow(of: self, player: anotherPlayer(), place: .window(place), subject: window)
+        uses += 1
+        other.lastUsed = uses
+        others.append(other)
+        other.start()
+        tune()
+        return place
+    }
+
+    /// After it could not be opened, or its connection could not be made again.
+    func tryAgain(_ other: RemoteWindow) {
+        if other.isLost {
+            if phase == .idle { connect() } else { retryWindows() }
+        } else if !isFull() {
+            other.start()
+            tune()
+        } else {
+            other.problem = Self.fullNote
+        }
+    }
+
+    /// Its window here is closed, or is to be. The window there stays.
+    func end(_ other: RemoteWindow) {
+        others.removeAll { $0 === other }
+        other.disconnect()
+        tune()
+    }
+
+    /// Closes a window of its own, and leads home in the main one.
+    func stopViewing(_ window: RemoteWindow) {
+        if window === first { first.closeWindow() } else { end(window) }
+    }
+
+    /// The person has turned to this window.
+    func used(_ place: ViewerPlace) {
+        guard let window = all.first(where: { $0.place == place }) else { return }
+        uses += 1
+        window.lastUsed = uses
+        tune()
+    }
+
+    /// Has each window heard that is to be, now that another is open or was used last.
+    func tune() {
+        let open = all.filter(\.isWanted).compactMap { window in
+            window.shownWindowInfo.map { (window, OpenWindow(window: $0, lastUsed: window.lastUsed)) }
+        }
+        let heard = Set(heardFrom(open: open.map(\.1)))
+        for window in all {
+            window.isHeard = open.first { $0.0 === window }.map { heard.contains($0.1.window.id) } ?? true
+        }
+    }
+
+    // MARK: What is asked for elsewhere
+
     /// Shows a window of an application there. The windows known here may be those of a while
-    /// ago: nobody asks for them while Yonda is in the background.
-    func seek(_ window: SoughtWindow) {
-        guard phase == .connected else { return }
+    /// ago: nobody asks for them while Yonda is in the background. Returns whether it is to be in
+    /// the main window.
+    @discardableResult
+    func seek(_ window: SoughtWindow) -> Bool {
+        guard phase == .connected else { return true }
+        let here = others.filter { $0.standing == .shown }.sorted { $0.lastUsed > $1.lastUsed }
+        if let other = here.first(where: { $0.subject.map(window.isSurely) ?? false }) {
+            bringsForward(other)
+            return false
+        }
         shownServer = nil
         turnsThere()
         sought = window
         if first.phase == .idle { retryWindows() } else { refresh() }
+        return true
     }
 
     /// Shows a window that something was said about, in place of whatever is shown.
     private func follow(_ window: WindowInfo) {
+        if let other = apart(window.id) { return bringsForward(other) }
         turnsThere()
         open(window.id)
     }
@@ -258,18 +405,20 @@ public final class Session {
     /// What came of closing a window there or quitting its application. The picture of one that
     /// is gone has nothing more to show.
     func acted(window: UInt32, what: String, came: ActCame, message: String?) {
-        let isQuit = first.openWindowInfo.map { managing.act(on: $0) == .quit } ?? false
-        let isShown = managing.answered(window: window, what: what, came: came, message: message)
-        guard isShown || (isQuit && came == .done) else { return }
-        first.closedThere = first.openWindow
-        // Another window of the application ends by itself, unless it is of a second copy of it,
-        // which runs on. The two cannot be told apart here.
-        if isShown { first.closeWindow() }
+        let quitting = all.filter { $0.openWindowInfo.map { managing.act(on: $0) == .quit } ?? false }
+        let isGone = managing.answered(window: window, what: what, came: came, message: message)
+        for shown in all where isGone && shown.selection == window || came == .done && quitting.contains(where: { $0 === shown }) {
+            shown.closedThere = shown.openWindow
+            // Another window of the application ends by itself, unless it is of a second copy of
+            // it, which runs on. The two cannot be told apart here.
+            guard isGone, shown.selection == window else { continue }
+            if shown === first { first.closeWindow() } else { end(shown) }
+        }
     }
 
     /// The application whose window there the person is working in.
     var applicationInHand: String? {
-        first.video.window?.isKeyWindow == true ? first.openWindowInfo?.bundle : nil
+        all.first { $0.video.window?.isKeyWindow == true }?.openWindowInfo?.bundle
     }
 
     /// Shows the page of a server. What is on the screen there is not needed meanwhile.
@@ -295,7 +444,7 @@ public final class Session {
     func play(sound: Bool) {
         playsSound = sound
         soundDefaults.set(sound, forKey: Self.playsSoundKey)
-        first.hear(sound)
+        all.forEach { $0.hear() }
     }
 
     public func dismissProblem() {
@@ -324,12 +473,23 @@ struct SoughtWindow: Equatable {
     /// The project that is worked on in it, which many a title begins with.
     var project: String?
 
-    func among(_ windows: [WindowInfo]) -> WindowInfo? {
-        let own = windows.filter { window in
-            guard window.kind == .window else { return false }
-            if let bundle, let of = window.bundle { return of == bundle }
-            return window.app.caseInsensitiveCompare(name) == .orderedSame || window.bundle == name
-        }
-        return own.first { window in project.map { window.title.localizedCaseInsensitiveContains($0) } ?? false } ?? own.first
+    /// One of those that are `open` in a window of their own is as good as any, where nothing tells
+    /// them apart.
+    func among(_ windows: [WindowInfo], open: [WindowInfo] = []) -> WindowInfo? {
+        let own = windows.filter(isOfIt)
+        return own.first(where: isOfTheProject) ?? own.first { window in open.contains { $0.id == window.id } } ?? own.first
+    }
+
+    /// Whether it is this one, without a look at the others.
+    func isSurely(_ window: WindowInfo) -> Bool { isOfIt(window) && (project == nil || isOfTheProject(window)) }
+
+    private func isOfIt(_ window: WindowInfo) -> Bool {
+        guard window.kind == .window else { return false }
+        if let bundle, let of = window.bundle { return of == bundle }
+        return window.app.caseInsensitiveCompare(name) == .orderedSame || window.bundle == name
+    }
+
+    private func isOfTheProject(_ window: WindowInfo) -> Bool {
+        project.map { window.title.localizedCaseInsensitiveContains($0) } ?? false
     }
 }

@@ -1,4 +1,5 @@
 import SwiftUI
+import YondaCore
 
 /// What there is to choose of the picture, in settings and over the picture itself.
 struct PicturePickers: View {
@@ -25,13 +26,21 @@ struct PicturePickers: View {
 struct PictureMenu: View {
     let session: Session
     let window: RemoteWindow
+    /// Moves it into a window of its own. Nil where it is in one.
+    var turnOut: ((WindowInfo) -> Void)?
+
+    private var entries: WindowEntries? {
+        window.openWindowInfo.map { window in
+            WindowEntries(window: window, managing: session.managing, place: session.hostLabel, openApart: turnOut.map { turnOut in { turnOut(window) } })
+        }
+    }
 
     var body: some View {
         Menu("More Actions", systemImage: "ellipsis") {
             PicturePickers().pickerStyle(.inline)
-            if let window = self.window.openWindowInfo, !session.managing.acts(on: window).isEmpty {
+            if let entries, !entries.entries.isEmpty {
                 Divider()
-                WindowEntries(window: window, managing: session.managing, place: session.hostLabel)
+                entries
             }
         }
         .menuIndicator(.hidden)

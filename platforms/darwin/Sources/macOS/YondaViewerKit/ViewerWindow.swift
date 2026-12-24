@@ -23,7 +23,7 @@ package struct ViewerWindow<Accessory: View>: Scene {
             ViewerView(session: session, calls: calls, shown: shown) { accessory }
         }
         .defaultSize(width: 1180, height: 760)
-        .commands { ViewerCommands(session: session) }
+        .commands { ViewerCommands(session: session, shown: shown) }
     }
 }
 
@@ -89,21 +89,21 @@ struct PageInWindow: View {
 
 /// Menu commands for the viewer. While the host's window has the keyboard, shortcuts go to
 /// the host instead, so these are reached from the menu bar then.
-public struct ViewerCommands: Commands {
-    private let session: Session
+struct ViewerCommands: Commands {
+    let session: Session
+    let shown: Shown
     @AppStorage("showStreamStats") private var showStats = false
 
-    public init(session: Session) {
-        self.session = session
-    }
+    /// What the window that is used shows of the other Mac.
+    private var window: RemoteWindow? { shown.remote(in: shown.inUse) }
 
-    public var body: some Commands {
+    var body: some Commands {
         CommandMenu("Connection") {
             Button("Refresh Windows", action: session.refresh)
                 .keyboardShortcut("r")
                 .disabled(session.phase != .connected)
-            Button("Stop Viewing Window", action: session.first.closeWindow)
-                .disabled(session.first.openWindow == nil)
+            Button("Stop Viewing Window") { if let window { session.stopViewing(window) } }
+                .disabled(window.map { $0.subject == nil && $0.openWindow == nil } ?? true)
             Toggle("Keep Stream Statistics in the Toolbar", isOn: $showStats)
             Divider()
             Button("Disconnect", action: { session.disconnect() })

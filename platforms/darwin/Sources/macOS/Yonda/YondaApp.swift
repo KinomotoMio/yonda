@@ -59,6 +59,8 @@ struct YondaApp: App {
 
         PageWindow(shown: delegate.shown, main: windowID)
 
+        RemoteWindows(shown: delegate.shown, main: windowID)
+
         CallWindow(calls: delegate.calls)
 
         Settings {

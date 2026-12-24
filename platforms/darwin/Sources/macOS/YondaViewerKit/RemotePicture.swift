@@ -16,18 +16,28 @@ struct RemotePicture: View {
         ZStack {
             Surroundings(edge: window.pictureEdge, picture: window.pictureSize)
                 .ignoresSafeArea()
-            ShapedWindow(shape: shape)
+            ShapedWindow(shape: shape, keepsSize: window.subject != nil)
             picture
         }
         .animation(.smooth(duration: 0.2), value: showTextBar)
+        .animation(.smooth(duration: 0.35), value: window.isLost)
     }
 
     private var picture: some View {
         VStack(spacing: 0) {
             Group {
-                if let size = window.pictureSize, window.openWindow != nil {
+                if let size = window.pictureSize, window.openWindow != nil || window.isLost {
                     VideoArea(view: window.video)
+                        .opacity(window.isLost ? 0.5 : 1)
+                        .background {
+                            GeometryReader { area in
+                                RoundedRectangle(cornerRadius: window.video.roundness * area.size.width, style: .continuous)
+                                    .fill(.black)
+                                    .opacity(window.isLost ? 1 : 0)
+                            }
+                        }
                         .modifier(Shaped(size: size))
+                        .allowsHitTesting(!window.isLost)
                 } else {
                     ProgressView("Opening…")
                 }

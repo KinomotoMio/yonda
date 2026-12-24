@@ -386,8 +386,7 @@ public final class Calls {
         let app = item.notice.app
         if item.host != nil, let app {
             // Once the person is with that window, they have seen it.
-            session?.seek(.init(name: app.name, bundle: app.bundle, project: item.name))
-            mainOpens += 1
+            if session?.seek(.init(name: app.name, bundle: app.bundle, project: item.name)) != false { mainOpens += 1 }
         } else if item.host == nil, let place = Applications.find(bundle: app?.bundle, pid: app?.pid), (try? await Applications.open(place)) != nil {
             news.dismiss(item)
         } else {
@@ -400,8 +399,7 @@ public final class Calls {
     func openWindow(of asked: Asked) async throws {
         guard let name = asked.call.window else { return }
         if asked.host != nil {
-            session?.seek(.init(name: name))
-            mainOpens += 1
+            if session?.seek(.init(name: name)) != false { mainOpens += 1 }
         } else if let app = Applications.find(named: name) {
             try await Applications.open(app)
         } else {

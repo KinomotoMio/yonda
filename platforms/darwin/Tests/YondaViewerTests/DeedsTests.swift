@@ -105,7 +105,7 @@ private final class HoldingServer: Sendable {
         #expect(PageEntries(server: Self.server(1, pid: 1), managing: deeds, open: {}, openApart: {}).entries == [.open, .apart, .browser, .copy, .stop])
         #expect(PageEntries(server: Self.server(1, pid: 1), managing: deeds, open: nil, openApart: {}).entries == [.apart, .copy, .stop])
 
-        func window(_ window: WindowInfo) -> [WindowEntries.Entry] { WindowEntries(window: window, managing: deeds) {}.entries }
+        func window(_ window: WindowInfo) -> [WindowEntries.Entry] { WindowEntries(window: window, managing: deeds, open: {}).entries }
         #expect(window(Self.window(1)) == [.open, .close, .quit])
         #expect(window(Self.window(1, deeds: ["close", "fold"])) == [.open, .close])
         #expect(window(Self.window(1, deeds: [])) == [.open])
@@ -551,7 +551,7 @@ private final class HoldingServer: Sendable {
         deeds.askToQuit(window)
         session.first.updateSilence(steady: true, elapsed: 30)
         #expect(session.first.silentSeconds != nil && deeds.acts(on: window).isEmpty)
-        #expect(WindowEntries(window: window, managing: deeds) {}.entries == [.open])
+        #expect(WindowEntries(window: window, managing: deeds, open: {}).entries == [.open])
         // The question was there before.
         deeds.confirm(try #require(deeds.question))
         #expect(connection.recorded.acts.isEmpty && deeds.said?.words == "The other Mac cannot be reached right now.")

@@ -55,6 +55,8 @@ struct ViewerApp: App {
 
         PageWindow(shown: delegate.shown, main: "main")
 
+        RemoteWindows(shown: delegate.shown, main: "main")
+
         Settings {
             ViewingSettings()
         }

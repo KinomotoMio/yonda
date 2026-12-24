@@ -30,6 +30,8 @@ struct HostPages: View {
 /// other Mac films only what somebody looks at.
 struct HostWindows: View {
     let session: Session
+    /// Opens one in a window of its own.
+    let turnOut: (WindowInfo) -> Void
 
     private var windows: [WindowInfo] {
         session.windows.filter { $0.kind == .display } + session.windows.filter { $0.kind == .window }
@@ -50,11 +52,15 @@ struct HostWindows: View {
                 }
                 Tiles {
                     ForEach(windows, id: \.id) { window in
-                        let entries = WindowEntries(window: window, managing: session.managing) { session.open(window.id) }
+                        let isApart = session.apart(window.id) != nil
+                        let entries = WindowEntries(
+                            window: window, managing: session.managing, open: { session.open(window.id) }, openApart: isApart ? nil : { turnOut(window) })
                         Tile(
                             title: window.title, detail: window.kind == .window ? window.app : nil,
-                            underWay: session.managing.act(on: window)?.words, hasMore: entries.entries.count > 1,
-                            action: { session.open(window.id) }
+                            underWay: session.managing.act(on: window)?.words, hasMore: entries.entries.count > 1, isApart: isApart,
+                            action: {
+                                if NSApp.currentEvent?.modifierFlags.contains(.command) == true { turnOut(window) } else { session.open(window.id) }
+                            }
                         ) {
                             WindowIcon(window: window)
                         } entries: {

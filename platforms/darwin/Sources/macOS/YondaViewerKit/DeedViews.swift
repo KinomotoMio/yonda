@@ -1,4 +1,5 @@
 import SwiftUI
+import YondaCore
 
 extension View {
     /// Asks the person before something is ended, if this is the window to ask in.
@@ -56,7 +57,9 @@ private struct Asking: ViewModifier {
 struct DeedNote: View {
     let managing: Deeds
     let said: Deeds.Said
-    /// Brings forward the window that a window of the other Mac is shown in.
+    /// Whether a window of the other Mac has one of its own here, which comes forward by itself.
+    var isApart: (WindowInfo) -> Bool = { _ in false }
+    /// Brings forward the window that any other is shown in.
     var showMain: () -> Void = {}
     @State private var isPointedAt = false
 
@@ -75,7 +78,10 @@ struct DeedNote: View {
             if let offer = said.offer {
                 Button(title(of: offer)) {
                     managing.take(offer)
-                    if case .force = offer {} else { showMain() }
+                    switch offer {
+                    case .force: break
+                    case .show(let window), .open(let window): if !isApart(window) { showMain() }
+                    }
                 }
                     .buttonStyle(.plain)
                     .fontWeight(.semibold)

@@ -174,7 +174,16 @@ forwarding have separate controls.
   bitrate are chosen beside it, or in **Settings → Viewing**. Left alone they suit
   the connection. A bitrate you choose is held, and can cause stalls on a slower
   link.
-- Each viewer shows one window or display at a time. Resizing a window on the host
+- Two windows of the host can be open at once, displays included. **Open in New Window**
+  under **⋯**, or a click with **Command**, gives one a window of its own here, and a small window
+  mark in the list says that it has one. Closing that window ends the view only. After the
+  connection was lost, each comes back by itself unless its window has closed there meanwhile. Two
+  windows of one application are heard once, and beside a display nothing else is. If both
+  pictures move on a slow connection, the one you work in falls behind and may stop: close the
+  other or cover it, which stops its picture. Whether an application goes on
+  drawing while another window covers it on the host is up to that application, and has not been
+  checked.
+- Resizing a window on the host
   keeps the original stream dimensions. Pointer shape is unavailable.
 - When the host has locked its screen, Yonda says so. Its windows can be used again once
   it is unlocked. Its pages work either way.

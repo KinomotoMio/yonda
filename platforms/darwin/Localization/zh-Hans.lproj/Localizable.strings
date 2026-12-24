@@ -101,6 +101,11 @@
 "Open the page in your browser, where you are signed in" = "在浏览器里打开，那里有你的登录状态";
 "Open in New Window" = "在新窗口中打开";
 "Open in its own window" = "已在单独的窗口中打开";
+"Two windows are open. Close one to open another." = "已经打开了两个窗口，先关掉一个再打开新的。";
+"No further window can be opened on %@." = "%@ 上不能再打开更多窗口。";
+"This window is no longer open on %@." = "这个窗口在 %@ 上已经关闭。";
+"No Picture" = "没有画面";
+"Reconnecting…" = "正在重新连接…";
 "Copy Address" = "拷贝地址";
 "Reload" = "重新载入";
 "Load the page again" = "重新载入页面";

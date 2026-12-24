@@ -51,7 +51,7 @@ extension PageEntries {
 
 /// What can be done with a window of the other Mac, or with one of its displays.
 struct WindowEntries: View {
-    enum Entry { case open, close, quit }
+    enum Entry { case open, apart, close, quit }
 
     let window: WindowInfo
     let managing: Deeds
@@ -59,10 +59,12 @@ struct WindowEntries: View {
     var place: String?
     /// Nil where it is shown already.
     var open: (() -> Void)?
+    /// Nil where it has a window of its own.
+    var openApart: (() -> Void)?
 
     var entries: [Entry] {
-        let acts = managing.acts(on: window)
-        return [open == nil || managing.act(on: window) != nil ? nil : .open, acts.contains(.close) ? .close : nil, acts.contains(.quit) ? .quit : nil]
+        let acts = managing.acts(on: window), isEnding = managing.act(on: window) != nil
+        return [open == nil || isEnding ? nil : .open, openApart == nil || isEnding ? nil : .apart, acts.contains(.close) ? .close : nil, acts.contains(.quit) ? .quit : nil]
             .compactMap(\.self)
     }
 
@@ -71,7 +73,10 @@ struct WindowEntries: View {
             switch entry {
             case .open:
                 Button("Open") { open?() }
-                if entries.count > 1 { Divider() }
+                if entries.count > 1, !entries.contains(.apart) { Divider() }
+            case .apart:
+                Button("Open in New Window") { openApart?() }
+                if entries.last != .apart { Divider() }
             case .close:
                 let title: LocalizedStringKey = place.map { "Close Window on \($0)" } ?? "Close Window"
                 Button(title) { managing.close(window) }

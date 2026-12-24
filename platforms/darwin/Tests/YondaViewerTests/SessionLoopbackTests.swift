@@ -103,6 +103,37 @@ struct SessionLoopbackTests {
         #expect(session.phase == .connected)
     }
 
+    /// Each over a connection of its own, through the one ssh has to the host.
+    @Test func showTwoWindowsOfTheHostAtOnce() async throws {
+        let env = ProcessInfo.processInfo.environment
+        let ssh = try #require(env["YONDA_TEST_SSH_CONFIG"])
+        let helper = try #require(env["YONDA_TEST_REMOTE"])
+        let target = try #require(env["YONDA_TEST_TARGET"])
+        let session = Session(
+            arguments: Arguments(["--host", target, "--ssh-arg", "-F", "--ssh-arg", ssh, "--remote-yonda", helper]),
+            servers: HostServers(), clipboard: SharedClipboard(pasteboard: .withUniqueName()), player: TestPlayer(), anotherPlayer: { TestPlayer() })
+        defer { session.disconnect() }
+        session.connect()
+        func window(_ title: String) -> WindowInfo? { session.windows.first { $0.title == title } }
+        try await awaitEvent("the windows", session) { window("Stays") != nil }
+        let (one, two) = (try #require(window("Test pattern")), try #require(window("Stays")))
+        session.open(one.id)
+        let place = try #require(session.turnOut(two)), other = try #require(session.other(at: place))
+        try await awaitEvent("both pictures", session) {
+            session.first.openWindow == one.id && session.first.video.layer?.contents != nil && other.standing == .shown && other.video.layer?.contents != nil
+        }
+        #expect(session.first.isHeard && other.isHeard)
+        session.end(other)
+        #expect(session.first.openWindow == one.id && other.video.layer?.contents == nil)
+
+        // The one in the main window moves out, and that one is there for another.
+        let moved = try #require(session.turnOut(one).flatMap(session.other(at:)))
+        try await awaitEvent("the picture that moved", session) { moved.standing == .shown && moved.video.layer?.contents != nil && session.first.openWindow == nil }
+        session.open(two.id)
+        try await awaitEvent("the other in its place", session) { session.first.openWindow == two.id && session.first.video.layer?.contents != nil }
+        #expect(moved.standing == .shown && session.problem == nil)
+    }
+
     /// An agent on the host runs the command and waits. The person answers over here.
     @Test func answerACallMadeOnTheHost() async throws {
         let env = ProcessInfo.processInfo.environment

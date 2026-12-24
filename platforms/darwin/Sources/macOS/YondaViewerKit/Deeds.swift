@@ -103,8 +103,10 @@ final class Deeds {
     @ObservationIgnored var list: () -> Void = {}
     /// The window of the viewer that the person is in.
     @ObservationIgnored var inUse: () -> ViewerPlace = { .main }
-    /// The window whose picture is shown, if one is.
-    @ObservationIgnored var shown: () -> UInt32? = { nil }
+    /// The windows there whose picture is shown here.
+    @ObservationIgnored var shown: () -> Set<UInt32> = { [] }
+    /// The one in the window of the viewer that the person is in, if it has one.
+    @ObservationIgnored var before: () -> UInt32? = { nil }
 
     /// After how many seconds without an answer about a window the person is told so, counted
     /// from when it is its turn. The answer still counts when it comes.
@@ -318,8 +320,7 @@ final class Deeds {
         DispatchQueue.main.asyncAfter(deadline: .now() + patience, execute: over)
     }
 
-    /// What the other Mac says came of it. Returns whether it was the window that is shown,
-    /// and is gone.
+    /// What the other Mac says came of it. Returns whether the window is gone.
     @discardableResult
     func answered(window: UInt32, what: String, came: ActCame, message: String?) -> Bool {
         guard let index = acting.firstIndex(where: { $0.window.id == window && $0.act.rawValue == what }) else { return false }
@@ -327,13 +328,13 @@ final class Deeds {
         wait()
         takeBack { $0.window == window }
         let app = one.window.app
-        let shown = windows.first { $0.id == shown() }
+        let before = before(), inView = windows.first { $0.id == before }
         switch came {
         case .done, .gone:
             guard windows.contains(where: one.concerns) else { return false }
             acted.append(one)
             after(lag) { $0.acted.removeAll { $0 == one } }
-            return shown?.id == window
+            return true
         case .agent:
             let agents = (message ?? "").split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
             ask(one.act == .close ? .close(one.window, agents: agents) : .quit(one.window, agents: agents))
@@ -342,9 +343,9 @@ final class Deeds {
             // its windows, or in one of its own that has no title and is not listed. The display
             // shows it wherever it is, and the first is where that is likeliest.
             let place = one.act == .close ? one.window : windows.first { $0.kind == .display } ?? one.window
-            let isInView = shown.map { $0.id == place.id || $0.kind == .display } ?? false
+            let isInView = inView.map { $0.id == place.id || $0.kind == .display } ?? false
             say(String(localized: "\(app) asks something first."), isInView ? nil : .show(place), window: window)
-        case .elsewhere where one.act == .close && shown?.id != window:
+        case .elsewhere where one.act == .close && !shown().contains(window):
             say(String(localized: "“\(one.window.shortTitle)” cannot be reached there now. It may be on another desktop or behind another tab."), .open(one.window), window: window)
         case .unknown: say(one.unknown, window: window)
         case .stays, .elsewhere:

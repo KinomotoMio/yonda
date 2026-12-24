@@ -33,7 +33,7 @@ local host process. The CLI can run on either side without a viewer.
 
 | Task | Client side | Host side |
 |---|---|---|
-| Use a native window | Full app or Viewer | Full app with sharing enabled or running `YondaHost`, plus the SSH helper |
+| Use native windows, up to two at once | Full app or Viewer | Full app with sharing enabled or running `YondaHost`, plus the SSH helper |
 | Check frame delivery | `yonda window` counts frames without decoding them | Same window service and helper |
 | Try a dev server from the client, in the app or a local browser | The app or Viewer while connected, or `yonda up` | SSH runs `yonda host watch` for port discovery. Window sharing can stay off. |
 | Stop a dev server | **⋯** on its page, or `yonda stop` | SSH runs `yonda host stop`. Window sharing can stay off. |
