@@ -44,7 +44,11 @@ impl Mark {
         for number in 1..=MOST {
             let mut options = OpenOptions::new();
             options.write(true).create(true).truncate(false).mode(0o600);
-            let file = options.open(self.directory.join(number.to_string()))?;
+            let file = match options.open(self.directory.join(number.to_string())) {
+                // Not this user's, as after a command was once run as root. The next will do.
+                Err(error) if error.kind() == io::ErrorKind::PermissionDenied => continue,
+                opened => opened?,
+            };
             match file.try_lock() {
                 Ok(()) => return Ok(file),
                 // Another's, or somebody is looking at it just now. The next will do.
@@ -67,6 +71,8 @@ pub fn is_any(directory: &Path) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::os::unix::fs::PermissionsExt;
+
     use super::*;
 
     #[test]
@@ -86,6 +92,23 @@ mod tests {
         one.set(true).unwrap();
         assert!(is_any(&directory));
         assert_eq!(fs::read_dir(&directory).unwrap().count(), 2, "they are used again");
+        fs::remove_dir_all(&directory).unwrap();
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_opened_is_passed_over() {
+        let directory = std::env::temp_dir().join(format!("yonda-marks-barred-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&directory);
+        for (number, mode) in [("1", 0o000), ("2", 0o400)] {
+            fs::create_dir_all(&directory).unwrap();
+            fs::write(directory.join(number), "").unwrap();
+            fs::set_permissions(directory.join(number), fs::Permissions::from_mode(mode)).unwrap();
+        }
+        let mark = Mark::new(directory.clone());
+        mark.set(true).unwrap();
+        assert!(is_any(&directory));
+        mark.set(false).unwrap();
+        assert!(!is_any(&directory));
         fs::remove_dir_all(&directory).unwrap();
     }
 }
