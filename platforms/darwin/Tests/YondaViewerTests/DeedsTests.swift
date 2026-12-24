@@ -154,6 +154,15 @@ private final class HoldingServer: Sendable {
         #expect(!deeds.isStopping(seen))
     }
 
+    @Test func aPageStaysWhereItsServerCannotBeToldToStop() async throws {
+        let (host, server) = (Host(), Self.server(5173, pid: 7))
+        let deeds = host.managed([server])
+        deeds.isReached = { false }
+        deeds.confirm(.stop(server, forced: false))
+        #expect(deeds.said?.words == "The other Mac cannot be reached right now.")
+        #expect(!deeds.isStopping(server) && host.letGo.isEmpty && host.asked.isEmpty)
+    }
+
     @Test func twoThatAreStoppedAtOnceDoNotMix() async throws {
         let (host, one, two) = (Host(), Self.server(1, pid: 1), Self.server(2, pid: 2))
         let deeds = host.managed([one, two])

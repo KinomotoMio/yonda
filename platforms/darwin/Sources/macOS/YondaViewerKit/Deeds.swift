@@ -85,6 +85,8 @@ final class Deeds {
     @ObservationIgnored var stop: (DevServer, _ forced: Bool) async throws -> Stopped = { _, _ in throw NotReached() }
     /// Has the answer come to `answered`.
     @ObservationIgnored var act: (WindowInfo, Act, _ sure: Bool) throws -> Void = { _, _, _ in throw NotReached() }
+    /// Whether the Mac can be told to stop something right now.
+    @ObservationIgnored var isReached: () -> Bool = { true }
     /// Closes the pages of these ports that are open here. A server that ends properly waits
     /// for its connections, and those would be what holds it up.
     @ObservationIgnored var letGo: ([UInt16]) async -> Void = { _ in }
@@ -200,6 +202,8 @@ final class Deeds {
     private func begin(stopping server: DevServer, forced: Bool) {
         guard canStop(server), let process = Process(server) else { return }
         takeBack { $0.offer == nil || $0.offer == .force(server) }
+        // Before its page is closed, which may have something on it that was not sent.
+        guard isReached() else { return say(Self.notReached) }
         stopping.insert(process)
         let era = era
         Task { @MainActor [weak self] in
@@ -218,7 +222,7 @@ final class Deeds {
     private func ended(_ server: DevServer, _ process: Process, _ forced: Bool, _ result: Result<Stopped, Error>) {
         let isListed = servers?.contains(process) ?? true
         switch result {
-        case .failure(is NotReached): say(String(localized: "The other Mac cannot be reached right now."))
+        case .failure(is NotReached): say(Self.notReached)
         case .failure: say(Self.unknown(server))
         case .success(let came):
             if [.closed, .gone, .other].contains(came.came), isListed {
@@ -229,6 +233,7 @@ final class Deeds {
         }
     }
 
+    private static var notReached: String { String(localized: "The other Mac cannot be reached right now.") }
     private static func unknown(_ server: DevServer) -> String {
         String(localized: "Whether “\(server.fullName)” stopped is not known yet. The list will show it.")
     }
@@ -282,7 +287,7 @@ final class Deeds {
             acting.append(Acting(act: act, window: window))
             if acting.count == 1 { wait() }
         } catch {
-            say(String(localized: "The other Mac cannot be reached right now."))
+            say(Self.notReached)
         }
     }
 
