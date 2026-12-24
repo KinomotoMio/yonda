@@ -1,4 +1,5 @@
 import AppKit
+import YondaCore
 
 /// The applications on this Mac: finding the one an agent runs in or names, and going there.
 @MainActor
@@ -42,8 +43,16 @@ enum Applications {
         _ = try await NSWorkspace.shared.openApplication(at: place, configuration: configuration)
     }
 
+    /// A link gets the icon of what it leads to, without the arrow: Safari is one in the
+    /// Applications folder.
     static func icon(of place: URL?) -> NSImage? {
-        place.map { NSWorkspace.shared.icon(forFile: $0.path) }
+        place.map { NSWorkspace.shared.icon(forFile: $0.resolvingSymlinksInPath().path) }
+    }
+
+    /// Of the one a window of another Mac belongs to, if this Mac has the same. Its identifier
+    /// is the same in every language, and its name need not be that of its file.
+    static func icon(for window: WindowInfo, find: @MainActor (String?) -> URL? = { find(bundle: $0) }) -> NSImage? {
+        icon(of: find(window.bundle) ?? installed(window.app))
     }
 
     /// Of the one an agent names. For one on another Mac, this Mac may have the same.

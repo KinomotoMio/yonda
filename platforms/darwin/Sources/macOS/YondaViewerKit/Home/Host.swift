@@ -83,7 +83,7 @@ private struct WindowIcon: View {
     let window: WindowInfo
 
     var body: some View {
-        if window.kind == .window, let picture = Applications.icon(of: Applications.installed(window.app)) {
+        if window.kind == .window, let picture = Applications.icon(for: window) {
             Image(nsImage: picture).resizable()
         } else {
             Image(systemName: window.kind == .display ? "display" : "macwindow")
