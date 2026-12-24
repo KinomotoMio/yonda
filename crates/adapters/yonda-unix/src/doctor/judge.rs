@@ -120,7 +120,7 @@ fn hook(check: &str, file: &Path, found: &Hooked, is_over_ssh: bool) -> Finding 
             format!("{file} has none of Yonda's entries. An agent there may use another file."),
         ),
         // What is wrong in the file itself is wrong for any agent that reads it.
-        Hooked::Unfamiliar | Hooked::NotOnPath | Hooked::Present(_) if is_over_ssh => finding(
+        Hooked::Unfamiliar | Hooked::NotOnPath | Hooked::Present(..) if is_over_ssh => finding(
             State::Note,
             "over_ssh",
             format!("{file} runs yonda hook. Whether an agent there finds it was not checked over SSH."),
@@ -153,7 +153,7 @@ fn hook(check: &str, file: &Path, found: &Hooked, is_over_ssh: bool) -> Finding 
             "one_missing",
             format!("{file} has no entry for {event}."),
         )
-        .to_do(By::Person, "yonda hook --help shows both."),
+        .to_do(By::Person, "yonda hook --help shows it."),
         Hooked::NotFound | Hooked::NotOnPath => finding(
             State::Problem,
             "not_found",
@@ -167,18 +167,27 @@ fn hook(check: &str, file: &Path, found: &Hooked, is_over_ssh: bool) -> Finding 
                 "Correct the path there. A ~ or $HOME in the wrong quotes is not followed."
             },
         ),
-        Hooked::Present(programs) => {
+        Hooked::Present(programs, absent) => {
             let programs: Vec<_> = programs.iter().map(|program| program.display().to_string()).collect();
             let trust = if check == "hook-codex" {
                 " Codex runs them only once trusted: /hooks shows that."
             } else {
                 ""
             };
+            // An earlier version had only the two, and they do what they did.
+            let more = if absent.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    " To hear also when an agent asks or waits, there can be more: yonda hook --help shows {}.",
+                    absent.join(" and ")
+                )
+            };
             finding(
                 State::Ok,
                 "present",
                 format!(
-                    "Both entries are in {file}, and lead to {} from here.{trust}",
+                    "The entries that calls need are in {file}, and lead to {} from here.{trust}{more}",
                     programs.join(" and ")
                 ),
             )
@@ -539,7 +548,7 @@ mod tests {
 
     #[test]
     fn the_hooks() {
-        let present = || Hooked::Present(vec!["/x/yonda".into()]);
+        let present = || Hooked::Present(vec!["/x/yonda".into()], vec!["PermissionRequest"]);
         for (found, here, over_ssh) in [
             (Hooked::Unreadable, is("unreadable", State::Unknown, None), "unreadable"),
             (Hooked::NotJson, is("not_json", State::Problem, PERSON), "not_json"),
@@ -568,6 +577,12 @@ mod tests {
         }
         let trust = |check| hook(check, Path::new("f"), &present(), false).says.contains("trusted");
         assert!(trust("hook-codex") && !trust("hook-claude-code"));
+        let old = hook("hook-codex", Path::new("f"), &present(), false);
+        assert!(
+            old.says.contains("PermissionRequest") && old.r#do.is_none(),
+            "{}",
+            old.says
+        );
     }
 
     #[test]

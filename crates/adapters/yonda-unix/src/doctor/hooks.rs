@@ -9,8 +9,17 @@ use serde_json::Value;
 
 use super::facts::{Around, first_on_path, is_program};
 
-/// What `yonda hook --help` says to add.
+/// What `yonda hook --help` says to add, and calls need.
 const EVENTS: [&str; 2] = ["SessionStart", "Stop"];
+
+/// What it says to add beside, so that the person hears that an agent waits. Version 0.2.0 had
+/// none of these, and a setup without them works as it did.
+const MORE: [&str; 3] = [ASKS, "PermissionRequest", "UserPromptSubmit"];
+
+/// Of the tools of Claude Code, only one asks the person something. Codex is not known to have
+/// it.
+const ASKS: &str = "PreToolUse";
+const ASKING: &str = "AskUserQuestion";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Hooked {
@@ -29,8 +38,8 @@ pub enum Hooked {
     NotFound,
     /// An entry names no place, and this PATH has none.
     NotOnPath,
-    /// Where the entries lead.
-    Present(Vec<PathBuf>),
+    /// Where the entries lead, and which of those that could be there beside are not.
+    Present(Vec<PathBuf>, Vec<&'static str>),
 }
 
 pub fn look(file: &Path, is_codex: bool, around: &Around) -> Hooked {
@@ -54,11 +63,13 @@ enum Entry {
 }
 
 fn judge(settings: &Value, is_codex: bool, around: &Around) -> Hooked {
-    let entries = EVENTS.map(|event| {
+    let of = |event: &str| {
         let groups = settings["hooks"][event].as_array().into_iter().flatten();
+        // One that is there for other tools is another matter.
+        let groups = groups.filter(|group| event != ASKS || is_for(ASKING, group["matcher"].as_str()));
         let hooks = groups.flat_map(|group| {
             // The matcher of a SessionStart picks some of the ways a session may start. A Stop
-            // has none.
+            // has none, and of which permissions to hear is the person's choice.
             let is_always = event != "SessionStart" || matches!(group["matcher"].as_str(), None | Some("" | "*"));
             let hooks = group["hooks"].as_array().into_iter().flatten();
             hooks.map(move |hook| (hook, is_always))
@@ -66,8 +77,10 @@ fn judge(settings: &Value, is_codex: bool, around: &Around) -> Hooked {
         hooks
             .filter_map(|(hook, is_always)| entry(hook, is_always, is_codex, around))
             .collect::<Vec<_>>()
-    });
-    let all = || entries.iter().flatten();
+    };
+    let entries = EVENTS.map(of);
+    let more = MORE.map(|event| (event, of(event)));
+    let all = || entries.iter().chain(more.iter().map(|(_, entries)| entries)).flatten();
     let is_foreign = |key: &String| key != "hooks" && key != "description";
     if is_codex && all().next().is_some() && settings.as_object().is_some_and(|all| all.keys().any(is_foreign)) {
         return Hooked::NotAccepted;
@@ -79,7 +92,8 @@ fn judge(settings: &Value, is_codex: bool, around: &Around) -> Hooked {
         return Hooked::Unfamiliar;
     }
     match (entries[0].is_empty(), entries[1].is_empty()) {
-        (true, true) => return Hooked::Absent,
+        (true, true) if all().next().is_none() => return Hooked::Absent,
+        (true, true) => return Hooked::Missing(EVENTS[1]),
         (true, false) => return Hooked::Missing(EVENTS[0]),
         (false, true) => return Hooked::Missing(EVENTS[1]),
         (false, false) => {}
@@ -93,7 +107,18 @@ fn judge(settings: &Value, is_codex: bool, around: &Around) -> Hooked {
             Entry::NotFound | Entry::Unfamiliar => return Hooked::NotFound,
         }
     }
-    Hooked::Present(led)
+    let is_wanted = |event: &str| !(is_codex && event == ASKS);
+    let absent = more
+        .iter()
+        .filter(|(event, entries)| entries.is_empty() && is_wanted(event));
+    Hooked::Present(led, absent.map(|(event, _)| *event).collect())
+}
+
+/// Whether a matcher picks the tool. One may be a pattern, which is taken to.
+fn is_for(tool: &str, matcher: Option<&str>) -> bool {
+    matcher.is_none_or(|matcher| {
+        matcher.is_empty() || matcher.contains('*') || matcher.split('|').any(|one| one.trim() == tool)
+    })
 }
 
 /// `None` for a hook that is not Yonda's.
@@ -290,7 +315,10 @@ mod tests {
         assert_eq!(look(&settings("yonda hook", "")), Hooked::Missing("Stop"));
         assert_eq!(look(&settings("", "yonda hook")), Hooked::Missing("SessionStart"));
         assert_eq!(both("/nowhere/yonda hook"), Hooked::NotFound);
-        assert_eq!(both("yonda hook"), Hooked::Present(vec![on_path.clone()]));
+        assert_eq!(
+            both("yonda hook"),
+            Hooked::Present(vec![on_path.clone()], MORE.to_vec())
+        );
         for quoted in [
             r#""$HOME/my bin/yonda" hook"#,
             r#""${HOME}/my bin/yonda" hook || true"#,
@@ -298,11 +326,15 @@ mod tests {
             r"~/my\ bin/yonda hook 2>/dev/null",
             r#"~/"my bin/yonda" hook"#,
         ] {
-            assert_eq!(both(quoted), Hooked::Present(vec![program.clone()]), "{quoted}");
+            assert_eq!(
+                both(quoted),
+                Hooked::Present(vec![program.clone()], MORE.to_vec()),
+                "{quoted}"
+            );
         }
         assert_eq!(
             look(&settings("yonda hook", r#""${HOME}/my bin/yonda" hook"#)),
-            Hooked::Present(vec![on_path.clone(), program])
+            Hooked::Present(vec![on_path.clone(), program], MORE.to_vec())
         );
         // What a shell takes as it is written leads nowhere.
         for literal in [
@@ -346,17 +378,17 @@ mod tests {
             change(&mut settings);
             judge(&settings, false, &around)
         };
-        assert!(matches!(of(|_| {}), Hooked::Present(_)));
+        assert!(matches!(of(|_| {}), Hooked::Present(..)));
         assert_eq!(of(|all| all["disableAllHooks"] = true.into()), Hooked::Off);
         assert!(matches!(
             of(|all| all["disableAllHooks"] = false.into()),
-            Hooked::Present(_)
+            Hooked::Present(..)
         ));
         let resume = |event: &'static str| move |all: &mut Value| all["hooks"][event][1]["matcher"] = "resume".into();
         let mut only_some = serde_json::from_str(&settings("yonda hook", "yonda hook")).unwrap();
         resume("Stop")(&mut only_some);
         assert!(
-            matches!(judge(&only_some, false, &around), Hooked::Present(_)),
+            matches!(judge(&only_some, false, &around), Hooked::Present(..)),
             "a Stop has no matcher"
         );
         resume("SessionStart")(&mut only_some);
@@ -382,21 +414,66 @@ mod tests {
         let around = scratch.around();
         scratch.program("bin/yonda");
         let mut all: Value = serde_json::from_str(&settings("yonda hook", "yonda hook")).unwrap();
-        assert!(matches!(judge(&all, false, &around), Hooked::Present(_)));
+        assert!(matches!(judge(&all, false, &around), Hooked::Present(..)));
         assert_eq!(
             judge(&all, true, &around),
             Hooked::NotAccepted,
             "it has permissions, too"
         );
         all.as_object_mut().unwrap().remove("permissions");
-        assert!(matches!(judge(&all, true, &around), Hooked::Present(_)));
+        assert!(matches!(judge(&all, true, &around), Hooked::Present(..)));
 
         for event in EVENTS {
             let hook = &mut all["hooks"][event][1]["hooks"][0];
             hook["command"] = "yonda".into();
             hook["args"] = serde_json::json!(["hook"]);
         }
-        assert!(matches!(judge(&all, false, &around), Hooked::Present(_)));
+        assert!(matches!(judge(&all, false, &around), Hooked::Present(..)));
         assert_eq!(judge(&all, true, &around), Hooked::Unfamiliar, "Codex has no such form");
+    }
+
+    #[test]
+    fn the_entries_that_came_later_may_be_missing_and_not_be_broken() {
+        let scratch = Scratch::new("later");
+        let around = scratch.around();
+        let program = scratch.program("bin/yonda");
+        let with = |more: Value| {
+            let mut all: Value = serde_json::from_str(&settings("yonda hook", "yonda hook")).unwrap();
+            all.as_object_mut().unwrap().remove("permissions");
+            all["hooks"]
+                .as_object_mut()
+                .unwrap()
+                .extend(more.as_object().unwrap().clone());
+            all
+        };
+        let group = |matcher: &str, command: &str| serde_json::json!([{ "matcher": matcher, "hooks": [{ "type": "command", "command": command, "timeout": 10 }] }]);
+        let present = |absent: &[&'static str]| Hooked::Present(vec![program.clone()], absent.to_vec());
+
+        let old = with(serde_json::json!({}));
+        assert_eq!(judge(&old, false, &around), present(&MORE));
+        assert_eq!(
+            judge(&old, true, &around),
+            present(&MORE[1..]),
+            "Codex does not ask that way"
+        );
+        let all = with(serde_json::json!({
+            "PreToolUse": group("AskUserQuestion", "yonda hook"),
+            "PermissionRequest": group("", "yonda hook"),
+            "UserPromptSubmit": group("", "yonda hook"),
+        }));
+        assert_eq!(judge(&all, false, &around), present(&[]));
+        assert_eq!(judge(&all, true, &around), present(&[]));
+
+        for matcher in ["", "*", "Bash|AskUserQuestion", "Ask.*"] {
+            let asks = with(serde_json::json!({ "PreToolUse": group(matcher, "yonda hook") }));
+            assert_eq!(judge(&asks, false, &around), present(&MORE[1..]), "{matcher}");
+        }
+        let other = with(serde_json::json!({ "PreToolUse": group("Bash", "yonda hook") }));
+        assert_eq!(judge(&other, false, &around), present(&MORE));
+        // What is there has to work.
+        let broken = with(serde_json::json!({ "PermissionRequest": group("", "/nowhere/yonda hook") }));
+        assert_eq!(judge(&broken, false, &around), Hooked::NotFound);
+        let only = serde_json::json!({ "hooks": { "PermissionRequest": group("", "yonda hook") } });
+        assert_eq!(judge(&only, false, &around), Hooked::Missing("Stop"));
     }
 }
