@@ -2,6 +2,7 @@ mod call;
 mod doctor;
 mod hook;
 mod host;
+mod microphone;
 mod record_commands;
 mod support;
 
@@ -77,6 +78,9 @@ On the host:
   yonda host repair [<strategy>]       The same for what a client that lost frames is sent
                                         on its way with
   yonda host serve --demo              A host program with made-up windows, for testing
+
+  yonda microphone status              A trial: a microphone called Yonda for the programs on
+                                        this Mac. `yonda microphone --help` has the rest
 
 <host> is anything `ssh <host>` accepts.";
 
@@ -309,6 +313,17 @@ fn run(tokens: &[String]) -> Result<(), UsageError> {
                 args.value("--remote-yonda"),
                 args.has("--json"),
             );
+        }
+        "microphone" => {
+            let args = Arguments::parse(rest, &["--help", "-h"], &[])?;
+            if args.has("--help") || args.has("-h") {
+                say(microphone::HELP);
+                return Ok(());
+            }
+            match args.positionals.as_slice() {
+                [word] if ["status", "install", "remove"].contains(&word.as_str()) => microphone::run(word),
+                _ => return Err(UsageError("usage: yonda microphone status|install|remove".to_string())),
+            }
         }
         "strategies" => {
             let args = Arguments::parse(rest, &["--json"], &[])?;

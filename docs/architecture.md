@@ -550,6 +550,37 @@ picture of a whole display it is not known. A notice whose application they have
 three seconds is taken back. Following one brings that application to the front here, or opens
 its window from the other machine, the one with the project in its title if there are several.
 
+## A microphone for the programs on the host
+
+A trial, of which only the first part is there. Programs on a Mac can be given another
+microphone only by a plug-in that macOS's audio service loads from
+`/Library/Audio/Plug-Ins/HAL`. Yonda has [one](../platforms/darwin/Drivers/YondaMicrophone/YondaMicrophone.c)
+with two devices: `Yonda`, the microphone, and one that is not listed, into which the app is to
+play what somebody says at the client. Nothing plays into it yet, so it is silent. Whether
+macOS loads it with an ad hoc signature has not been tried.
+
+The full app carries the plug-in and does nothing with it. A person installs it on the host:
+
+```bash
+sudo /Applications/Yonda.app/Contents/Helpers/yonda microphone install
+sudo /Applications/Yonda.app/Contents/Helpers/yonda microphone remove
+```
+
+| What | Where | Taken away by |
+|---|---|---|
+| The plug-in, `YondaMicrophone.driver`, owned by root | `/Library/Audio/Plug-Ins/HAL` | `yonda microphone remove`, or by hand, and then a restart of the Mac |
+
+Nothing else is installed, and [the command](../crates/adapters/yonda-unix/src/microphone.rs)
+writes nowhere else, also not under `~/.yonda`. It copies the plug-in to that folder under
+another name, gives it to root, checks the signature and the identifier of that copy, and
+renames it into place. It then ends `coreaudiod`, which macOS starts again, so all sound stops
+for a moment. If the microphone does not appear within ten seconds, the plug-in is removed and the
+audio service restarted once more. A plug-in marked as downloaded is refused. Uninstalling Yonda
+leaves the plug-in, so remove it first. `yonda microphone status` says what is there, and needs
+no administrator.
+
+No program is switched to this microphone, and the default one stays as it is.
+
 ## Settings
 
 Set these variables in the environment of the relevant process before launch.
