@@ -315,6 +315,12 @@ pub fn works_inside(run: &[Process]) -> bool {
     })
 }
 
+/// Whether an editor is open inside the run, as a server starts one to show where an error is.
+/// What is written there and not saved is somebody's work.
+pub fn is_written_inside(run: &[Process]) -> bool {
+    run.iter().any(|process| EDITORS.contains(&process.name.as_str()))
+}
+
 /// What people call the agent that started the server: what the nearest process says that
 /// shows with which variables it was started.
 pub fn started_by(server: &Process, run: &[Process]) -> Option<String> {
@@ -336,7 +342,7 @@ pub fn describe(port: &mut ListeningPort, all: &[Process]) {
     let Some(server) = all.iter().find(is_it) else { return };
     let run = run_of(server, port.port, all);
     port.agent = started_by(server, &run);
-    port.started = (!works_inside(&run)).then_some(server.started);
+    port.started = (!works_inside(&run) && !is_written_inside(&run)).then_some(server.started);
 }
 
 /// What people call the agents at work under a process, such as a terminal or an editor.
@@ -646,9 +652,12 @@ pub(super) mod tests {
             (port.started, port.agent.as_deref()),
             (Some(12_000), Some("Claude Code"))
         );
-        all.push(agent(13, 12));
-        describe(&mut port, &all);
-        assert_eq!((port.started, port.agent.as_deref()), (None, Some("Claude Code")));
+        for inside in [agent(13, 12), process(13, 12, "vim")] {
+            all.push(inside);
+            describe(&mut port, &all);
+            assert_eq!((port.started, port.agent.as_deref()), (None, Some("Claude Code")));
+            all.pop();
+        }
     }
 
     #[test]

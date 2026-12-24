@@ -410,18 +410,19 @@ host, which can start the server again.
 A server is a tree of processes. [The core](../crates/core/yonda-host/src/ports/tree.rs) goes up
 from the one that listens for as long as each was started for this server alone, and ends the
 topmost and all below, that one first: if only the listener ends, npm or a watcher starts it
-again. It goes no further than the process group, and stops below a process with something else
-to look after, an application, what a person types into, such as an editor in a terminal or the
-prompt of Python, and the agent that started the server.
-Every process that listens on the port for the same project counts as this server, also where
-nothing leads from one to the other any more, as with workers whose master was killed.
+again. It goes no further than the process group, and stops below a process with something else to
+look after, an application, what a person types into, such as an editor in a terminal or the
+prompt of Python, and the agent that started the server. Every process of the same program that
+listens on the port for the same project counts as this server, also where nothing leads from one
+to the other any more, as with workers whose master was killed.
 
 [Before anything is touched](../crates/core/yonda-host/src/ports/stopping.rs) it has to be the
 process that was seen, by its number and the time it was started; one that the mirroring policy
-offers for what it is, and not only because a call names its page; not one the command itself
-runs in; not another user's, of whose processes it only knows that the port answers; and not one with an agent at work inside, such as a terminal in the browser. What came of
-it is then looked at for up to seven seconds in all. If the connection is lost meanwhile the host
-goes on, the command fails after a quarter of a minute, and the next list of ports tells.
+offers for what it is, and not only because a call names its page; not one the command itself runs
+in; not another user's, of whose processes it only knows that the port answers; and not one with
+an agent at work inside, such as a terminal in the browser, or with an editor open there. What
+came of it is then looked at for up to seven seconds in all. If the connection is lost meanwhile
+the host goes on, the command fails after a quarter of a minute, and the next list of ports tells.
 
 A port in that list has `started` only if its server would be stopped, and `agent` if an agent
 started it. Which conversation it was is read from the variables of the process and goes nowhere.

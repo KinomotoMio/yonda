@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use yonda_protocol::ListeningPort;
 use yonda_protocol::stop::{Came, Stopped};
 
-use super::tree::{Process, is_looked_after, may_start_it_again, run_of, works_inside};
+use super::tree::{Process, is_looked_after, is_written_inside, may_start_it_again, run_of, works_inside};
 use super::{MirrorPolicy, PortSource, ProjectResolver};
 
 /// How long a server has to end properly, and whatever would start it again to do so.
@@ -110,6 +110,9 @@ impl Stopping {
         }
         if works_inside(&run) {
             return untouched(Came::Agent);
+        }
+        if is_written_inside(&run) {
+            return untouched(Came::Refused);
         }
 
         let ended = run.iter().filter(|who| self.processes.end(who, forced).is_ok()).count();
@@ -374,6 +377,16 @@ mod tests {
         machine.0.borrow_mut().processes.push(agent(12, 11));
         for forced in [false, true] {
             assert_eq!(machine.stop(PORT, SEEN, forced), came(Came::Agent));
+        }
+        assert_eq!(machine.told(), [0; 0]);
+    }
+
+    #[test]
+    fn a_server_with_an_editor_open_inside_is_left_running_also_by_force() {
+        let machine = Shared::with(&chain());
+        machine.0.borrow_mut().processes.push(process(12, 11, "vim"));
+        for forced in [false, true] {
+            assert_eq!(machine.stop(PORT, SEEN, forced), came(Came::Refused));
         }
         assert_eq!(machine.told(), [0; 0]);
     }
