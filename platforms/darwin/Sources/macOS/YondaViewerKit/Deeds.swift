@@ -300,9 +300,12 @@ final class Deeds {
             let agents = (message ?? "").split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
             ask(one.act == .close ? .close(one.window, agents: agents) : .quit(one.window, agents: agents))
         case .asks:
-            // The question is in the picture, or on the display that is shown.
-            let isInView = shown.map { $0.id == window || $0.kind == .display } ?? false
-            say(String(localized: "\(app) asks something first."), isInView ? nil : .show(one.window), window: window)
+            // Of a window it is in its picture. An application that is to quit may ask in any of
+            // its windows, or in one of its own that has no title and is not listed. The display
+            // shows it wherever it is, and the first is where that is likeliest.
+            let place = one.act == .close ? one.window : windows.first { $0.kind == .display } ?? one.window
+            let isInView = shown.map { $0.id == place.id || $0.kind == .display } ?? false
+            say(String(localized: "\(app) asks something first."), isInView ? nil : .show(place), window: window)
         case .elsewhere where one.act == .close && shown?.id != window:
             say(String(localized: "It is on another desktop there. Open it, then close it."), .open(one.window), window: window)
         case .unknown: say(one.unknown, window: window)

@@ -320,6 +320,22 @@ private final class HoldingServer: Sendable {
         #expect(deeds.said == nil || deeds.said?.offer == nil)
     }
 
+    @Test func whatAnApplicationAsksBeforeItQuitsIsShownOnTheDisplay() async throws {
+        let (window, display) = (Self.window(4), Self.window(9, "Desktop", kind: .display))
+        let (session, connection, listener) = try await connected([display, window])
+        let deeds = session.managing
+        // The picture of the window that was pointed at need not have the question.
+        listener.opened(window: 4, width: 64, height: 48, codec: "h264")
+        await flush(listener)
+        deeds.confirm(.quit(window, agents: nil))
+        listener.acted(window: 4, what: "quit", came: .asks, message: nil)
+        await flush(listener)
+        #expect(deeds.said?.offer == .show(display))
+        deeds.take(.show(display))
+        #expect(connection.recorded.opened == [9])
+        session.disconnect()
+    }
+
     @Test func quittingWhereAnAgentIsAtWorkAsksOnceMoreAndNamesIt() async throws {
         let window = Self.window(4, "Terminal")
         let (session, connection, listener) = try await connected([window])
