@@ -102,6 +102,8 @@ private final class HoldingServer: Sendable {
         unreached.localPort = nil
         #expect(page(unreached) == [.open, .stop])
         #expect(PageEntries(server: Self.server(1, pid: 1), managing: deeds, open: nil).entries == [.copy, .stop])
+        #expect(PageEntries(server: Self.server(1, pid: 1), managing: deeds, open: {}, openApart: {}).entries == [.open, .apart, .browser, .copy, .stop])
+        #expect(PageEntries(server: Self.server(1, pid: 1), managing: deeds, open: nil, openApart: {}).entries == [.apart, .copy, .stop])
 
         func window(_ window: WindowInfo) -> [WindowEntries.Entry] { WindowEntries(window: window, managing: deeds) {}.entries }
         #expect(window(Self.window(1)) == [.open, .close, .quit])
@@ -124,7 +126,7 @@ private final class HoldingServer: Sendable {
         deeds.askToStop(server)
         deeds.confirm(try #require(deeds.question))
         #expect(deeds.isStopping(server) && deeds.isStopping(Self.server(5174, pid: 7)), "it is one process")
-        #expect(PageEntries(server: server, managing: deeds) {}.entries == [.copy])
+        #expect(PageEntries(server: server, managing: deeds, open: {}, openApart: {}).entries == [.copy])
         try await until { host.asked.count == 1 }
         #expect(host.letGo == [[5173, 5174]])
         deeds.askToStop(server)

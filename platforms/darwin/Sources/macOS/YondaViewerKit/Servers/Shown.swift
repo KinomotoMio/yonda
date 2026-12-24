@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import Observation
 import YondaCore
 
@@ -20,6 +20,12 @@ struct PageKey: Hashable, Codable {
     fileprivate var place: PageKey { PageKey(host: host, port: port) }
 }
 
+/// A window of the viewer.
+enum ViewerPlace: Hashable {
+    case main
+    case page(PageKey)
+}
+
 /// The pages of this Mac and the other as they were left, and which of them are before the
 /// person. It belongs to the app and not to a window, so that closing the window and opening
 /// it again loses none of it.
@@ -34,11 +40,17 @@ package final class Shown {
     private(set) var there: String
     /// The page of this Mac's own that is in the main window.
     private(set) var pageHere: UInt16?
+    /// The pages that have a window of their own, or are about to.
+    private(set) var apart: Set<PageKey> = []
+    /// The windows that are open, the one used last at the end.
+    private var windows: [ViewerPlace] = []
     /// How often the way home was asked for, as far as the main window has followed.
     @ObservationIgnored var homeVisits = 0
     @ObservationIgnored let session: Session
     /// What was last served at each place.
     private var last: [PageKey: DevServer] = [:]
+    /// What served each page last, for the name of one that has a window and is gone.
+    private var known: [PageKey: DevServer] = [:]
     /// What was in the last list of each Mac. It stands while the connection is interrupted.
     @ObservationIgnored private var listed: [String?: Set<PageKey>] = [:]
 
@@ -56,6 +68,9 @@ package final class Shown {
         session.serving = { [weak self] running in MainActor.assumeIsolated { if let self { self.serving(running, on: self.there) } } }
         here.serving = { [weak self] in self?.serving($0, on: nil) }
         session.managing.letGo = { [weak self] in if let self { await self.pages.letGo($0, on: self.there) } }
+        for managing in [session.managing, here.managing] {
+            managing.inUse = { [weak self] in MainActor.assumeIsolated { self?.inUse ?? .main } }
+        }
         here.managing.letGo = { [weak pages = self.pages] in await pages?.letGo($0, on: nil) }
         serving(here.running, on: nil)
         serving(session.servers.running, on: there)
@@ -82,6 +97,44 @@ package final class Shown {
         tidy()
     }
 
+    // MARK: Windows of their own
+
+    /// A page can be in one place only. The main window lets go of it first, and then it is put
+    /// into the window that is opened for it.
+    func turnOut(_ key: PageKey) {
+        apart.insert(key)
+        if key == front { leave() }
+    }
+
+    /// A click opens a page in place. With Command it gets a window of its own, as in a browser,
+    /// and where it has one already that comes forward.
+    func opensApart(_ key: PageKey, with modifiers: NSEvent.ModifierFlags) -> Bool {
+        apart.contains(key) || modifiers.contains(.command)
+    }
+
+    /// Its window was closed. The page is kept, as after leaving it.
+    func closed(_ key: PageKey) {
+        guard apart.contains(key) else { return }
+        keep(key)
+        apart.remove(key)
+        tidy()
+    }
+
+    /// The window the person is in, or was in last. What Yonda has to say or to ask is there,
+    /// and not in every one.
+    var inUse: ViewerPlace { windows.last ?? .main }
+
+    func use(_ window: ViewerPlace) {
+        guard windows.last != window else { return }
+        windows.removeAll { $0 == window }
+        windows.append(window)
+    }
+
+    func gone(_ window: ViewerPlace) {
+        windows.removeAll { $0 == window }
+        for managing in [session.managing, here.managing] { managing.gone(window) }
+    }
+
     private func keep(_ key: PageKey) {
         let page = pages.page(of: key)
         page.stopRecording()
@@ -104,19 +157,26 @@ package final class Shown {
         return server.flatMap { PageKey($0, on: key.host) == key ? $0 : nil }
     }
 
-    /// What served it last, for its name.
-    func lastServer(of key: PageKey) -> DevServer? {
-        last[key.place].flatMap { PageKey($0, on: key.host) == key ? $0 : nil }
+    /// What is served in the place of a page that is not there any more.
+    func successor(of key: PageKey) -> DevServer? {
+        let running = key.host == nil ? here.running : key.host == there ? session.servers.running : nil
+        return running?.first { $0.port == key.port && PageKey($0, on: key.host) != key }
     }
+
+    /// What served it last, for its name.
+    func lastServer(of key: PageKey) -> DevServer? { known[key] }
 
     /// Hears what runs on a Mac now, or nil while that is not known.
     private func serving(_ running: [DevServer]?, on host: String?) {
         guard let running else { return }
         let now = Set(running.map { PageKey($0, on: host) })
         for server in running {
-            let place = PageKey(host: host, port: server.port)
-            if last[place] != server { last[place] = server }
+            let key = PageKey(server, on: host)
+            if last[key.place] != server { last[key.place] = server }
+            if known[key] != server { known[key] = server }
         }
+        // What is back at the port the main window shows may have a window already.
+        if let front, apart.contains(front) { leave() }
         let gone = (listed[host] ?? []).subtracting(now)
         listed[host] = now
         guard !gone.isEmpty else { return }
@@ -124,19 +184,24 @@ package final class Shown {
         tidy()
     }
 
-    /// Lets go of the pages that are served no more, but for one that is looked at.
+    /// Lets go of the pages that are served no more, but for those that are looked at.
     private func tidy() {
         let front = front
-        pages.drop { key in key != front && listed[key.host].map { !$0.contains(key) } ?? false }
+        func isOver(_ key: PageKey) -> Bool { key != front && !apart.contains(key) && listed[key.host].map { !$0.contains(key) } ?? false }
+        pages.drop(where: isOver)
+        for key in known.keys where isOver(key) { known[key] = nil }
     }
 
     /// The person has turned to this Mac, or to none. What was seen of another is over.
     private func turned(to host: String) {
         there = host
         func isLeft(_ key: PageKey) -> Bool { key.host != nil && key.host != host }
+        // Their windows close by that.
+        apart = apart.filter { !isLeft($0) }
         pages.drop(where: isLeft)
         stills.drop(where: isLeft)
         last = last.filter { !isLeft($0.key) }
+        known = known.filter { !isLeft($0.key) }
         listed = listed.filter { $0.key == nil || $0.key == host }
     }
 }

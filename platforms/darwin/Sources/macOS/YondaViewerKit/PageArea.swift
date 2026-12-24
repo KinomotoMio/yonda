@@ -102,8 +102,15 @@ private struct WebArea: NSViewRepresentable {
     final class Pile: NSView {
         override var isFlipped: Bool { true }
 
+        /// What was in here once.
+        private let had = NSHashTable<NSView>.weakObjects()
+
         func show(_ front: PointableWebView, among all: [PointableWebView]) {
-            let wanted = all.filter { $0 !== front } + [front]
+            var wanted = all.filter { $0 !== front } + [front]
+            // A page that has moved to another window is not taken back by the one it left, which
+            // may still be drawn for a moment.
+            wanted.removeAll { had.contains($0) && $0.superview !== self && $0.superview is Pile }
+            wanted.forEach(had.add)
             guard subviews != wanted else { return }
             let hadKeyboard = (window?.firstResponder as? NSView)?.isDescendant(of: self) ?? false
             for view in subviews where !wanted.contains(where: { $0 === view }) { view.removeFromSuperview() }
@@ -117,11 +124,14 @@ private struct WebArea: NSViewRepresentable {
                 return a === front ? .orderedDescending : b === front ? .orderedAscending : .orderedSame
             }, context: Unmanaged.passUnretained(front).toOpaque())
             for view in wanted { view.setAccessibilityHidden(view !== front) }
-            if hadKeyboard { window?.makeFirstResponder(front.web) }
+            if hadKeyboard, front.superview === self { window?.makeFirstResponder(front.web) }
         }
+
+        func letGo() { for view in subviews { view.removeFromSuperview() } }
     }
 
     func makeNSView(context: Context) -> Pile { Pile() }
+    static func dismantleNSView(_ pile: Pile, coordinator: ()) { pile.letGo() }
     func updateNSView(_ pile: Pile, context: Context) {
         pile.show(front, among: all)
         // Behind another it is not in front in any case.

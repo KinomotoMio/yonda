@@ -5,16 +5,18 @@ import YondaCore
 /// What can be done with a page or a server, the same wherever it is offered. What cannot be
 /// done is not in it.
 struct PageEntries: View {
-    enum Entry { case open, browser, copy, stop }
+    enum Entry { case open, apart, browser, copy, stop }
 
     let address: URL?
     /// Nil where it is open already, with a button for the browser beside it.
     var open: (() -> Void)?
+    /// Nil where it has a window of its own.
+    var openApart: (() -> Void)?
     var stop: (() -> Void)?
     @Environment(\.openURL) private var openURL
 
     var entries: [Entry] {
-        [open == nil ? nil : .open, open == nil || address == nil ? nil : .browser, address == nil ? nil : .copy, stop == nil ? nil : .stop]
+        [open == nil ? nil : .open, openApart == nil ? nil : .apart, open == nil || address == nil ? nil : .browser, address == nil ? nil : .copy, stop == nil ? nil : .stop]
             .compactMap(\.self)
     }
 
@@ -22,6 +24,7 @@ struct PageEntries: View {
         ForEach(entries, id: \.self) { entry in
             switch entry {
             case .open: Button("Open") { open?() }
+            case .apart: Button("Open in New Window") { openApart?() }
             case .browser: Button("Open in Browser") { if let address { openURL(address) } }
             case .copy:
                 Button("Copy Address") {
@@ -38,9 +41,10 @@ struct PageEntries: View {
 
 extension PageEntries {
     /// Those of a server that runs, on this Mac or the other.
-    init(server: DevServer, managing: Deeds, open: (() -> Void)?) {
+    init(server: DevServer, managing: Deeds, open: (() -> Void)?, openApart: (() -> Void)? = nil) {
+        let isStopping = managing.isStopping(server)
         self.init(
-            address: server.address, open: managing.isStopping(server) ? nil : open,
+            address: server.address, open: isStopping ? nil : open, openApart: isStopping ? nil : openApart,
             stop: managing.canStop(server) && managing.isReached() ? { managing.askToStop(server) } : nil)
     }
 }

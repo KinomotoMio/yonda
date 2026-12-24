@@ -1,24 +1,45 @@
 import SwiftUI
 
 extension View {
-    /// Asks the person before something is ended.
-    func asks(for managing: Deeds) -> some View { modifier(Asking(managing: managing)) }
+    /// Asks the person before something is ended, if this is the window to ask in.
+    func asks(for managing: Deeds, in place: ViewerPlace) -> some View { modifier(Asking(managing: managing, place: place)) }
+
+    /// Has a window of the viewer take part in what is said and asked.
+    func isWindow(_ place: ViewerPlace, of shown: Shown) -> some View { modifier(InWindow(place: place, shown: shown)) }
+}
+
+private struct InWindow: ViewModifier {
+    let place: ViewerPlace
+    let shown: Shown
+    @Environment(\.controlActiveState) private var activity
+
+    func body(content: Content) -> some View {
+        content
+            .asks(for: shown.session.managing, in: place)
+            .background { Color.clear.asks(for: shown.here.managing, in: place) }
+            .onAppear { shown.use(place) }
+            .onDisappear { shown.gone(place) }
+            .onChange(of: activity) { if activity == .key { shown.use(place) } }
+    }
 }
 
 private struct Asking: ViewModifier {
     let managing: Deeds
+    let place: ViewerPlace
     /// What it is about while it goes away.
     @State private var last: Deeds.Question?
 
+    private var question: Deeds.Question? { managing.askedIn == place ? managing.question : nil }
+
     private var isAsked: Binding<Bool> {
-        Binding { managing.question != nil } set: { if !$0, managing.question != nil { managing.answer() } }
+        Binding { question != nil } set: { if !$0, question != nil { managing.answer() } }
     }
 
     func body(content: Content) -> some View {
         content
             .confirmationDialog(
-                Text(verbatim: (managing.question ?? last)?.title(on: managing.name()) ?? ""), isPresented: isAsked, titleVisibility: .visible,
-                presenting: managing.question
+                Text(verbatim: (question ?? last)?.title(on: managing.name()) ?? ""), isPresented: isAsked, titleVisibility: .visible,
+                presenting: question
             ) { question in
                 // Not in red, and not what Return does.
                 Button(question.yes) { managing.confirm(question) }
@@ -26,7 +47,7 @@ private struct Asking: ViewModifier {
             } message: { question in
                 Text(verbatim: question.words(on: managing.name()))
             }
-            .onChange(of: managing.question) { if let question = managing.question { last = question } }
+            .onChange(of: question) { if let question { last = question } }
     }
 }
 
@@ -35,6 +56,8 @@ private struct Asking: ViewModifier {
 struct DeedNote: View {
     let managing: Deeds
     let said: Deeds.Said
+    /// Brings forward the window that a window of the other Mac is shown in.
+    var showMain: () -> Void = {}
     @State private var isPointedAt = false
 
     private struct Reading: Equatable {
@@ -50,7 +73,10 @@ struct DeedNote: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)
             if let offer = said.offer {
-                Button(title(of: offer)) { managing.take(offer) }
+                Button(title(of: offer)) {
+                    managing.take(offer)
+                    if case .force = offer {} else { showMain() }
+                }
                     .buttonStyle(.plain)
                     .fontWeight(.semibold)
                     .fixedSize()

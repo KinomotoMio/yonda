@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import Synchronization
 import Testing
 import YondaCore
 import YondaSupport
@@ -127,6 +128,7 @@ import YondaSupport
         // It is looked at, and comes back.
         observer.serving(servers: [])
         try await until { shown.server(of: key) == nil }
+        #expect(shown.title(of: key) == "shop")
         #expect(shown.front == key && shown.pages.page(of: key) === page)
         #expect(shown.stills.stills[place] == nil)
         session.disconnect()
@@ -178,5 +180,167 @@ import YondaSupport
         let window = window(ViewerView(session: session, calls: calls, shown: shown) { EmptyView() })
         try await until { shown.pageHere == nil }
         close(window)
+    }
+
+    // MARK: Windows of their own
+
+    /// Outside of an app the system's way to close a window ends the test instead.
+    private func apart(_ key: PageKey, _ shown: Shown, close: @escaping () -> Void = {}) -> some View {
+        PageInWindow(key: key, shown: shown, main: "main", close: close)
+    }
+
+    /// Two servers of the other Mac, whose pages answer.
+    private func twoServers() async throws -> (There, any ServerObserver, [DevServer], FileServer) {
+        let (one, pages) = (there(), try await FileServer())
+        let port = try #require(pages.address.port.map(UInt16.init))
+        let servers = [Self.server("/a/shop", localPort: port), Self.server("/a/blog", port: 4000, project: "blog", localPort: port)]
+        let observer = try await connect(one.session, one.mirrors, to: "studio", 1)
+        observer.serving(servers: servers)
+        try await until { one.session.servers.running == servers }
+        return (one, observer, servers, pages)
+    }
+
+    @Test func aPageMovesIntoItsWindowAsItIsAndIsInOnePlaceOnly() async throws {
+        let (one, observer, servers, pages) = try await twoServers()
+        let (session, shown, key) = (one.session, one.shown, PageKey(servers[0], on: "studio"))
+        defer { withExtendedLifetime(pages) { session.disconnect() } }
+        session.show(server: 5173)
+        let page = shown.pages.page(of: key)
+        let first = window(ViewerView(session: session, shown: shown) { EmptyView() })
+        try await until { page.view.window === first && page.arrivals == 1 }
+        _ = try await page.view.web.evaluateJavaScript("window.words = 'half a form'; 0")
+
+        #expect(!shown.opensApart(key, with: []) && shown.opensApart(key, with: .command))
+        shown.turnOut(key)
+        #expect(shown.front == nil, "the main window goes home first")
+        #expect(shown.opensApart(key, with: []), "a click brings its window forward")
+        let second = window(apart(key, shown))
+        try await until { page.view.window === second }
+        // What it left fades, and does not take it back meanwhile.
+        for _ in 0..<20 {
+            try await Task.sleep(for: .milliseconds(25))
+            #expect(page.view.window === second)
+        }
+        #expect(shown.pages.page(of: key) === page && page.arrivals == 1)
+        #expect(try await page.view.web.evaluateJavaScript("window.words") as? String == "half a form")
+
+        // Something else is served there, and then the page again.
+        observer.serving(servers: [Self.server("/a/other", project: "other"), servers[1]])
+        try await until { !page.view.isInFront }
+        #expect(shown.successor(of: key)?.project == "other" && shown.server(of: key) == nil)
+        #expect(shown.pages.page(of: key) === page && shown.title(of: key) == "shop")
+        observer.serving(servers: servers)
+        try await until { page.view.isInFront && page.arrivals == 2 }
+        #expect(shown.title(of: key) == "shop")
+
+        close(second)
+        try await until { page.view.window == nil }
+        #expect(shown.apart.isEmpty && shown.pages.page(of: key) === page)
+        close(first)
+    }
+
+    /// What was in a window that is closed is not gone yet, and hears that the page is wanted.
+    @Test func aWindowThatWasClosedDoesNotTakeThePageFromTheNext() async throws {
+        let (one, _, servers, pages) = try await twoServers()
+        let (shown, key) = (one.shown, PageKey(servers[0], on: "studio"))
+        defer { withExtendedLifetime(pages) { one.session.disconnect() } }
+        let page = shown.pages.page(of: key)
+        for _ in 0..<3 {
+            shown.turnOut(key)
+            let window = window(apart(key, shown))
+            try await until { page.view.window === window }
+            close(window)
+            try await until { page.view.window == nil && shown.apart.isEmpty }
+        }
+    }
+
+    @Test func leavingAMacClosesTheWindowsOfItsPagesOnly() async throws {
+        let (one, _, servers, pages) = try await twoServers()
+        let shown = one.shown, own = PageKey(host: nil, port: 3000, folder: "/a/own"), theirs = PageKey(servers[0], on: "studio")
+        shown.turnOut(own)
+        shown.turnOut(theirs)
+        let (kept, left) = (shown.pages.page(of: own), shown.pages.page(of: theirs))
+        var closes = 0
+        let window = window(apart(theirs, shown) { closes += 1 })
+        try await until { left.view.window === window }
+        #expect(closes == 0)
+        one.session.disconnect()
+        #expect(shown.apart == [own])
+        try await until { left.view.window == nil && closes == 1 }
+        #expect(shown.pages.page(of: own) === kept)
+        close(window)
+        #expect(shown.apart == [own], "nothing is kept of what was left")
+        withExtendedLifetime(pages) {}
+    }
+
+    @Test func onlyThePageInTheWindowThatIsUsedAsksAndClosingEndsWhatItRecords() async throws {
+        final class Told: LivePage {
+            var stops = 0
+            override func stopRecording() {
+                stops += 1
+                super.stopRecording()
+            }
+            convenience init() { self.init(downloads: nil) }
+        }
+        let shown = Shown(session: session, here: ServersHere { [] }, pages: ServerPages { Told() })
+        let keys = [PageKey(host: nil, port: 1), PageKey(host: nil, port: 2)]
+        keys.forEach(shown.turnOut)
+        let windows = keys.map { window(apart($0, shown)) as? PageDownloadTests.Window }
+        let pages = keys.compactMap { shown.pages.page(of: $0) as? Told }
+        try await until { pages.allSatisfy { $0.view.window != nil } }
+        // Both are served, as far as this goes.
+        for page in pages { page.view.isReplaced = false }
+        windows[0]?.isInUse = false
+        windows[1]?.isInUse = true
+        func mayAsk(_ page: LivePage) -> Bool { page.view.isInFront && page.view.window?.isKeyWindow == true }
+        #expect(pages.map(mayAsk) == [false, true])
+        let stops = pages[0].stops
+        pages[0].records(true)
+        #expect(pages[0].stops == stops, "it goes on beside another window")
+        close(try #require(windows[0]))
+        try await until { pages[0].stops > stops }
+        close(try #require(windows[1]))
+    }
+
+    @Test func whatIsAskedAndSaidIsInTheWindowThePersonIsIn() async throws {
+        let (deeds, server) = (session.managing, Self.server("/a/shop"))
+        let key = PageKey(host: nil, port: 1)
+        shown.turnOut(key)
+        let (first, second) = (window(main), window(apart(key, shown)))
+        try await until { shown.inUse == .page(key) }
+        deeds.askToStop(server)
+        try await until { second.attachedSheet != nil }
+        #expect(first.attachedSheet == nil)
+        // It stays where it was asked.
+        shown.use(.main)
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(first.attachedSheet == nil && deeds.askedIn == .page(key))
+        // With its window goes the question, and the answer is no.
+        shown.gone(.page(key))
+        #expect(deeds.question == nil && !deeds.isStopping(server) && shown.inUse == .main)
+
+        deeds.confirm(.stop(server, forced: false))
+        #expect(deeds.said != nil)
+        #expect(SessionNotes(shown: shown).said.count == 1)
+        #expect(SessionNotes(shown: shown, place: .page(key)).said.isEmpty)
+        try await until { second.attachedSheet == nil }
+        close(second)
+        close(first)
+    }
+
+    @Test func severalWindowsShareOneLookAtThisMac() async throws {
+        let looks = Mutex(0)
+        let here = ServersHere {
+            looks.withLock { $0 += 1 }
+            return []
+        }
+        let begun = ContinuousClock.now
+        let watching = (0..<3).map { _ in Task { await here.watch(every: .milliseconds(400)) } }
+        try await until { looks.withLock { $0 } >= 3 }
+        watching.forEach { $0.cancel() }
+        // No more often than one that watches alone, however long this took.
+        let most = Int(begun.duration(to: .now) / .milliseconds(360)) + 1
+        let count = looks.withLock { $0 }
+        #expect(count <= most, "\(count) looks, at most \(most)")
     }
 }

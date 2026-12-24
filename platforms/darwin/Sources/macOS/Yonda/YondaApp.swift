@@ -20,6 +20,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         super.init()
     }
 
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        // Windows that are to be seen beside each other, and that take the shape of what is in them.
+        NSWindow.allowsAutomaticWindowTabbing = false
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         sharing.restore()
         calls.follow(session)
@@ -51,6 +56,8 @@ struct YondaApp: App {
             SharingButton(sharing: delegate.sharing)
         }
         .defaultLaunchBehavior(isCalled ? .suppressed : .automatic)
+
+        PageWindow(shown: delegate.shown, main: windowID)
 
         CallWindow(calls: delegate.calls)
 

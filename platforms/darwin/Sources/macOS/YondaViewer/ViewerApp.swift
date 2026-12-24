@@ -29,6 +29,10 @@ final class ViewerDelegate: NSObject, NSApplicationDelegate {
         super.init()
     }
 
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        NSWindow.allowsAutomaticWindowTabbing = false
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Started as a bare program rather than from an app bundle, it still gets a window.
         NSApp.setActivationPolicy(.regular)
@@ -48,6 +52,8 @@ struct ViewerApp: App {
 
     var body: some Scene {
         ViewerWindow(id: "main", session: delegate.session, shown: delegate.shown)
+
+        PageWindow(shown: delegate.shown, main: "main")
 
         Settings {
             ViewingSettings()

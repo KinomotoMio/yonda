@@ -194,6 +194,7 @@ final class Photographer: NSObject, WKNavigationDelegate, WKUIDelegate {
 final class ServersHere {
     /// Nil until it has been looked at, which may find nothing.
     private(set) var running: [DevServer]?
+    @ObservationIgnored private var looked: ContinuousClock.Instant?
     @ObservationIgnored private let list: @Sendable () -> [DevServer]
     /// What is done to them.
     let managing = Deeds()
@@ -212,7 +213,17 @@ final class ServersHere {
         managing.look = { [weak self] in await self?.look() }
     }
 
+    /// Looks again and again until it is cancelled. Several windows that do share what is found,
+    /// so that this Mac is not looked through once for each.
+    func watch(every pause: Duration) async {
+        while !Task.isCancelled {
+            if looked.map({ $0.duration(to: .now) > pause * 0.9 }) ?? true { await look() }
+            try? await Task.sleep(for: pause)
+        }
+    }
+
     func look() async {
+        looked = .now
         let list = list
         let found = await Task.detached { list() }.value
         if found != running { running = found }

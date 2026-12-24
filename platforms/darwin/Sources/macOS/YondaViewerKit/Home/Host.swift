@@ -6,12 +6,13 @@ import YondaCore
 struct HostPages: View {
     let session: Session
     let shown: Shown
+    let openApart: (PageKey) -> Void
     let except: Set<UInt16>
 
     private var pages: [DevServer] { (session.servers.running ?? []).filter { !except.contains($0.port) } }
 
     var body: some View {
-        Running(title: Text(verbatim: session.hostLabel), host: shown.there, servers: pages, shown: shown, open: session.show(server:)) {
+        Running(title: Text(verbatim: session.hostLabel), host: shown.there, servers: pages, shown: shown, open: session.show(server:), openApart: openApart) {
             EmptyView()
         } note: {
             switch session.servers.state {

@@ -9,6 +9,7 @@ struct Home: View {
     /// Nil where this app takes no calls from agents on this Mac.
     let calls: Calls?
     let shown: Shown
+    let openApart: (PageKey) -> Void
     @Environment(\.controlActiveState) private var activity
 
     private var here: ServersHere { shown.here }
@@ -19,7 +20,7 @@ struct Home: View {
             VStack(alignment: .leading, spacing: 40) {
                 if let calls, !calls.waiting.isEmpty { waiting(calls) }
                 if session.phase == .connected {
-                    HostPages(session: session, shown: shown, except: called(on: session.hostLabel))
+                    HostPages(session: session, shown: shown, openApart: openApart, except: called(on: session.hostLabel))
                     HostWindows(session: session)
                 }
                 if let calls, hasNews(calls) { NewsShelf(calls: calls) }
@@ -39,10 +40,7 @@ struct Home: View {
         .frostedWindow()
         .task {
             guard calls != nil else { return }
-            while !Task.isCancelled {
-                await here.look()
-                try? await Task.sleep(for: .seconds(3))
-            }
+            await here.watch(every: .seconds(3))
         }
         .onChange(of: wanted, initial: true) { stills.want(wanted) }
         .onChange(of: activity) { if activity == .key { stills.want(wanted) } }
@@ -79,7 +77,7 @@ struct Home: View {
 
     private var thisMac: some View {
         Running(
-            title: Text("This Mac"), host: nil, servers: pagesHere, shown: shown, open: shown.show(here:),
+            title: Text("This Mac"), host: nil, servers: pagesHere, shown: shown, open: shown.show(here:), openApart: openApart,
             accessory: { AgentLine().buttonStyle(.borderless).foregroundStyle(.secondary) })
     }
 
@@ -121,11 +119,12 @@ struct Running<Accessory: View, Note: View>: View {
     let servers: [DevServer]
     let shown: Shown
     let open: (UInt16) -> Void
+    let openApart: (PageKey) -> Void
     @ViewBuilder var accessory: Accessory
     @ViewBuilder var note: Note
 
     init(
-        title: Text, host: String?, servers: [DevServer], shown: Shown, open: @escaping (UInt16) -> Void,
+        title: Text, host: String?, servers: [DevServer], shown: Shown, open: @escaping (UInt16) -> Void, openApart: @escaping (PageKey) -> Void,
         @ViewBuilder accessory: () -> Accessory = { EmptyView() }, @ViewBuilder note: () -> Note = { EmptyView() }
     ) {
         self.title = title
@@ -133,6 +132,7 @@ struct Running<Accessory: View, Note: View>: View {
         self.servers = servers
         self.shown = shown
         self.open = open
+        self.openApart = openApart
         self.accessory = accessory()
         self.note = note()
     }
@@ -140,12 +140,25 @@ struct Running<Accessory: View, Note: View>: View {
     private var managing: Deeds { host == nil ? shown.here.managing : shown.session.managing }
     private func still(_ server: DevServer) -> Stills.Still? { shown.place(of: server, on: host).flatMap { shown.stills.stills[$0] } }
 
+    private func isApart(_ server: DevServer) -> Bool { shown.apart.contains(PageKey(server, on: host)) }
+
+    private func click(_ server: DevServer) {
+        let page = PageKey(server, on: host)
+        if shown.opensApart(page, with: NSApp.currentEvent?.modifierFlags ?? []) { openApart(page) } else { open(server.port) }
+    }
+
+    private func turnOut(_ server: DevServer) -> (() -> Void)? {
+        isApart(server) ? nil : { openApart(PageKey(server, on: host)) }
+    }
+
     var body: some View {
         let pages = servers.filter { still($0) != .notAPage }
         let others = servers.filter { still($0) == .notAPage }
         Shelf(title, isLarge: false, count: pages.count) {
             ForEach(pages, id: \.port) { server in
-                PageCard(server: server, still: still(server), managing: managing) { open(server.port) }
+                PageCard(
+                    server: server, still: still(server), managing: managing, isApart: isApart(server), openApart: turnOut(server)
+                ) { click(server) }
             }
         } accessory: {
             accessory
@@ -153,11 +166,11 @@ struct Running<Accessory: View, Note: View>: View {
             if !others.isEmpty {
                 Tiles {
                     ForEach(others, id: \.port) { server in
-                        let entries = PageEntries(server: server, managing: managing) { open(server.port) }
+                        let entries = PageEntries(server: server, managing: managing, open: { click(server) }, openApart: turnOut(server))
                         Tile(
                             title: server.name, detail: "localhost:\(server.localPort ?? server.port)",
                             underWay: managing.isStopping(server) ? String(localized: "Stopping…") : nil,
-                            hasMore: entries.entries.count > 1, action: { open(server.port) }
+                            hasMore: entries.entries.count > 1, isApart: isApart(server), action: { click(server) }
                         ) {
                             Image(systemName: "curlybraces").font(.system(size: 17)).foregroundStyle(.secondary)
                         } entries: {
@@ -195,6 +208,8 @@ struct Tile<Icon: View, Entries: View>: View {
     let underWay: String?
     /// There is more to do with it than to open it.
     let hasMore: Bool
+    /// It has a window of its own.
+    var isApart = false
     let action: () -> Void
     @ViewBuilder let icon: Icon
     @ViewBuilder let entries: Entries
@@ -211,7 +226,11 @@ struct Tile<Icon: View, Entries: View>: View {
                     if let underWay {
                         UnderWay(words: underWay).font(.caption).foregroundStyle(.secondary)
                     } else if let detail {
-                        Text(verbatim: detail).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                        HStack(spacing: 5) {
+                            if isApart { ApartMark() }
+                            Text(verbatim: detail)
+                        }
+                        .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                     }
                 }
                 .lineLimit(1)
@@ -345,6 +364,9 @@ struct PageCard: View {
     /// What is being done to it, if anything. It cannot be opened meanwhile.
     var underWay: String?
     var stop: (() -> Void)?
+    var openApart: (() -> Void)?
+    /// It has a window of its own.
+    var isApart = false
 
     @State private var isHovered = false
 
@@ -383,7 +405,7 @@ struct PageCard: View {
         .contextMenu { entries }
     }
 
-    private var entries: PageEntries { PageEntries(address: address, open: underWay == nil ? open : nil, stop: stop) }
+    private var entries: PageEntries { PageEntries(address: address, open: underWay == nil ? open : nil, openApart: underWay == nil ? openApart : nil, stop: stop) }
 
     private var picture: some View {
         Color.clear
@@ -455,9 +477,12 @@ struct PageCard: View {
             if let underWay {
                 UnderWay(words: underWay).font(.subheadline).foregroundStyle(.secondary).fixedSize()
             } else if let detail {
-                Text(verbatim: detail)
-                    .font(.subheadline.monospacedDigit())
-                    .foregroundStyle(.secondary)
+                HStack(spacing: 6) {
+                    if isApart { ApartMark() }
+                    Text(verbatim: detail)
+                }
+                .font(.subheadline.monospacedDigit())
+                .foregroundStyle(.secondary)
             }
         }
         .padding(.horizontal, 4)
@@ -465,9 +490,11 @@ struct PageCard: View {
 }
 
 extension PageCard {
-    init(server: DevServer, still: Stills.Still?, managing: Deeds, open: @escaping () -> Void) {
+    init(server: DevServer, still: Stills.Still?, managing: Deeds, isApart: Bool, openApart: (() -> Void)?, open: @escaping () -> Void) {
         self.init(
             title: server.name, branch: server.branch, detail: String(server.port), address: server.address, still: still, open: open)
+        self.isApart = isApart
+        self.openApart = openApart
         if managing.isStopping(server) { underWay = String(localized: "Stopping…") }
         if managing.canStop(server) { stop = { managing.askToStop(server) } }
         if let address = server.address?.absoluteString {
@@ -475,6 +502,15 @@ extension PageCard {
         } else {
             note = Text("This Mac has no free port for it")
         }
+    }
+}
+
+/// Beside a page that has a window of its own.
+private struct ApartMark: View {
+    var body: some View {
+        Image(systemName: "macwindow")
+            .help("Open in its own window")
+            .accessibilityLabel("Open in its own window")
     }
 }
 

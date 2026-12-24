@@ -69,7 +69,11 @@ final class Deeds {
         }
     }
 
-    private(set) var question: Question?
+    private(set) var question: Question? {
+        didSet { if question != nil { askedIn = inUse() } }
+    }
+    /// The window it is asked in, and stays in.
+    private(set) var askedIn = ViewerPlace.main
     private(set) var said: Said?
     /// Said while there was still something to do about the one before.
     private var unsaid: [Said] = []
@@ -97,6 +101,8 @@ final class Deeds {
     @ObservationIgnored var open: (WindowInfo) -> Void = { _ in }
     /// Has the list of windows come to `listed` anew.
     @ObservationIgnored var list: () -> Void = {}
+    /// The window of the viewer that the person is in.
+    @ObservationIgnored var inUse: () -> ViewerPlace = { .main }
     /// The window whose picture is shown, if one is.
     @ObservationIgnored var shown: () -> UInt32? = { nil }
 
@@ -169,6 +175,11 @@ final class Deeds {
         after(0.4) { deeds in
             if deeds.question == nil, !deeds.later.isEmpty { deeds.question = deeds.later.removeFirst() }
         }
+    }
+
+    /// A window of the viewer was closed, and what was asked in it goes unanswered.
+    func gone(_ window: ViewerPlace) {
+        if question != nil, askedIn == window { answer() }
     }
 
     func take(_ offer: Said.Offer) {

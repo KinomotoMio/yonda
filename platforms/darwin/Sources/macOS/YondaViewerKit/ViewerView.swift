@@ -15,6 +15,7 @@ struct ViewerView<Accessory: View>: View {
     @AppStorage("showTextBar") private var showTextBar = false
     @AppStorage("showStreamStats") private var showStats = false
     @State private var width: CGFloat = 1180
+    @Environment(\.openWindow) private var openWindow
 
     /// `accessory` sits in the toolbar while nothing is shown.
     init(session: Session, calls: Calls? = nil, shown: Shown, @ViewBuilder accessory: () -> Accessory) {
@@ -24,7 +25,11 @@ struct ViewerView<Accessory: View>: View {
         self.accessory = accessory()
     }
 
-    private var here: ServersHere { shown.here }
+    /// Puts a page into a window of its own, or brings that forward if it has one.
+    private func open(apart page: PageKey) {
+        shown.turnOut(page)
+        openWindow(id: PageWindow.id, value: page)
+    }
 
     var body: some View {
         content
@@ -43,10 +48,9 @@ struct ViewerView<Accessory: View>: View {
             .background { WindowAppearance(isDark: isPicture ? session.pictureEdge?.isDark : nil) }
             .overlay(alignment: .top) {
                 // A page has them above what it says itself.
-                if !isPage { SessionNotes(session: session, here: here.managing, isOverPicture: isPicture).padding(.top, 12) }
+                if !isPage { SessionNotes(shown: shown, isOverPicture: isPicture).padding(.top, 12) }
             }
-            .asks(for: session.managing)
-            .background { Color.clear.asks(for: here.managing) }
+            .isWindow(.main, of: shown)
             .animation(.smooth(duration: 0.25), value: isHome)
             .task(id: session.phase) {
                 // Windows come and go on the host; keep the list current while connected.
@@ -70,12 +74,12 @@ struct ViewerView<Accessory: View>: View {
 
     @ViewBuilder private var content: some View {
         if let page = shown.front {
-            ServerPage(key: page, shown: shown, notes: SessionNotes(session: session, here: here.managing), leave: shown.leave)
+            ServerPage(key: page, shown: shown, notes: SessionNotes(shown: shown), leave: shown.leave, turnOut: { open(apart: page) })
                 .id(page)
         } else if isPicture {
             RemotePicture(session: session, showTextBar: showTextBar)
         } else {
-            Home(session: session, calls: calls, shown: shown)
+            Home(session: session, calls: calls, shown: shown, openApart: open(apart:))
                 .transition(.opacity)
         }
     }
@@ -152,30 +156,25 @@ struct ViewerView<Accessory: View>: View {
     }
 }
 
-/// What there is to say of the connection, one line under the other.
+/// What there is to say of the connection, one line under the other. What came of something
+/// the person did is said in the window they are in, and the rest in the main one.
 struct SessionNotes: View {
-    let session: Session
-    /// What is done to the servers of this Mac.
-    let here: Deeds
+    let shown: Shown
+    var place = ViewerPlace.main
     var isOverPicture = false
+    var showMain: () -> Void = {}
+
+    var session: Session { shown.session }
+    private var here: Deeds { shown.here.managing }
+    private var isInUse: Bool { shown.inUse == place }
 
     var body: some View {
         VStack(spacing: 8) {
-            note(of: session.managing)
-            note(of: here)
-            if let act = actInView {
-                ActNote(act: act)
-                    .transition(.move(edge: .top).combined(with: .opacity))
+            if isInUse {
+                note(of: session.managing)
+                note(of: here)
             }
-            if session.phase == .connected, let problem = session.notice {
-                ProblemBanner(text: problem, dismiss: session.dismissProblem)
-                    .transition(.move(edge: .top).combined(with: .opacity))
-            }
-            // What is there can be pasted only into a window.
-            if let bringing = session.bringing, !bringing.isThere || isOverPicture {
-                BringingNote(bringing: bringing, host: session.hostLabel)
-                    .transition(.move(edge: .top).combined(with: .opacity))
-            }
+            if place == .main { ofTheConnection }
         }
         .animation(.snappy, value: session.bringing)
         .animation(.snappy, value: session.problem)
@@ -183,15 +182,31 @@ struct SessionNotes: View {
         .animation(.snappy, value: actInView)
     }
 
+    @ViewBuilder private var ofTheConnection: some View {
+        if let act = actInView {
+            ActNote(act: act)
+                .transition(.move(edge: .top).combined(with: .opacity))
+        }
+        if session.phase == .connected, let problem = session.notice {
+            ProblemBanner(text: problem, dismiss: session.dismissProblem)
+                .transition(.move(edge: .top).combined(with: .opacity))
+        }
+        // What is there can be pasted only into a window.
+        if let bringing = session.bringing, !bringing.isThere || isOverPicture {
+            BringingNote(bringing: bringing, host: session.hostLabel)
+                .transition(.move(edge: .top).combined(with: .opacity))
+        }
+    }
+
     @ViewBuilder private func note(of managing: Deeds) -> some View {
         if let said = managing.said {
-            DeedNote(managing: managing, said: said)
+            DeedNote(managing: managing, said: said, showMain: showMain)
                 .transition(.move(edge: .top).combined(with: .opacity))
         }
     }
 
     /// What came of something, on the other Mac and on this one.
-    var said: [Deeds.Said] { [session.managing, here].compactMap(\.said) }
+    var said: [Deeds.Said] { isInUse ? [session.managing, here].compactMap(\.said) : [] }
 
     /// Of the window whose picture this is over.
     private var actInView: Deeds.Act? { isOverPicture ? session.shownWindowInfo.flatMap(session.managing.act(on:)) : nil }

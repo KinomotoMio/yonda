@@ -163,7 +163,8 @@ The two kits share that library even in single-role products. The split
 governs the native code each product uses, without promising that unused
 Rust symbols have been stripped.
 
-Both viewer entry points supply a session to the same
+Both viewer entry points supply a session, and what is
+[shown](../platforms/darwin/Sources/macOS/YondaViewerKit/Servers/Shown.swift), to the same
 [window and commands](../platforms/darwin/Sources/macOS/YondaViewerKit/ViewerWindow.swift).
 The [session](../platforms/darwin/Sources/macOS/YondaViewerKit/Session.swift)
 owns the connection and the state shown in the window. Its
@@ -257,6 +258,20 @@ gives way in the same manner: once the person uses the page it is small, and
 page that scrolls, or has something to use all along its bottom, is told to keep
 clear of it.
 
+The pages belong to the app and not to a window
+([Shown](../platforms/darwin/Sources/macOS/YondaViewerKit/Servers/Shown.swift)). Each is known by
+its Mac, its port and the folder its server was started in, so that another project at the same
+port, or the same port of another Mac, is another page with another picture, and another branch in
+the same folder is not. A page goes once its server has left the list, unless a window shows it,
+and all those of a Mac go when it is left. An interruption of the connection drops nothing.
+
+A page can have a window of its own (`PageWindow`), and is in one window at a time: the main one
+goes home before the same web view is put into the new one, with what was written in it. What the
+person is asked, and what came of it, is in the window they used last. The window says when its
+page has stopped or its port serves another project, and shows it again once it is back. Closing
+it keeps the page as leaving it does. Leaving a Mac closes the windows of its pages, and none are
+opened again at the next start.
+
 A page that hands over a file, by a `download` link, an `attachment` or a kind that
 cannot be shown, stays as it is, and the file is saved in the Downloads folder under
 a name of its own ([PageDownloads](../platforms/darwin/Sources/macOS/YondaViewerKit/Calls/PageDownloads.swift)).
@@ -267,10 +282,10 @@ An address that is itself such a file has no page to stay on. The window says so
 offers to save it. Nothing is saved because an agent named the address.
 
 A page runs on the client, so the microphone it asks for is the one the person speaks
-into. Only the page in front may ask, WebKit and macOS put the question, and
+into. Only the page in front in the window that is used may ask, WebKit and macOS put the question, and
 `LivePage.stopRecording` ends it when the person leaves the page, turns to another
 version, answers the call or closes the window, and when something is said in the page's
-place, such as that it has stopped. In a window that is minimized or hidden it goes on, as
+place, such as that it has stopped. In a window that is covered, minimized or hidden it goes on, as
 in a browser, and macOS shows that it does. The camera is refused.
 
 When a window channel ends, [the client](../crates/core/yonda-client/src/window.rs)

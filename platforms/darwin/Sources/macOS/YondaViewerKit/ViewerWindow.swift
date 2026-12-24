@@ -27,6 +27,66 @@ package struct ViewerWindow<Accessory: View>: Scene {
     }
 }
 
+/// A window for each page that the person wants beside something else. The page itself moves into
+/// it, with what was written in it and how far it was scrolled.
+package struct PageWindow: Scene {
+    static let id = "page"
+    private let shown: Shown
+    private let main: String
+
+    /// `main` is the id of the viewer's window.
+    package init(shown: Shown, main: String) {
+        self.shown = shown
+        self.main = main
+    }
+
+    package var body: some Scene {
+        WindowGroup(id: Self.id, for: PageKey.self) { $page in
+            if let page { PageInWindow(key: page, shown: shown, main: main) }
+        }
+        // The page has the top too, with its own bar on it.
+        .windowStyle(.hiddenTitleBar)
+        .defaultSize(width: 1100, height: 780)
+        .defaultLaunchBehavior(.suppressed)
+        .restorationBehavior(.disabled)
+        .commandsRemoved()
+    }
+}
+
+struct PageInWindow: View {
+    let key: PageKey
+    let shown: Shown
+    let main: String
+    /// Closes the window, where it is not one of the app's.
+    var close: (() -> Void)?
+    /// What was in a window goes on hearing of changes after it was closed, and would take the
+    /// page away from the next window that is opened for it.
+    @State private var isOpen = false
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.openWindow) private var openWindow
+
+    private var isApart: Bool { shown.apart.contains(key) }
+
+    var body: some View {
+        ZStack {
+            if isOpen, isApart {
+                ServerPage(key: key, shown: shown, notes: SessionNotes(shown: shown, place: .page(key)) { openWindow(id: main) })
+            }
+        }
+        .frame(minWidth: 560, maxWidth: .infinity, minHeight: 420, maxHeight: .infinity)
+        .navigationTitle(shown.title(of: key))
+        .navigationSubtitle(shown.subtitle(of: key))
+        .isWindow(.page(key), of: shown)
+        // The Mac it is of was left.
+        .onChange(of: isOpen && !isApart) { if isOpen, !isApart { if let close { close() } else { dismiss() } } }
+        .onAppear { isOpen = true }
+        .onDisappear {
+            isOpen = false
+            shown.closed(key)
+        }
+    }
+}
+
 /// Menu commands for the viewer. While the host's window has the keyboard, shortcuts go to
 /// the host instead, so these are reached from the menu bar then.
 public struct ViewerCommands: Commands {

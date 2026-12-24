@@ -99,6 +99,8 @@
 "%@, because port %@ is in use on this Mac" = "%1$@，因为这台 Mac 的 %2$@ 端口已被占用";
 "Open in Browser" = "用浏览器打开";
 "Open the page in your browser, where you are signed in" = "在浏览器里打开，那里有你的登录状态";
+"Open in New Window" = "在新窗口中打开";
+"Open in its own window" = "已在单独的窗口中打开";
 "Copy Address" = "拷贝地址";
 "Reload" = "重新载入";
 "Load the page again" = "重新载入页面";
@@ -111,6 +113,7 @@
 "%@ on %@" = "%2$@ 上的 %1$@";
 "Another Project Is Here Now" = "这里换成了另一个项目";
 "Port %@ now serves %@. You were called about %@." = "%1$@ 端口现在是 %2$@，而叫你来看的是 %3$@。";
+"Port %@ of %@ now serves %@. This page appears here as soon as it is back." = "%2$@ 的 %1$@ 端口现在是 %3$@。原来的页面一恢复，就会出现在这里。";
 "something else" = "别的东西";
 "another page" = "另一个页面";
 "No Way to This Page" = "到不了这个页面";

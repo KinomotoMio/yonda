@@ -1,12 +1,15 @@
 import SwiftUI
 import YondaCore
 
-/// The page of a dev server, in the place a window of the host would have.
+/// The page of a dev server, in the place a window of the host would have or in a window of
+/// its own.
 struct ServerPage: View {
     let key: PageKey
     let shown: Shown
     let notes: SessionNotes
-    let leave: () -> Void
+    /// The way back, and into a window of its own, from the main window.
+    var leave: (() -> Void)?
+    var turnOut: (() -> Void)?
 
     private var page: LivePage { shown.pages.page(of: key) }
     /// Nil once nothing is served there any more.
@@ -15,14 +18,16 @@ struct ServerPage: View {
 
     var body: some View {
         PageArea(page: page, title: shown.title(of: key), subtitle: shown.subtitle(of: key), address: server?.address, absence: absence, notes: notes) {
-            Button("All That Is Running", systemImage: "chevron.backward", action: leave)
-                .labelStyle(.iconOnly)
-                .buttonStyle(BarButton())
-                .keyboardShortcut("[")
-                .help("Back to all that is running")
+            if let leave {
+                Button("All That Is Running", systemImage: "chevron.backward", action: leave)
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(BarButton())
+                    .keyboardShortcut("[")
+                    .help("Back to all that is running")
+            }
         } actions: {
             if let server {
-                let entries = PageEntries(server: server, managing: managing, open: nil)
+                let entries = PageEntries(server: server, managing: managing, open: nil, openApart: turnOut)
                 if !entries.entries.isEmpty { BarGroup { MoreMenu { entries } } }
             }
         }
@@ -39,10 +44,7 @@ struct ServerPage: View {
             }
             .task {
                 // The other Mac tells of its own.
-                while key.host == nil, !Task.isCancelled {
-                    await shown.here.look()
-                    try? await Task.sleep(for: .seconds(2))
-                }
+                if key.host == nil { await shown.here.watch(every: .seconds(2)) }
             }
     }
 
@@ -56,6 +58,11 @@ struct ServerPage: View {
     private var absence: PageAbsence? {
         if isStopping {
             return .init(title: "Stopping…", symbol: nil, reason: "This can take a few seconds.")
+        }
+        if server == nil, let other = shown.successor(of: key) {
+            return .init(
+                title: "Another Project Is Here Now", symbol: "arrow.triangle.swap",
+                reason: "Port \(String(key.port)) of \(shown.hostLabel(of: key)) now serves \(other.project ?? other.process). This page appears here as soon as it is back.")
         }
         if server == nil {
             return .init(
