@@ -13,6 +13,9 @@ struct AskView: View {
     @State private var isSending = false
     /// The call as it was last known. The other Mac may be out of reach by now.
     @State private var last: Asked?
+    /// What was sent had words in it.
+    @State private var hasWritten = false
+    @State private var answersHeight: CGFloat = 0
     @FocusState private var isWriting: Bool
     @Environment(\.controlActiveState) private var activity
     @Environment(\.dismiss) private var dismiss
@@ -21,21 +24,25 @@ struct AskView: View {
     static let width: CGFloat = 460
     private static let height = AnswerParts.height
     private static let titleBar: CGFloat = 32
+    private static let (above, between, below): (CGFloat, CGFloat, CGFloat) = (14, 20, 20)
 
     private var current: Asked? { calls.current(at: place) }
     private var asked: Asked? { current ?? last }
     private var said: String { words.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 20) {
+        VStack(alignment: .leading, spacing: Self.between) {
             if let asked {
-                question(asked)
-                if asked.state == .waiting { answering(asked).disabled(isSending || current == nil) } else { outcome(asked) }
+                Fitting(most: questionRoom) { question(asked) }
+                Group {
+                    if asked.state == .waiting { answering(asked).disabled(isSending || current == nil) } else { outcome(asked) }
+                }
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { answersHeight = $0 }
             }
         }
         .padding(.horizontal, 24)
-        .padding(.top, 14)
-        .padding(.bottom, 20)
+        .padding(.top, Self.above)
+        .padding(.bottom, Self.below)
         .frame(width: Self.width, alignment: .topLeading)
         .fixedSize(horizontal: false, vertical: true)
         .overlay(alignment: .top) { heading }
@@ -57,6 +64,12 @@ struct AskView: View {
             problem = unsent
             if words.isEmpty { words = calls.drafts[place] ?? "" }
         }
+    }
+
+    /// The answers are always in reach, on whichever screen the window is.
+    private var questionRoom: CGFloat {
+        let screen = NSScreen.screens.map(\.visibleFrame.height).min() ?? 800
+        return max(120, screen - Self.titleBar - Self.above - Self.between - Self.below - answersHeight - 40)
     }
 
     /// Whose it is, beside the window's own buttons.

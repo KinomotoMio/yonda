@@ -6,6 +6,21 @@ enum AnswerParts {
     static let height: CGFloat = 44
 }
 
+/// As high as what is in it, and no higher than `most`: then it scrolls.
+struct Fitting<Content: View>: View {
+    let most: CGFloat
+    @ViewBuilder let content: Content
+    @State private var needed: CGFloat?
+
+    var body: some View {
+        ScrollView {
+            content.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { needed = $0 }
+        }
+        .scrollDisabled(needed.map { $0 <= most } ?? true)
+        .frame(height: needed.map { min($0, most) })
+    }
+}
+
 /// Something to say to a call with one click.
 struct ChoiceButton: View {
     let title: Text

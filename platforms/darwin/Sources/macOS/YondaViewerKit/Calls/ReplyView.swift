@@ -187,14 +187,21 @@ struct ReplyView: View {
     /// Two lines of it, not to hide the page. The rest is a click away.
     private func background(_ about: String) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(about)
-                .lineLimit(isAboutOpen ? nil : 2)
-                .fixedSize(horizontal: false, vertical: true)
-                .background {
-                    // As high as all of it would be.
-                    ViewThatFits(in: .vertical) {
-                        Text(about).fixedSize(horizontal: false, vertical: true).onAppear { isAboutCut = false }
-                        Color.clear.onAppear { isAboutCut = true }
+            if isAboutOpen {
+                Fitting(most: 180) {
+                    Text(about).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
+                }
+            } else {
+                Text(about)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .background {
+                        // As high as all of it would be.
+                        ViewThatFits(in: .vertical) {
+                            Text(about).fixedSize(horizontal: false, vertical: true).onAppear { isAboutCut = false }
+                            Color.clear.onAppear { isAboutCut = true }
+                        }
+                        .hidden()
                     }
                     .hidden()
                 }
