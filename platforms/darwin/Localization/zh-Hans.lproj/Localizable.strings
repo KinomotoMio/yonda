@@ -267,8 +267,8 @@
 "Quit %@…" = "退出 %@…";
 "Quitting…" = "正在退出…";
 "Quit %@ on %@?" = "退出 %2$@ 上的 %1$@？";
-"%@ is at work in %@. Quitting it ends that too." = "%1$@ 正在 %2$@ 里工作，退出后它也会结束。";
-"%@ are at work in %@. Quitting it ends them too." = "%1$@ 正在 %2$@ 里工作，退出后它们也会结束。";
+"%@ is at work in %@ and ends with it." = "%1$@ 正在 %2$@ 里工作，退出后它也会结束。";
+"%@ are at work in %@ and end with it." = "%1$@ 正在 %2$@ 里工作，退出后它们也会结束。";
 "Its windows close, and what runs in them ends." = "它的窗口会关闭，里面运行的程序也会结束。";
 "%@ asks something first." = "%@ 需要你先回答一个问题。";
 "“%@” is still open." = "“%@”还开着。";
@@ -281,4 +281,4 @@
 "%@ is still running." = "%@ 还在运行。";
 "Whether “%@” closed is not known yet. The list will show it." = "还不知道“%@”关了没有，稍后看列表。";
 "Whether %@ quit is not known yet. The list will show it." = "还不知道 %@ 退出了没有，稍后看列表。";
-"“%@” cannot be reached there now. It may be on another desktop or a tab behind another." = "现在够不到“%@”，它可能在那台 Mac 的另一个桌面上，或是在别的标签页后面。";
+"“%@” cannot be reached there now. It may be on another desktop or behind another tab." = "现在够不到“%@”，它可能在那台 Mac 的另一个桌面上，或是在别的标签页后面。";

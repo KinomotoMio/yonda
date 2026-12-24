@@ -408,12 +408,12 @@ private final class HoldingServer: Sendable {
         await flush(listener)
         let question = try #require(deeds.question)
         #expect(question.title(on: "studio") == "Quit Terminal on studio?" && question.yes == "Quit")
-        #expect(question.words(on: "studio") == "Claude Code and Codex are at work in Terminal. Quitting it ends them too.")
+        #expect(question.words(on: "studio") == "Claude Code and Codex are at work in Terminal and end with it.")
         #expect(deeds.said == nil && connection.recorded.acts.count == 1)
         deeds.confirm(question)
         #expect(connection.recorded.acts.last?.sure == true)
         // One that does not say which.
-        #expect(Deeds.Question.quit(window, agents: []).words(on: "studio") == "An agent is at work in Terminal. Quitting it ends that too.")
+        #expect(Deeds.Question.quit(window, agents: []).words(on: "studio") == "An agent is at work in Terminal and ends with it.")
         session.disconnect()
     }
 

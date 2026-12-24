@@ -334,11 +334,13 @@ final class Deeds {
             let isInView = shown.map { $0.id == place.id || $0.kind == .display } ?? false
             say(String(localized: "\(app) asks something first."), isInView ? nil : .show(place), window: window)
         case .elsewhere where one.act == .close && shown?.id != window:
-            say(String(localized: "“\(one.window.shortTitle)” cannot be reached there now. It may be on another desktop or a tab behind another."), .open(one.window), window: window)
+            say(String(localized: "“\(one.window.shortTitle)” cannot be reached there now. It may be on another desktop or behind another tab."), .open(one.window), window: window)
         case .unknown: say(one.unknown, window: window)
         case .stays, .elsewhere:
             let words = one.act == .close ? String(localized: "“\(one.window.shortTitle)” is still open.") : String(localized: "\(app) is still running.")
-            say([words, message.flatMap(Self.reason)].compactMap(\.self).joined(separator: " "), window: window)
+            let reason = message.flatMap(Self.reason)
+            // A Chinese full stop has its space in it.
+            say([words, reason].compactMap(\.self).joined(separator: words.hasSuffix("。") ? "" : " "), window: window)
             // The other Mac has waited for a few seconds only, and some take longer.
             after(lag) { $0.list() }
         }
@@ -432,8 +434,8 @@ extension Deeds.Question {
                 : String(localized: "\(names.isEmpty ? String(localized: "An agent") : names) is at work in \(window.app) and may be in this window.")
         case .quit(let window, let agents?):
             return agents.count > 1
-                ? String(localized: "\(agents.listed) are at work in \(window.app). Quitting it ends them too.")
-                : String(localized: "\(agents.first ?? String(localized: "An agent")) is at work in \(window.app). Quitting it ends that too.")
+                ? String(localized: "\(agents.listed) are at work in \(window.app) and end with it.")
+                : String(localized: "\(agents.first ?? String(localized: "An agent")) is at work in \(window.app) and ends with it.")
         case .quit: return String(localized: "Its windows close, and what runs in them ends.")
         }
     }
