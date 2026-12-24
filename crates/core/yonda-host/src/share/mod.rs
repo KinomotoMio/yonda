@@ -8,11 +8,13 @@
 //! when the client takes the offer of one.
 
 mod copying;
+mod deeds;
 mod direct;
 mod held;
 mod sound;
 
 use copying::Copying;
+use deeds::{Deed, Deeds};
 pub use direct::{Link, NotSent, Offers, PathState, Sent, Span};
 use held::Held;
 use sound::{Sounding, Waiting};
@@ -30,8 +32,8 @@ use crate::repair::{self, Repair, Spares};
 use crate::trace::trace;
 use yonda_protocol::PROTOCOL_VERSION;
 use yonda_protocol::attach::{
-    CaptureOptions, ClientMessage, Clipboard, FRAME_CONTROL, FRAME_SOUND, FRAME_VIDEO, InputEvent, ServerMessage,
-    VideoFrame, WindowInfo, read_frame, write_frame,
+    ActCame, CaptureOptions, ClientMessage, Clipboard, FRAME_CONTROL, FRAME_SOUND, FRAME_VIDEO, InputEvent,
+    ServerMessage, VideoFrame, WindowInfo, read_frame, write_frame,
 };
 use yonda_protocol::record::{About, Event};
 use yonda_protocol::sound::{OPUS, SoundPacket};
@@ -132,6 +134,17 @@ pub trait WindowProvider: Send + Sync {
         let _ = capture;
         bitrate.map_or(Ok(()), |_| Err("this host cannot send sound".to_string()))
     }
+    /// Do to a window what it was listed with ([`WindowInfo::deeds`]), and say what came of
+    /// it. May take some seconds; other calls go on meanwhile. A client may ask for anything,
+    /// so whether this is one it may be done to is decided again: `app` is the application the
+    /// window is to belong to ([`WindowInfo::application`]). Unless `sure`, nothing is touched
+    /// where an agent is at work in that application ([`ActCame::Agent`]).
+    ///
+    /// An error is why it was not done. Not asked while [`is_locked`](Self::is_locked).
+    fn act(&self, window: u32, app: &str, what: &str, sure: bool) -> Result<(ActCame, Option<String>), String> {
+        let _ = (window, app, sure);
+        Err(format!("this host cannot {what} a window"))
+    }
     /// A number that is another one whenever something was put on this machine's clipboard.
     /// `None` where the clipboard cannot be read. Putting something there is an
     /// [`InputEvent::Clipboard`].
@@ -191,6 +204,11 @@ impl Outbox {
 
     fn control(&self, message: ServerMessage) {
         self.send(Outgoing::Control(message));
+    }
+
+    /// Nothing reaches the client any more.
+    fn is_closed(&self) -> bool {
+        self.queue.lock().unwrap().is_none()
     }
 
     /// Lets the writing thread finish, even if a provider has not let go of its sink yet.
@@ -639,6 +657,8 @@ struct Session {
     copying: Arc<Copying>,
     /// What the client holds down in the window it has open.
     held: Mutex<Held>,
+    /// What the client has done to windows, which does not wait for its turn.
+    deeds: Deeds,
 }
 
 impl Session {
@@ -867,13 +887,22 @@ impl Session {
         let _turn = self.turn.lock().unwrap();
         let (provider, outbox, current) = (&self.provider, &self.outbox, &self.current);
         match message {
-            ClientMessage::List => outbox.control(match provider.list_windows() {
-                Ok(windows) => ServerMessage::Windows {
-                    windows,
-                    locked: provider.is_locked(),
-                },
-                Err(message) => ServerMessage::Error { message },
-            }),
+            ClientMessage::List => outbox
+                .control(deeds::list(provider.as_ref()).unwrap_or_else(|message| ServerMessage::Error { message })),
+            ClientMessage::Act {
+                window,
+                app,
+                what,
+                sure,
+            } => {
+                let deed = Deed {
+                    window,
+                    app,
+                    what,
+                    sure,
+                };
+                self.deeds.ask(deed, provider, outbox);
+            }
             ClientMessage::Open { window, options } => {
                 let is_open = self.sink().is_some_and(|sink| sink.window == window);
                 self.stop_current();
@@ -1229,6 +1258,7 @@ pub fn serve(
         records: serving.records,
         copying: Arc::default(),
         held: Mutex::default(),
+        deeds: Deeds::default(),
     });
     // Pacing has to go on when nothing else happens: no frames, because the picture is not
     // changing or sending is stopped, and no reports, because nothing is arriving.

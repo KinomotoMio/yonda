@@ -80,6 +80,43 @@ pub struct WindowInfo {
     /// Left out by hosts that only know windows.
     #[serde(default)]
     pub kind: WindowKind,
+    /// What the host would do with it if asked ([`ClientMessage::Act`]): [`CLOSE`], [`QUIT`],
+    /// or something a later version knows. Nothing from a host that cannot, or may not now.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub deeds: Vec<String>,
+}
+
+/// Close the window, as its close button does.
+pub const CLOSE: &str = "close";
+/// Quit the application it belongs to, as its menu does.
+pub const QUIT: &str = "quit";
+
+impl WindowInfo {
+    /// What tells its application from others: the bundle identifier, or else the name.
+    pub fn application(&self) -> &str {
+        self.bundle.as_deref().unwrap_or(&self.app)
+    }
+}
+
+/// What came of [`ClientMessage::Act`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ActCame {
+    /// The window is closed, or the application has quit.
+    Done,
+    /// The application asks the person something first, such as whether to save.
+    Asks,
+    /// It is still there, or was not one to do this to.
+    Stays,
+    /// It cannot be reached now: it is on another desktop of the host.
+    Elsewhere,
+    /// It was not there any more, or is another application's by now. Nothing was touched.
+    Gone,
+    /// An agent is at work in this application, and `sure` was not said. Nothing was touched.
+    Agent,
+    /// Something a later version says.
+    #[serde(other)]
+    Unknown,
 }
 
 /// How the client wants a window delivered. Every field is a wish; the host does what it can.
@@ -295,6 +332,19 @@ pub enum ClientMessage {
         #[serde(default)]
         codecs: Vec<String>,
     },
+    /// Do one of its [`WindowInfo::deeds`] to a window, whether or not it is the one open, and
+    /// answer with [`ServerMessage::Acted`]. Hosts that do not know this say nothing; they offer
+    /// no deeds either.
+    Act {
+        window: u32,
+        /// The application the person saw it belong to ([`WindowInfo::application`]). The number
+        /// may be another window's by now.
+        app: String,
+        what: String,
+        /// The person was told that an agent is at work there, and wants it all the same.
+        #[serde(default, skip_serializing_if = "is_false")]
+        sure: bool,
+    },
 }
 
 fn is_zero(number: &u32) -> bool {
@@ -401,6 +451,16 @@ pub enum ServerMessage {
         codec: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         problem: Option<String>,
+    },
+    /// What came of [`ClientMessage::Act`], some seconds after it.
+    Acted {
+        window: u32,
+        what: String,
+        came: ActCame,
+        /// Why, where there is more to say. With [`ActCame::Agent`], what people call the
+        /// agents, with commas between them.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        message: Option<String>,
     },
 }
 
@@ -585,6 +645,7 @@ mod tests {
             width: 1728,
             height: 1117,
             kind: WindowKind::Display,
+            deeds: Vec::new(),
         };
         let text = String::from_utf8(
             ServerMessage::Windows {
@@ -610,6 +671,59 @@ mod tests {
         };
         assert_eq!(windows[0].kind, WindowKind::Window);
         assert_eq!(locked, None);
+    }
+
+    #[test]
+    fn what_is_done_to_a_window_reads_as_agreed() {
+        let window = |deeds: &[&str], bundle: Option<&str>| WindowInfo {
+            id: 42,
+            title: "t".into(),
+            app: "Notes".into(),
+            bundle: bundle.map(str::to_string),
+            width: 1,
+            height: 2,
+            kind: WindowKind::Window,
+            deeds: deeds.iter().map(|deed| deed.to_string()).collect(),
+        };
+        let text = |window: &WindowInfo| serde_json::to_string(window).unwrap();
+        assert!(!text(&window(&[], None)).contains("deeds"));
+        // One that only a later version knows does not cost the window.
+        let later = window(&[CLOSE, "shade"], Some("com.example.notes"));
+        assert!(
+            text(&later).ends_with(r#""deeds":["close","shade"]}"#),
+            "{}",
+            text(&later)
+        );
+        assert_eq!(serde_json::from_str::<WindowInfo>(&text(&later)).unwrap(), later);
+        assert_eq!(later.application(), "com.example.notes");
+        assert_eq!(window(&[], None).application(), "Notes");
+
+        let act = |sure| ClientMessage::Act {
+            window: 42,
+            app: "a".into(),
+            what: QUIT.into(),
+            sure,
+        };
+        let plain = r#"{"type":"act","window":42,"app":"a","what":"quit"}"#;
+        assert_eq!(act(false).encode(), plain.as_bytes());
+        assert_eq!(ClientMessage::decode(plain.as_bytes()), Some(act(false)));
+        assert_eq!(ClientMessage::decode(&act(true).encode()), Some(act(true)));
+
+        let acted = |came, message| ServerMessage::Acted {
+            window: 42,
+            what: CLOSE.into(),
+            came,
+            message,
+        };
+        let done = r#"{"type":"acted","window":42,"what":"close","came":"done"}"#;
+        assert_eq!(acted(ActCame::Done, None).encode(), done.as_bytes());
+        let agent = acted(ActCame::Agent, Some("Codex".into()));
+        assert_eq!(ServerMessage::decode(&agent.encode()), Some(agent));
+        let later = done.replace("done", "postponed");
+        assert_eq!(
+            ServerMessage::decode(later.as_bytes()),
+            Some(acted(ActCame::Unknown, None))
+        );
     }
 
     #[test]
@@ -874,6 +988,7 @@ mod tests {
                     width: 1440,
                     height: 900,
                     kind: WindowKind::Window,
+                    deeds: Vec::new(),
                 }],
                 locked: Some(true),
             },

@@ -29,6 +29,7 @@ final class TestConnection: WindowConnectionProtocol {
             $0.opened.append(window)
         }
     }
+    func act(window: UInt32, app: String, what: String, sure: Bool) {}
     func closeWindow() { calls.withLock { $0.closes += 1 } }
     func input(event: InputEvent) { calls.withLock { $0.input.append(event) } }
     func shown(timestampUs: UInt64) {}

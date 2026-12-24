@@ -101,6 +101,9 @@ final class Listener: WindowObserver, @unchecked Sendable {
         onMain { $0.hears(problem: can ? nil : problem) }
     }
 
+    /// Nothing here asks for it yet.
+    func acted(window: UInt32, what: String, came: ActCame, message: String?) {}
+
     func audible() {
         onMain { $0.audible() }
     }

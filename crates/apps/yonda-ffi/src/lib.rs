@@ -19,7 +19,7 @@ use std::sync::Arc;
 use yonda_client::window::Turn;
 use yonda_host::share as host;
 use yonda_protocol::attach;
-pub use yonda_protocol::attach::Clipboard;
+pub use yonda_protocol::attach::{ActCame, Clipboard};
 use yonda_protocol::sound::SoundPacket;
 
 pub mod calls;
@@ -98,6 +98,38 @@ pub struct WindowInfo {
     pub width: u32,
     pub height: u32,
     pub kind: WindowKind,
+    /// What the host would do with it if asked with `act`: `close`, `quit`, or something this
+    /// version does not know. Empty from an older host.
+    #[uniffi(default = [])]
+    pub deeds: Vec<String>,
+}
+
+/// What came of `act`.
+#[uniffi::remote(Enum)]
+pub enum ActCame {
+    /// The window is closed, or the application has quit.
+    Done,
+    /// The application asks the person something first, such as whether to save.
+    Asks,
+    /// It is still there, or was not one to do this to.
+    Stays,
+    /// It is on another desktop of the host.
+    Elsewhere,
+    /// It was not there any more, or is another application's by now. Nothing was touched.
+    Gone,
+    /// An agent is at work in this application, and `sure` was not said. Nothing was touched.
+    Agent,
+    /// Something a later version says.
+    Unknown,
+}
+
+/// `message` says why, where there is more to say. With `agent` it is what people call the
+/// agents, with commas between them.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct Acted {
+    pub came: ActCame,
+    #[uniffi(default = None)]
+    pub message: Option<String>,
 }
 
 /// How the client wants a window delivered. Every field is a wish.
@@ -206,6 +238,7 @@ impl From<attach::WindowInfo> for WindowInfo {
             width: window.width,
             height: window.height,
             kind,
+            deeds: window.deeds,
         }
     }
 }
@@ -224,6 +257,7 @@ impl From<WindowInfo> for attach::WindowInfo {
             width: window.width,
             height: window.height,
             kind,
+            deeds: window.deeds,
         }
     }
 }
@@ -370,6 +404,11 @@ pub trait WindowProvider: Send + Sync {
     /// go on at that rate; with nil, stop. To return at once: what fails later is told with
     /// `sound_ended`. An error says why there will be no sound.
     fn hear(&self, capture: u64, bitrate: Option<u32>) -> Result<(), YondaError>;
+    /// Do to a window what it was listed with, and say what came of it. May take some seconds,
+    /// while other calls go on. Decide again whether this may be done to it: a client may ask
+    /// for anything. `app` is the bundle identifier the window is to have, or else the name.
+    /// Unless `sure`, touch nothing where an agent is at work in that application.
+    fn act(&self, window: u32, app: String, what: String, sure: bool) -> Result<Acted, YondaError>;
     /// A number that is another one whenever something was put on this machine's clipboard;
     /// nil where it cannot be read.
     fn clipboard_changes(&self) -> Option<u64>;
@@ -448,6 +487,12 @@ impl host::WindowProvider for ProviderBridge {
 
     fn set_rate(&self, capture: u64, bitrate: u32, frames_per_second: u32) {
         self.0.set_rate(capture, bitrate, frames_per_second);
+    }
+
+    fn act(&self, window: u32, app: &str, what: &str, sure: bool) -> Result<(ActCame, Option<String>), String> {
+        let acted = self.0.act(window, app.to_string(), what.to_string(), sure);
+        let acted = acted.map_err(|error| error.to_string())?;
+        Ok((acted.came, acted.message))
     }
 
     fn hear(&self, capture: u64, bitrate: Option<u32>) -> Result<(), String> {
@@ -534,6 +579,9 @@ pub trait WindowObserver: Send + Sync {
     /// is open, and when that changes. With a `problem` it was wanted and cannot be had. An
     /// older host never says this.
     fn hears(&self, can: bool, problem: Option<String>);
+    /// What came of `act`. After something was closed the windows follow anew. `message` says
+    /// why, or with `agent` what people call the agents at work there.
+    fn acted(&self, window: u32, what: String, came: ActCame, message: Option<String>);
     /// There is something to play after there was nothing: ask `next_sound` again. May come
     /// from another thread than the rest.
     fn audible(&self);
@@ -595,6 +643,9 @@ impl yonda_client::WindowObserver for ObserverBridge {
     }
     fn hears(&self, can: bool, problem: Option<String>) {
         self.0.hears(can, problem);
+    }
+    fn acted(&self, window: u32, what: String, came: ActCame, message: Option<String>) {
+        self.0.acted(window, what, came, message);
     }
     fn audible(&self) {
         self.0.audible();
@@ -670,6 +721,13 @@ impl WindowConnection {
 
     pub fn close_window(&self) -> Result<(), YondaError> {
         self.client.close_window().map_err(YondaError::new)
+    }
+
+    /// Have the host do one of its `deeds` to a window, open here or not. `app` is the bundle
+    /// identifier it was listed with, or else the name, and `sure` that the person wants it
+    /// although an agent is at work there. The observer hears `acted` some seconds later.
+    pub fn act(&self, window: u32, app: String, what: String, sure: bool) -> Result<(), YondaError> {
+        self.client.act(window, &app, &what, sure).map_err(YondaError::new)
     }
 
     pub fn input(&self, event: InputEvent) -> Result<(), YondaError> {

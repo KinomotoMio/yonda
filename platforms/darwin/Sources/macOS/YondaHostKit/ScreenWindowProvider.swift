@@ -165,6 +165,10 @@ public final class ScreenWindowProvider: WindowProvider, @unchecked Sendable {
         try inputQueue.sync { try state.injector.handle(event) }
     }
 
+    public func act(window: UInt32, app: String, what: String, sure: Bool) throws -> Acted {
+        throw YondaError.Failed(message: "this host cannot \(what) a window")
+    }
+
     public func setRate(capture: UInt64, bitrate: UInt32, framesPerSecond: UInt32) {
         guard let state = lock.withLock({ captures[capture] }) else { return }
         state.queue.async {

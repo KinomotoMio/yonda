@@ -43,10 +43,12 @@ func handOver(to sink: FrameSink, remembering handedOver: HandedOver) -> H264Enc
     }
 }
 
-/// One made-up window showing the test pattern, encoded exactly as a real window would be.
+/// A made-up window showing the test pattern, encoded exactly as a real window would be.
 /// A click lights up the quarter it lands in and Escape clears it, so a test can tell from the
 /// picture alone that input made the round trip. It sounds too, a single tone, which is only
 /// ever sent. Needs no permissions.
+///
+/// Beside it are windows with the same picture that say what they do when they are to be closed.
 ///
 /// When `busy`, part of the picture is static that changes every frame, so the stream uses
 /// all the bits it is allowed: for testing a connection that cannot carry them.
@@ -60,6 +62,7 @@ public final class TestPatternProvider: WindowProvider, @unchecked Sendable {
     }
 
     private final class Capture {
+        let window: UInt32
         let encoder: H264Encoder
         let handedOver: HandedOver
         let timer: DispatchSourceTimer
@@ -69,7 +72,8 @@ public final class TestPatternProvider: WindowProvider, @unchecked Sendable {
         var number: UInt64 = 0
         var forceKeyframe = true
         var mend = false
-        init(encoder: H264Encoder, handedOver: HandedOver, timer: DispatchSourceTimer, sink: FrameSink) {
+        init(window: UInt32, encoder: H264Encoder, handedOver: HandedOver, timer: DispatchSourceTimer, sink: FrameSink) {
+            self.window = window
             self.encoder = encoder
             self.handedOver = handedOver
             self.timer = timer
@@ -112,12 +116,43 @@ public final class TestPatternProvider: WindowProvider, @unchecked Sendable {
     private let queue = DispatchQueue(label: "yonda.host.test-pattern")
     private var captures: [UInt64: Capture] = [:]
 
+    /// What each of the windows beside the first does when it is to be closed.
+    private static let others: [(id: UInt32, title: String, came: ActCame)] = [
+        (2, "Closes", .done), (3, "Asks first", .asks), (4, "Stays", .stays), (5, "On another desktop", .elsewhere),
+        (6, "With an agent", .agent),
+    ]
+    private var closed: Set<UInt32> = []
+
     public func listWindows() throws -> [WindowInfo] {
-        [WindowInfo(id: 1, title: "Test pattern", app: "Yonda", width: 640, height: 480, kind: .window)]
+        let closed = queue.sync { self.closed }
+        let others = Self.others.filter { !closed.contains($0.id) }.map {
+            WindowInfo(
+                id: $0.id, title: $0.title, app: $0.title, width: 640, height: 480, kind: .window,
+                deeds: ["close", "quit"])
+        }
+        return [WindowInfo(id: 1, title: "Test pattern", app: "Yonda", width: 640, height: 480, kind: .window)] + others
+    }
+
+    /// Quitting is closing here: each is an application of its own.
+    public func act(window: UInt32, app: String, what: String, sure: Bool) throws -> Acted {
+        guard let listed = try listWindows().first(where: { $0.id == window }), listed.app == app else {
+            return Acted(came: .gone)
+        }
+        guard listed.deeds.contains(what), let other = Self.others.first(where: { $0.id == window }) else {
+            throw YondaError.Failed(message: "this window has nothing to \(what)")
+        }
+        if other.came == .agent, !sure { return Acted(came: .agent, message: "Codex") }
+        guard other.came == .done || other.came == .agent else { return Acted(came: other.came) }
+        let shown = queue.sync {
+            closed.insert(window)
+            return captures.values.filter { $0.window == window }.map(\.sink)
+        }
+        for sink in shown { sink.ended(reason: "the window was closed") }
+        return Acted(came: .done)
     }
 
     public func start(capture: UInt64, window: UInt32, options: CaptureOptions, sink: FrameSink) throws -> PictureFormat {
-        guard window == 1 else { throw YondaError.Failed(message: "there is no window \(window)") }
+        guard try listWindows().contains(where: { $0.id == window }) else { throw YondaError.Failed(message: "there is no window \(window)") }
         let framesPerSecond = Int(min(max(options.framesPerSecond ?? 30, 1), 60))
         let handedOver = HandedOver()
         guard
@@ -127,7 +162,7 @@ public final class TestPatternProvider: WindowProvider, @unchecked Sendable {
         else { throw YondaError.Failed(message: "could not start the video encoder") }
 
         let timer = DispatchSource.makeTimerSource(queue: queue)
-        let state = Capture(encoder: encoder, handedOver: handedOver, timer: timer, sink: sink)
+        let state = Capture(window: window, encoder: encoder, handedOver: handedOver, timer: timer, sink: sink)
         let busy = busy
         timer.setEventHandler {
             state.number += 1

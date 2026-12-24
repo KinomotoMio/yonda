@@ -245,6 +245,8 @@ final class Probe: WindowObserver, @unchecked Sendable {
         }
     }
 
+    func acted(window: UInt32, what: String, came: ActCame, message: String?) {}
+
     func audible() {
         events.async {
             guard !self.isSoundDone, let connection = self.connection else { return }

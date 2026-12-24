@@ -320,6 +320,7 @@ fn the_windows_of_a_locked_host_are_listed_by_an_older_client_too() {
         width: 1,
         height: 2,
         kind: Default::default(),
+        deeds: Vec::new(),
     }];
     let now = ServerMessage::Windows {
         windows: windows.clone(),
@@ -332,6 +333,37 @@ fn the_windows_of_a_locked_host_are_listed_by_an_older_client_too() {
     let older = serde_json::to_vec(&then::ServerMessage::Windows { windows: then }).unwrap();
     let read = ServerMessage::decode(&older);
     assert_eq!(read, Some(ServerMessage::Windows { windows, locked: None }));
+}
+
+#[test]
+fn a_window_that_can_be_closed_is_a_window_like_any_other_to_an_older_client() {
+    let window = |deeds| WindowInfo {
+        id: 7,
+        title: "t".to_string(),
+        app: "a".to_string(),
+        bundle: None,
+        width: 1,
+        height: 2,
+        kind: Default::default(),
+        deeds,
+    };
+    let list = |deeds| ServerMessage::Windows {
+        windows: vec![window(deeds)],
+        locked: None,
+    };
+    let now = list(vec!["close".to_string(), "quit".to_string()]);
+    let read: then::ServerMessage = serde_json::from_slice(&now.encode()).expect("0.2.0 reads the list");
+    // As 0.2.0 writes the same one: nothing says that it could be closed there, so it is never
+    // asked to, which it would pass over in silence.
+    let older = serde_json::to_vec(&read).unwrap();
+    assert_eq!(ServerMessage::decode(&older), Some(list(Vec::new())));
+    let act = ClientMessage::Act {
+        window: 7,
+        app: "a".to_string(),
+        what: "close".to_string(),
+        sure: false,
+    };
+    assert!(serde_json::from_slice::<then::ClientMessage>(&act.encode()).is_err());
 }
 
 #[test]

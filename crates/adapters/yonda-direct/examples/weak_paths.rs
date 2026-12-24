@@ -320,6 +320,7 @@ impl WindowProvider for Screen {
             width: 1200,
             height: 800,
             kind: Default::default(),
+            deeds: Vec::new(),
         }])
     }
 

@@ -13,8 +13,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use yonda_protocol::attach::{
-    CaptureOptions, ClientMessage, Clipboard, FRAME_CONTROL, FRAME_SOUND, FRAME_VIDEO, InputEvent, ServerMessage,
-    VideoFrame, WindowInfo, read_frame, write_frame,
+    ActCame, CaptureOptions, ClientMessage, Clipboard, FRAME_CONTROL, FRAME_SOUND, FRAME_VIDEO, InputEvent,
+    ServerMessage, VideoFrame, WindowInfo, read_frame, write_frame,
 };
 use yonda_protocol::datagram::Arrival;
 pub use yonda_protocol::playout::Turn;
@@ -132,6 +132,11 @@ pub trait WindowObserver: Send + Sync {
     fn hears(&self, can: bool, problem: Option<String>) {
         let _ = (can, problem);
     }
+    /// What came of [`WindowClient::act`]. After something was closed the windows follow anew.
+    /// `message` says why, or with [`ActCame::Agent`] which agents are at work there.
+    fn acted(&self, window: u32, what: String, came: ActCame, message: Option<String>) {
+        let _ = (window, what, came, message);
+    }
     /// There is something to play after there was nothing: [`WindowClient::next_sound`] is to
     /// be asked again. May come from another thread than the rest.
     fn audible(&self) {}
@@ -232,6 +237,19 @@ impl WindowClient {
 
     pub fn close_window(&self) -> io::Result<()> {
         self.send(&ClientMessage::Close)
+    }
+
+    /// Have the host do one of its [`WindowInfo::deeds`] to a window, open here or not. `app` is
+    /// the application it was seen to belong to ([`WindowInfo::application`]), and `sure` that
+    /// the person wants it although an agent is at work there. The observer hears `acted` some
+    /// seconds later; from a host that does not know this, which offers no deeds, nothing.
+    pub fn act(&self, window: u32, app: &str, what: &str, sure: bool) -> io::Result<()> {
+        self.send(&ClientMessage::Act {
+            window,
+            app: app.to_string(),
+            what: what.to_string(),
+            sure,
+        })
     }
 
     pub fn input(&self, event: InputEvent) -> io::Result<()> {
@@ -586,6 +604,12 @@ fn read_all(
                         observer.hears(comes, problem);
                     }
                 }
+                Some(ServerMessage::Acted {
+                    window,
+                    what,
+                    came,
+                    message,
+                }) => observer.acted(window, what, came, message),
                 None => {}
             },
             Ok(Some(_)) => {}
@@ -663,6 +687,9 @@ mod tests {
         }
         fn hears(&self, can: bool, problem: Option<String>) {
             self.note(format!("hears {can} {problem:?}"));
+        }
+        fn acted(&self, window: u32, what: String, came: ActCame, message: Option<String>) {
+            self.note(format!("acted {window} {what} {came:?} {message:?}"));
         }
         fn audible(&self) {
             self.note("audible".to_string());
@@ -746,6 +773,7 @@ mod tests {
                 width: 1,
                 height: 1,
                 kind: Default::default(),
+                deeds: Vec::new(),
             }],
             locked: None,
         });
@@ -826,6 +854,35 @@ mod tests {
         );
         assert_eq!(host.hears(), ClientMessage::Keyframe { mend: false });
         assert_eq!(host.hears(), ClientMessage::Close);
+    }
+
+    #[test]
+    fn has_a_window_closed_that_is_not_open_and_hears_what_came_of_it() {
+        struct Impatient;
+        impl Shortcut for Impatient {
+            fn send(&self, message: &ClientMessage) -> bool {
+                panic!("{message:?} is rare and must not be lost")
+            }
+        }
+        let (client, mut host, events) = connect();
+        *client.shortcut.lock().unwrap() = Some(Box::new(Impatient));
+        client.act(42, "com.example.notes", "close", false).unwrap();
+        assert_eq!(
+            host.hears(),
+            ClientMessage::Act {
+                window: 42,
+                app: "com.example.notes".into(),
+                what: "close".into(),
+                sure: false,
+            }
+        );
+        host.says(ServerMessage::Acted {
+            window: 42,
+            what: "close".into(),
+            came: ActCame::Asks,
+            message: None,
+        });
+        assert_eq!(next(&events), "acted 42 close Asks None");
     }
 
     #[test]

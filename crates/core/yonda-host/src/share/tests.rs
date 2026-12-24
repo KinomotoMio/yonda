@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use super::*;
 
+mod deeds;
 mod sound;
 
 /// Two fixed windows. A capture sends nothing by itself; tests push frames through the
@@ -25,6 +26,7 @@ struct FakeProvider {
     locked: Mutex<Option<bool>>,
     /// How often a window was to come to the front.
     forward: AtomicU64,
+    acting: deeds::Acting,
 }
 
 fn holding(text: &str) -> Clipboard {
@@ -62,6 +64,7 @@ impl WindowProvider for FakeProvider {
                 width: 800,
                 height: 600,
                 kind: Default::default(),
+                deeds: vec![yonda_protocol::attach::CLOSE.to_string()],
             },
             WindowInfo {
                 id: 2,
@@ -71,6 +74,7 @@ impl WindowProvider for FakeProvider {
                 width: 1200,
                 height: 800,
                 kind: Default::default(),
+                deeds: Vec::new(),
             },
         ])
     }
@@ -115,6 +119,10 @@ impl WindowProvider for FakeProvider {
                 Ok(())
             }
         }
+    }
+
+    fn act(&self, window: u32, app: &str, what: &str, sure: bool) -> Result<(ActCame, Option<String>), String> {
+        self.acting.act(window, app, what, sure)
     }
 
     fn request_keyframe(&self, _: u64) {
@@ -1355,6 +1363,7 @@ fn session(provider: &Arc<FakeProvider>) -> (Session, Receiver<Outgoing>) {
         records: Arc::default(),
         copying: Arc::default(),
         held: Mutex::default(),
+        deeds: Deeds::default(),
     };
     (session, outgoing)
 }
