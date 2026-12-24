@@ -130,7 +130,11 @@ mod here {
             Refused::Unsigned => "the microphone in this Yonda.app is not as it was built, so it was not installed. \
                  Install Yonda again."
                 .to_string(),
-            Refused::NotOurs(path) => format!("{} is not Yonda's. It was left alone.", path.display()),
+            Refused::NotOurs(path) => format!(
+                "{} is not Yonda's, or is too damaged to tell. It was left alone. If you know that it can go, delete it \
+                 and restart this Mac.",
+                path.display()
+            ),
             Refused::File(path, error) => format!("{}: {error}", path.display()),
         }
     }

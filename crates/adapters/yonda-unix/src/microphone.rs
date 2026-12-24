@@ -204,7 +204,7 @@ fn install_with(
 
     fs::create_dir_all(folder).map_err(at(folder))?;
     clear(folder)?;
-    let new = folder.join(format!("{ASIDE}new"));
+    let [new, old] = aside(folder);
     let made = copy(bundle, &new).and_then(|()| {
         // What is checked is what will be loaded: by now only root can change it.
         belongs_to_root(system, &new)?;
@@ -217,7 +217,6 @@ fn install_with(
 
     before_silence();
     // Never written over: macOS ends a program whose file changes while it is loaded.
-    let old = folder.join(format!("{ASIDE}old"));
     let had_one = fs::symlink_metadata(&place).is_ok();
     if had_one {
         fs::rename(&place, &old).map_err(at(&place))?;
@@ -243,7 +242,8 @@ fn install_with(
 }
 
 fn remove_with(system: &dyn System, folder: &Path, before_silence: impl FnOnce()) -> Result<Removed, Refused> {
-    if there(&folder.join(BUNDLE))?.is_none() {
+    // What was broken off may have left it under another name, and the audio service with it.
+    if there(&folder.join(BUNDLE))?.is_none() && !aside(folder).iter().any(|path| fs::symlink_metadata(path).is_ok()) {
         return Ok(Removed::NotInstalled);
     }
     before_silence();
@@ -268,14 +268,21 @@ fn there(place: &Path) -> Result<Option<String>, Refused> {
 fn take_out(folder: &Path) -> Result<(), Refused> {
     clear(folder)?;
     let place = folder.join(BUNDLE);
-    fs::rename(&place, folder.join(format!("{ASIDE}old"))).map_err(at(&place))?;
-    clear(folder)
+    let [_, old] = aside(folder);
+    match fs::rename(&place, old) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(Refused::File(place, error)),
+        _ => clear(folder),
+    }
+}
+
+/// Where the new one is until it is put in place, and the old one once it is out of it.
+fn aside(folder: &Path) -> [PathBuf; 2] {
+    ["new", "old"].map(|name| folder.join(format!("{ASIDE}{name}")))
 }
 
 /// What an installation that was broken off has left as well.
 fn clear(folder: &Path) -> Result<(), Refused> {
-    for name in ["new", "old"] {
-        let path = folder.join(format!("{ASIDE}{name}"));
+    for path in aside(folder) {
         match fs::remove_dir_all(&path) {
             Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(Refused::File(path, error)),
             _ => {}
@@ -658,6 +665,22 @@ pub(crate) mod tests {
         let program = fs::read_to_string(bench.place().join("Contents/MacOS/YondaMicrophone"));
         assert_eq!(program.unwrap(), "1.1");
         assert_eq!(bench.left(), [BUNDLE]);
+    }
+
+    #[test]
+    fn what_a_broken_off_attempt_has_left_is_removed_as_well() {
+        let bench = Bench::new("remains");
+        for names in [&["new"][..], &["old"], &["new", "old"]] {
+            for name in names {
+                write_bundle(&bench.path.join(format!("HAL/{ASIDE}{name}")), IDENTIFIER, "1.0");
+            }
+            let before = bench.restarts();
+            assert_eq!(bench.remove().unwrap(), Removed::Now);
+            assert!(bench.left().is_empty());
+            // It may still be loaded.
+            assert_eq!(bench.restarts(), before + 1);
+        }
+        assert_eq!(bench.remove().unwrap(), Removed::NotInstalled);
     }
 
     #[cfg(target_os = "macos")]
