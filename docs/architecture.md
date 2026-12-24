@@ -244,6 +244,9 @@ a name of its own ([PageDownloads](../platforms/darwin/Sources/macOS/YondaViewer
 Only the page in front may do so. macOS's mark that a file came from elsewhere stays
 on it. A download goes on when its window is closed.
 
+An address that is itself such a file has no page to stay on. The window says so and
+offers to save it. Nothing is saved because an agent named the address.
+
 A page runs on the client, so the microphone it asks for is the one the person speaks
 into. Only the page in front may ask, WebKit and macOS put the question, and
 `LivePage.stopRecording` ends it when the person leaves the page, turns to another

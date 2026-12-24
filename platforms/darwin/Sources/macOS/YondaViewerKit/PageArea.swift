@@ -17,7 +17,7 @@ struct PageArea<Back: View, Actions: View>: View {
 
     @Environment(\.colorScheme) private var systemScheme
 
-    private var isAbsent: Bool { absence != nil || page.problem != nil }
+    private var isAbsent: Bool { absence != nil || page.problem != nil || page.isFile }
 
     var body: some View {
         ZStack {
@@ -36,6 +36,14 @@ struct PageArea<Back: View, Actions: View>: View {
                     Text(problem)
                 } actions: {
                     Button("Try Again", action: page.reload)
+                }
+            } else if page.isFile {
+                ContentUnavailableView {
+                    Label("This Is a File", systemImage: "doc")
+                } description: {
+                    Text("It cannot be shown here. Save it to open it in another app.")
+                } actions: {
+                    Button("Save to Downloads", action: page.saveFile)
                 }
             }
         }

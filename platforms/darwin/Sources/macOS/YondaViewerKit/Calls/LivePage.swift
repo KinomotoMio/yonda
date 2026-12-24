@@ -12,6 +12,8 @@ class LivePage: NSObject {
     private(set) var pointing = false
     private(set) var pointed: Pointed?
     private(set) var problem: String?
+    /// What is at the address is a file and no page, so there is nothing of it to see.
+    private(set) var isFile = false
     /// Whether there is more of the page than its window shows. One that has it all in view,
     /// as an application does, is laid out to the window's edges, under what floats there.
     /// One that scrolls keeps its end clear of that.
@@ -49,6 +51,10 @@ class LivePage: NSObject {
     @ObservationIgnored private var restored: [[String: Any]]?
     @ObservationIgnored private var isArriving = false
     @ObservationIgnored private var site: URL?
+    /// Nothing of `site` has come yet. What is in the view is what was there before.
+    @ObservationIgnored private var isAwaited = false
+    /// The person has asked for the file that is at `site`.
+    @ObservationIgnored private var isWanted = false
     @ObservationIgnored private let world = WKContentWorld.world(name: PageScript.world)
     /// Opens what is not of this site.
     @ObservationIgnored private let openOutside: (URL) -> Void
@@ -97,11 +103,23 @@ class LivePage: NSObject {
 
     func open(_ url: URL) {
         site = url
-        problem = nil
-        isArriving = true
+        (isFile, isWanted) = (false, false)
         forget()
+        load(url)
+    }
+
+    private func load(_ url: URL) {
+        problem = nil
+        (isArriving, isAwaited) = (true, true)
         // What an agent has just changed must not come from a cache.
         view.web.load(URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData))
+    }
+
+    /// Saves the file that is there in place of a page.
+    func saveFile() {
+        guard isFile, let site else { return }
+        isWanted = true
+        load(site)
     }
 
     /// Opens it, unless it is what is here already, however far the person has gone in it.
@@ -114,8 +132,11 @@ class LivePage: NSObject {
 
     func reload() {
         forget()
-        if view.web.url == nil, let site { open(site) } else { view.web.reloadFromOrigin() }
+        if !hasPage, let site { open(site) } else { view.web.reloadFromOrigin() }
     }
+
+    /// Whether there is anything in the view, and it is what was asked for.
+    private var hasPage: Bool { view.web.url != nil && !isAwaited }
 
     /// Looks at the page as it is drawn. What it says its colour is can be anything: a page
     /// whose background is a picture or a gradient says it is white.
@@ -130,7 +151,7 @@ class LivePage: NSObject {
         let small = WKSnapshotConfiguration()
         small.rect = part
         small.snapshotWidth = 48
-        guard view.web.url != nil, !part.isEmpty, let drawn = try? await view.web.takeSnapshot(configuration: small) else { return nil }
+        guard hasPage, !part.isEmpty, let drawn = try? await view.web.takeSnapshot(configuration: small) else { return nil }
         return drawn.light.map { $0 < 0.5 }
     }
 
@@ -139,7 +160,7 @@ class LivePage: NSObject {
         let small = WKSnapshotConfiguration()
         small.rect = view.open
         small.snapshotWidth = 960
-        guard view.web.url != nil, problem == nil, !view.open.isEmpty else { return nil }
+        guard hasPage, problem == nil, !view.open.isEmpty else { return nil }
         return try? await view.web.takeSnapshot(configuration: small)
     }
 
@@ -280,7 +301,7 @@ class LivePage: NSObject {
     // MARK: What the person saw
 
     func seen() async -> Seen? {
-        guard let found = await ask("return yonda.seen()"), let path = found["path"] as? String else { return nil }
+        guard hasPage, let found = await ask("return yonda.seen()"), let path = found["path"] as? String else { return nil }
         let size = view.open.size
         return Seen(
             path: path, width: (found["width"] as? NSNumber)?.uint32Value ?? UInt32(size.width),
@@ -292,7 +313,7 @@ class LivePage: NSObject {
         // Without what floats over it, and what is under that.
         let part = WKSnapshotConfiguration()
         part.rect = view.open
-        guard view.web.url != nil, let page = try? await view.web.takeSnapshot(configuration: part) else { return nil }
+        guard hasPage, let page = try? await view.web.takeSnapshot(configuration: part) else { return nil }
         let outline = view.outline
         let marked = NSImage(size: page.size, flipped: true) { area in
             page.draw(in: area, from: .zero, operation: .copy, fraction: 1, respectFlipped: true, hints: nil)
@@ -366,7 +387,7 @@ private final class MovedHandler: NSObject, WKScriptMessageHandler {
 
 extension LivePage: WKNavigationDelegate {
     func webView(_ web: WKWebView, didCommit navigation: WKNavigation!) {
-        problem = nil
+        (problem, isFile, isAwaited) = (nil, false, false)
         (isBusyBelow, isCramped, room) = (false, false, .middle)
         // What was pointed at went with the page it was on.
         view.outline = nil
@@ -389,10 +410,11 @@ extension LivePage: WKNavigationDelegate {
     }
 
     func webView(_ web: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-        // Nothing went wrong: what was asked for is saved as a file, and the page stays.
+        // Nothing went wrong: what was asked for is a file. The page stays, or `isFile` says so.
         if (error as NSError).domain == Self.webKitErrors, (error as NSError).code == Self.becameADownload {
             isArriving = false
         } else if (error as? URLError)?.code != .cancelled {
+            isFile = false
             problem = error.localizedDescription
         }
     }
@@ -419,6 +441,13 @@ extension LivePage: WKNavigationDelegate {
         let disposition = (response.response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Disposition") ?? ""
         let isFile = disposition.trimmingCharacters(in: .whitespaces).lowercased().hasPrefix("attachment")
         guard isFile || !response.canShowMIMEType else { return .allow }
+        // An address that an agent gave, and not something the person pressed in a page: they
+        // see that it is a file, and say whether they want it.
+        if isAwaited, response.isForMainFrame {
+            self.isFile = true
+            defer { isWanted = false }
+            return isWanted ? .download : .cancel
+        }
         return view.isInFront ? .download : .cancel
     }
 

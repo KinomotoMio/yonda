@@ -222,6 +222,65 @@ final class FileServer: Sendable {
         window.close()
     }
 
+    /// An agent may give the address of a file. Nobody has pressed anything then.
+    @Test(arguments: ["attachment", "unknown"])
+    func anAddressThatIsAFileIsSaidToBeOneAndSavedWhenWanted(path: String) async throws {
+        let downloads = downloads()
+        let (page, window) = try await open(downloads)
+        let file = server.address.appending(path: path)
+        // Over the page of an earlier call, which is not what this one is about.
+        page.open(file)
+        try await until { page.isFile }
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(files.isEmpty && downloads.note == nil && page.problem == nil)
+        #expect(await page.picture() == nil)
+        #expect(await page.seen() == nil)
+        page.show(file)
+        page.reload()
+        #expect(!page.isFile)
+        try await until { page.isFile }
+        #expect(files.isEmpty)
+
+        page.saveFile()
+        try await until { downloads.count == 1 && files.count == 1 }
+        #expect(page.isFile && page.problem == nil)
+        // Wanted once is not wanted whenever it is looked at.
+        page.reload()
+        try await until { page.isFile }
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(files.count == 1)
+
+        page.open(server.address)
+        #expect(!page.isFile)
+        try await until { page.arrivals == 2 }
+        #expect(await isAsItWas(page))
+        #expect(await page.seen() != nil)
+        window.close()
+    }
+
+    @Test func aFileBehindAnotherVersionWaitsToBeWanted() async throws {
+        let downloads = downloads()
+        let page = LivePage(downloads: downloads)
+        page.open(server.address.appending(path: "attachment"))
+        try await until { page.isFile }
+        #expect(files.isEmpty && page.view.web.url == nil)
+        page.saveFile()
+        try await until { files == ["report.csv"] && downloads.note == .saved("report.csv") }
+    }
+
+    /// The page it was opened over is still in the view, and is not the one to try again.
+    @Test func whatDidNotOpenIsWhatIsTriedAgain() async throws {
+        let (page, window) = try await open(downloads())
+        let nowhere = try #require(URL(string: "http://127.0.0.1:1/"))
+        page.open(nowhere)
+        try await until { page.problem != nil }
+        page.reload()
+        #expect(page.problem == nil)
+        try await until { page.problem != nil }
+        #expect(page.arrivals == 1)
+        window.close()
+    }
+
     @Test func aLinkToAnotherSiteStillOpensInTheBrowser() async throws {
         let (page, window) = try await open(downloads())
         // As a click, and not as something the page does by itself.
