@@ -682,7 +682,7 @@ pub struct WindowConnection {
 #[uniffi::export]
 impl WindowConnection {
     /// Connects through the system `ssh`, sharing `yonda up`'s connection when one is open.
-    /// `host` is anything `ssh <host>` accepts. Returns at once; the observer hears
+    /// `host` is anything `ssh <host>` accepts. Does not wait for the host; the observer hears
     /// `connected`, or `disconnected` with the reason.
     #[uniffi::constructor]
     pub fn connect(
@@ -694,7 +694,7 @@ impl WindowConnection {
         #[cfg(unix)]
         {
             use yonda_unix::ssh_control::SshControl;
-            let control = SshControl::new(&host, &ssh_args, &SshControl::default_state_directory());
+            let control = SshControl::new(&host, &ssh_args, &SshControl::default_state_directory()).giving_up();
             let client = yonda_unix::connect::over_system_ssh(
                 &control,
                 remote_yonda.as_deref(),

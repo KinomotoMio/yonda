@@ -30,6 +30,8 @@ pub struct Options {
     pub offset: u16,
     /// Mirror to another local port when the one wanted is in use.
     pub settle_for_another_port: bool,
+    /// For the app, where nobody sees that `ssh` is still waiting: see [`SshControl::giving_up`].
+    pub gives_up: bool,
 }
 
 /// Why the first connection could not be made. After one success, failures are retried.
@@ -85,7 +87,10 @@ struct Running {
 
 impl SystemSshMirror {
     pub fn new(options: Options) -> Self {
-        let control = SshControl::new(&options.host, &options.ssh_args, &SshControl::default_state_directory());
+        let mut control = SshControl::new(&options.host, &options.ssh_args, &SshControl::default_state_directory());
+        if options.gives_up {
+            control = control.giving_up();
+        }
         SystemSshMirror {
             options,
             control,

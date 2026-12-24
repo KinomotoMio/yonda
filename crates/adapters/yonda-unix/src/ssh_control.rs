@@ -8,14 +8,19 @@ use std::os::unix::fs::DirBuilderExt;
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
+use std::time::Duration;
 
 use yonda_client::{Forward, PortForwarder};
 
+use crate::limited::{self, Ran};
 use crate::ports::answers_here;
 use crate::system;
 
 /// A connection that is lost without a word is noticed after a quarter of a minute.
 const SIGNS_OF_LIFE: [&str; 4] = ["-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=3"];
+
+/// For reading its configuration. That may run a command of the person's.
+const READING_LIMIT: Duration = Duration::from_secs(5);
 
 /// What a short `ssh` invocation left behind.
 pub struct RunResult {
@@ -48,6 +53,22 @@ impl SshControl {
             extra_args: extra_args.to_vec(),
             control_path: state_directory.join(format!("cm-{:x}", fnv1a(&key))),
         }
+    }
+
+    /// The same, for a program that cannot be interrupted at a terminal: a machine that does not
+    /// answer is given up on after ten seconds, unless the person's own settings say how long to
+    /// wait. ssh keeps the first value it is given, so this comes after their arguments. It would
+    /// come before their configuration, which is therefore asked. Takes as long as ssh does to
+    /// read that.
+    pub fn giving_up(mut self) -> Self {
+        let mut ssh = Command::new("ssh");
+        ssh.args(&self.extra_args).args(["-G", &self.host]);
+        if let Ran::Ended { status: 0, output, .. } = limited::run(&ssh, READING_LIMIT)
+            && waits_for_ever(&String::from_utf8_lossy(&output))
+        {
+            self.extra_args.extend(["-o", "ConnectTimeout=10"].map(String::from));
+        }
+        self
     }
 
     /// `$YONDA_HOME`, or `~/.yonda`.
@@ -228,6 +249,12 @@ impl PortForwarder for SshControl {
     }
 }
 
+/// Whether what `ssh -G` prints leaves it to the system when to give up, which is after more than
+/// a minute.
+fn waits_for_ever(settings: &str) -> bool {
+    settings.lines().any(|line| line.trim_end() == "connecttimeout none")
+}
+
 /// The `-L` argument OpenSSH expects for a forward.
 pub fn forward_spec(forward: &Forward) -> String {
     if forward.connect_host.contains(':') {
@@ -289,6 +316,38 @@ mod tests {
             "{arguments}"
         );
         assert!(arguments.ends_with(" -T pro true"), "{arguments}");
+    }
+
+    #[test]
+    fn who_does_not_answer_is_given_up_on_unless_the_person_says_when() {
+        let state = std::env::temp_dir().join(format!("yonda-patience-{}", std::process::id()));
+        std::fs::create_dir_all(&state).unwrap();
+        let config = state.join("config");
+        std::fs::write(
+            &config,
+            "Host patient\n  ConnectTimeout 90\nHost *\n  ServerAliveInterval 7\n",
+        )
+        .unwrap();
+        let mut extra = vec!["-F".to_string(), config.display().to_string()];
+        let arguments = |host: &str, extra: &[String]| {
+            let plain = SshControl::new(host, extra, &state);
+            let control = plain.clone().giving_up();
+            // It is the connection of `yonda up` all the same.
+            assert_eq!(control.control_path, plain.control_path);
+            control.master_arguments("true").join(" ")
+        };
+        let limited = " -o ConnectTimeout=10 -M ";
+        assert!(arguments("pro", &extra).contains(limited));
+        assert!(!arguments("patient", &extra).contains("ConnectTimeout"));
+        extra.extend(["-o", "ConnectTimeout=3"].map(String::from));
+        assert!(!arguments("pro", &extra).contains(limited));
+        assert!(
+            !SshControl::new("pro", &[], &state)
+                .master_arguments("true")
+                .join(" ")
+                .contains("ConnectTimeout")
+        );
+        let _ = std::fs::remove_dir_all(state);
     }
 
     #[test]

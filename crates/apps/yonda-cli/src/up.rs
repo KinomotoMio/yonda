@@ -19,6 +19,7 @@ pub fn run(host: &str, ssh_args: &[String], remote_yonda: Option<&str>, include_
         offset,
         // Whoever types a command can also give an offset, and is told why.
         settle_for_another_port: false,
+        gives_up: false,
     }));
 
     let stopper = Arc::clone(&mirror);

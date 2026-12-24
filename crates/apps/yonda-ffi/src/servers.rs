@@ -161,7 +161,7 @@ pub struct ServerMirror {
 #[uniffi::export]
 impl ServerMirror {
     /// Connects through the system `ssh`. `host` is anything `ssh <host>` accepts. Returns
-    /// at once. A port in use on this machine is replaced by another one.
+    /// once ssh has read its settings, which is soon but not a matter of course. A port in use on this machine is replaced by another one.
     #[uniffi::constructor]
     pub fn start(
         host: String,
@@ -181,6 +181,7 @@ impl ServerMirror {
                 include_all: false,
                 offset: 0,
                 settle_for_another_port: true,
+                gives_up: true,
             }));
             let session = Arc::clone(&mirror);
             let running = std::thread::spawn(move || {
