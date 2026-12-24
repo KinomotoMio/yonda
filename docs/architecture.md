@@ -420,7 +420,7 @@ process that was seen, by its number and the time it was started; one that the m
 offers for what it is, and not only because a call names its page; not one the command itself
 runs in; not another user's, of whose processes it only knows that the port answers; and not one with an agent at work inside, such as a terminal in the browser. What came of
 it is then looked at for up to seven seconds in all. If the connection is lost meanwhile the host
-goes on, and the next list of ports tells.
+goes on, the command fails after a quarter of a minute, and the next list of ports tells.
 
 A port in that list has `started` only if its server would be stopped, and `agent` if an agent
 started it. Which conversation it was is read from the variables of the process and goes nowhere.

@@ -14,6 +14,9 @@ use yonda_client::{Forward, PortForwarder};
 use crate::ports::answers_here;
 use crate::system;
 
+/// A connection that is lost without a word is noticed after a quarter of a minute.
+const SIGNS_OF_LIFE: [&str; 4] = ["-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=3"];
+
 /// What a short `ssh` invocation left behind.
 pub struct RunResult {
     pub status: i32,
@@ -72,18 +75,9 @@ impl SshControl {
         let mut arguments = self.extra_args.clone();
         arguments.extend(["-M", "-S"].map(String::from));
         arguments.push(self.control_path_text());
-        arguments.extend(
-            [
-                "-o",
-                "ControlPersist=no",
-                "-o",
-                "ServerAliveInterval=5",
-                "-o",
-                "ServerAliveCountMax=3",
-                "-T",
-            ]
-            .map(String::from),
-        );
+        arguments.extend(["-o", "ControlPersist=no"].map(String::from));
+        arguments.extend(SIGNS_OF_LIFE.map(String::from));
+        arguments.push("-T".to_string());
         arguments.push(self.host.clone());
         arguments.push(remote_command.to_string());
         arguments
@@ -98,6 +92,16 @@ impl SshControl {
         arguments.push("-T".to_string());
         arguments.push(self.host.clone());
         arguments.push(remote_command.to_string());
+        arguments
+    }
+
+    /// The same for a command that is silent until it is done and somebody waits for. Over a
+    /// connection of its own ssh would not notice that it is lost, and wait on: it is to ask, as
+    /// the master does.
+    pub fn waiting_arguments(&self, remote_command: &str) -> Vec<String> {
+        let mut arguments = self.extra_args.clone();
+        arguments.extend(SIGNS_OF_LIFE.map(String::from));
+        arguments.extend_from_slice(&self.session_arguments(remote_command)[self.extra_args.len()..]);
         arguments
     }
 
@@ -285,6 +289,20 @@ mod tests {
             "{arguments}"
         );
         assert!(arguments.ends_with(" -T pro true"), "{arguments}");
+    }
+
+    #[test]
+    fn a_command_that_is_waited_for_notices_that_the_connection_is_lost() {
+        let extra = ["-F".to_string(), "/tmp/config".to_string()];
+        let control = SshControl::new("pro", &extra, Path::new("/s"));
+        let path = control.control_path.display();
+        assert_eq!(
+            control.waiting_arguments("true").join(" "),
+            format!(
+                "-F /tmp/config -o ServerAliveInterval=5 -o ServerAliveCountMax=3 \
+                 -o ControlMaster=no -o ControlPath={path} -T pro true"
+            )
+        );
     }
 
     #[test]

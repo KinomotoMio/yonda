@@ -263,8 +263,9 @@ fn complaint(result: &RunResult) -> String {
 
 /// Has the host stop the server on one of its ports, over the connection there is or one of its
 /// own: the process that was `seen` there, by its number and the time it was started. Takes as
-/// long as the host does, about seven seconds at most. After an `Err` nobody knows what came of
-/// it: the host goes on without the connection.
+/// long as the host does, about seven seconds at most, besides connecting if there is no
+/// connection. One that is lost is noticed after a quarter of a minute. After an `Err` nobody knows
+/// what came of it: the host goes on without the connection.
 pub fn stop_server(
     control: &SshControl,
     remote_yonda: Option<&str>,
@@ -280,7 +281,7 @@ pub fn stop_server(
         arguments.push_str(" --force");
     }
     let command = host_command(remote_yonda, &arguments);
-    let result = SshControl::run_with(&control.session_arguments(&command), Vec::new());
+    let result = SshControl::run_with(&control.waiting_arguments(&command), Vec::new());
     what_came(&control.host, port, &result)
 }
 
