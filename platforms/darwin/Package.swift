@@ -46,7 +46,7 @@ let package = Package(
         .testTarget(name: "YondaHostTests", dependencies: ["YondaHostKit", "YondaAudio", "YondaCore"], swiftSettings: swift5),
         .testTarget(name: "YondaViewerTests", dependencies: ["YondaViewerKit", "YondaAudio", "YondaSupport", "YondaCore"],
             swiftSettings: swift5),
-        .testTarget(name: "YondaTests", dependencies: ["Yonda", "YondaHostKit", "YondaViewerKit", "YondaCore"],
+        .testTarget(name: "YondaTests", dependencies: ["Yonda", "YondaHostKit", "YondaHostUI", "YondaViewerKit", "YondaCore"],
             swiftSettings: swift5),
     ]
 )

@@ -85,9 +85,13 @@ private struct PermissionRow: View {
 /// In the toolbar: whether this Mac is shared, and the way to the switch.
 package struct SharingButton: View {
     private let sharing: HostService
+    private let turnToSharing: () -> Void
+    @Environment(\.openSettings) private var openSettings
 
-    package init(sharing: HostService) {
+    /// `turnToSharing` sees to it that the settings open at sharing.
+    package init(sharing: HostService, turnToSharing: @escaping () -> Void) {
         self.sharing = sharing
+        self.turnToSharing = turnToSharing
     }
 
     private var needsAttention: Bool {
@@ -95,7 +99,10 @@ package struct SharingButton: View {
     }
 
     package var body: some View {
-        SettingsLink {
+        Button {
+            turnToSharing()
+            openSettings()
+        } label: {
             if needsAttention {
                 // Not a label, which a toolbar shows without its words.
                 HStack(spacing: 6) {
@@ -116,19 +123,26 @@ package struct SharingButton: View {
 package struct SharingMenu: View {
     private let sharing: HostService
     private let windowID: String
+    private let turnToSharing: () -> Void
     private let quit: () -> Void
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.openSettings) private var openSettings
 
-    package init(sharing: HostService, windowID: String, quit: @escaping () -> Void) {
+    package init(sharing: HostService, windowID: String, turnToSharing: @escaping () -> Void, quit: @escaping () -> Void) {
         self.sharing = sharing
         self.windowID = windowID
+        self.turnToSharing = turnToSharing
         self.quit = quit
     }
 
     package var body: some View {
         Text(sharing.isSharing ? "Sharing this Mac’s windows" : "This Mac is not shared")
         if sharing.isSharing, !(sharing.canSeeScreen && sharing.canControl) {
-            SettingsLink { Text("Permission needed…") }
+            Button("Permission needed…") {
+                turnToSharing()
+                openSettings()
+                NSApp.activate()
+            }
         }
         Divider()
         Button("Open Yonda") {

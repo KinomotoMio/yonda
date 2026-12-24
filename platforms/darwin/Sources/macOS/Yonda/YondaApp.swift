@@ -12,6 +12,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let shown: Shown
     let sharing = HostService()
     let calls = Calls()
+    let settings = SettingsPlace()
     private var condition: Condition?
 
     override init() {
@@ -51,9 +52,12 @@ struct YondaApp: App {
     /// a window they did not ask for.
     private let isCalled = Arguments().has("--called")
 
+    /// The settings are opened by whoever calls this, which only a view can do.
+    private func turnToSharing() { delegate.settings.part = .sharing }
+
     var body: some Scene {
         ViewerWindow(id: windowID, session: delegate.session, shown: delegate.shown, calls: delegate.calls) {
-            SharingButton(sharing: delegate.sharing)
+            SharingButton(sharing: delegate.sharing, turnToSharing: turnToSharing)
         }
         .defaultLaunchBehavior(isCalled ? .suppressed : .automatic)
 
@@ -64,17 +68,7 @@ struct YondaApp: App {
         CallWindow(calls: delegate.calls)
 
         Settings {
-            TabView {
-                Tab("Viewing", systemImage: "play.display") {
-                    ViewingSettings()
-                }
-                Tab("Notifications", systemImage: "bell") {
-                    NewsSettings(calls: delegate.calls)
-                }
-                Tab("Sharing", systemImage: "rectangle.on.rectangle") {
-                    SharingSettings(sharing: delegate.sharing)
-                }
-            }
+            SettingsTabs(place: delegate.settings, calls: delegate.calls, sharing: delegate.sharing)
         }
 
         MenuBarExtra {
@@ -82,7 +76,7 @@ struct YondaApp: App {
             Divider()
             ConnectionMenu(session: delegate.session)
             Divider()
-            SharingMenu(sharing: delegate.sharing, windowID: windowID) {
+            SharingMenu(sharing: delegate.sharing, windowID: windowID, turnToSharing: turnToSharing) {
                 NSApp.terminate(nil)
             }
         } label: {
