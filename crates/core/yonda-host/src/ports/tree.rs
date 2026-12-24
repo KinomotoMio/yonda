@@ -19,7 +19,8 @@ pub struct Process {
     pub started: u64,
     /// What its program is called, without the way there.
     pub name: String,
-    /// Its program is a part of an application, and not only a tool that one brings along.
+    /// Its program is a part of an application, and not only a tool that one brings along. Also
+    /// true where the system does not tell: what it is may not be guessed at.
     pub in_an_app: bool,
     /// Every port it listens on. Several processes can hold the same one.
     pub listens: Vec<u16>,

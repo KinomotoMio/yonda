@@ -2,7 +2,9 @@
 //! agent is or was started by, besides what libproc says of each.
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::ffi::OsStr;
+use std::os::unix::ffi::OsStrExt;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
 use libc::{c_int, pid_t};
@@ -82,20 +84,23 @@ impl Table {
 
     fn look(&mut self, pid: pid_t, run: Run) -> Known {
         let name = process_name(pid);
+        let given = given(pid, &mut self.buffer);
         let program = match executable(pid) {
-            Executable::At(program) => program,
-            Executable::Gone | Executable::Refused => name.clone().into(),
+            Executable::At(program) => Some(program),
+            // An application may have been updated under it.
+            Executable::Gone | Executable::Refused => given.and_then(started_from),
         };
-        let (arguments, conversation) = match given(pid, &mut self.buffer) {
-            Some(given) => (arguments(given), conversation(given)),
-            None => (Vec::new(), Conversation::Hidden),
-        };
+        let arguments = given.map(arguments).unwrap_or_default();
+        let path = program
+            .as_ref()
+            .map_or(name.as_str().into(), |program| program.to_string_lossy());
         Known {
+            agent: agent_of(&path, &arguments).map(str::to_string),
+            // Nor is it known then to be none.
+            in_an_app: program.as_deref().is_none_or(is_in_an_app),
+            conversation: given.map_or(Conversation::Hidden, conversation),
             run,
             name,
-            in_an_app: is_in_an_app(&program),
-            agent: agent_of(&program.to_string_lossy(), &arguments).map(str::to_string),
-            conversation,
         }
     }
 }
@@ -131,6 +136,12 @@ fn split(given: &[u8]) -> Option<(usize, &[u8])> {
         usize::try_from(c_int::from_ne_bytes(*count)).ok()?,
         &rest[path + padding..],
     ))
+}
+
+/// The path that the program was started by, which may be from where that was.
+fn started_from(given: &[u8]) -> Option<PathBuf> {
+    let path = given.get(4..)?.split(|&byte| byte == 0).next()?;
+    (!path.is_empty()).then(|| OsStr::from_bytes(path).into())
 }
 
 fn arguments(given: &[u8]) -> Vec<String> {
@@ -224,7 +235,6 @@ impl Processes for SystemProcesses {
 mod tests {
     use std::net::TcpListener;
     use std::os::unix::process::CommandExt;
-    use std::path::PathBuf;
     use std::process::{Child, Command, Stdio};
     use std::sync::Arc;
     use std::sync::atomic::{AtomicU16, Ordering};
@@ -243,6 +253,12 @@ mod tests {
         let Ok(port) = std::env::var("YONDA_TEST_SERVES") else {
             return;
         };
+        if let Some(program) = std::env::var_os("YONDA_TEST_EDITOR") {
+            let mut server = Command::new(program);
+            server.args(["--exact", "table_macos::tests::serves_if_told_to"]);
+            server.env_remove("YONDA_TEST_EDITOR").status().unwrap();
+            return;
+        }
         if std::env::var_os("YONDA_TEST_DEAF").is_some() {
             // SAFETY: a signal that is ignored runs nothing.
             unsafe { libc::signal(libc::SIGTERM, libc::SIG_IGN) };
@@ -432,6 +448,27 @@ mod tests {
     }
 
     #[test]
+    fn an_application_replaced_while_it_runs_is_still_one() {
+        // Its program is a copy of this one, which starts the server and then waits for it.
+        let script = r#"d=../Editor.app/Contents/MacOS; mkdir -p "$d"; cp "$1" "$d/Editor"
+            YONDA_TEST_EDITOR="$1" "$d/Editor" "$2" "$3"; true"#;
+        let tree = Tree::grown("app", script, &[]);
+        let server = tree.server().unwrap();
+        let editor = || {
+            let all = SystemProcesses::default().all();
+            all.into_iter().find(|process| process.pid == server.parent).unwrap()
+        };
+        let before = editor();
+        assert!(before.in_an_app && before.name == "Editor");
+        std::fs::remove_dir_all(tree.home.join("Editor.app")).unwrap();
+        assert_eq!(executable(before.pid), Executable::Gone);
+        assert!(editor().in_an_app);
+        let all = SystemProcesses::default().all();
+        let run = yonda_host::ports::tree::run_of(&server, tree.port, &all);
+        assert!(run.len() == 1 && run[0].is(&server), "{run:?}");
+    }
+
+    #[test]
     fn a_server_with_an_agent_inside_is_left_running() {
         let tree = Tree::grown("agent", r#""$@"; true"#, &[("YONDA_TEST_AGENT", "1")]);
         let server = tree.server().unwrap();
@@ -462,6 +499,8 @@ mod tests {
             "/x/node\0\0\0node\0a b.js\0PATH=/x\0CODEX_THREAD_ID=t\0\0\0ptr_munge=\0",
         );
         assert_eq!(arguments(&plain), ["node", "a b.js"]);
+        assert_eq!(started_from(&plain).as_deref(), Some(Path::new("/x/node")));
+        assert_eq!((started_from(b"\x01\0\0\0"), started_from(b"")), (None, None));
         assert!(matches!(conversation(&plain), Conversation::Of { agent, id } if agent == "Codex" && id == "t"));
         let titled = made(2, "/x/node\0\0claude\0\0\0\0\0\0PATH=/x\0CLAUDE_CODE_SESSION_ID=t\0\0");
         assert_eq!(arguments(&titled), ["claude", ""]);
