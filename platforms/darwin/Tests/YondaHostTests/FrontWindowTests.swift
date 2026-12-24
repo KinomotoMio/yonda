@@ -36,6 +36,7 @@ private final class Desk {
     }
 
     func key(for window: CGWindowID) { front.bring(Window(window: window, desk: self)) }
+    func scroll(over window: CGWindowID) { front.bringForScrolling(Window(window: window, desk: self)) }
 }
 
 @Suite struct FrontWindowTests {
@@ -92,6 +93,46 @@ private final class Desk {
         #expect(desk.asked == [1, 1])
         // Keys for another window go there all the same.
         desk.key(for: 2)
+        #expect(desk.inFront == 2)
+    }
+
+    @Test func aScrollRaisesItsWindowOnceAsItBegins() {
+        let desk = Desk()
+        // The second never gets there.
+        for window: CGWindowID in [1, 2] {
+            desk.stubborn = [2]
+            desk.raised = []
+            desk.asked = []
+            for _ in 1...50 {
+                desk.scroll(over: window)
+                desk.time += .milliseconds(100)
+            }
+            #expect(desk.raised == [window])
+            #expect(desk.asked == [window])
+            #expect(desk.waited == 0)
+            desk.time += .milliseconds(899)
+            desk.scroll(over: window)
+            #expect(desk.asked == [window])
+            desk.time += .seconds(1)
+            desk.scroll(over: window)
+            #expect(desk.asked == [window, window])
+        }
+    }
+
+    @Test func aScrollGoesOnInFrontAfterAKeyForAnotherWindow() {
+        let desk = Desk()
+        desk.scroll(over: 1)
+        desk.key(for: 1)
+        desk.scroll(over: 1)
+        #expect(desk.raised == [1])
+        desk.key(for: 2)
+        desk.scroll(over: 1)
+        #expect(desk.inFront == 1)
+        // And a key for the other does not land in the one that was scrolled.
+        desk.key(for: 2)
+        #expect(desk.inFront == 2)
+        desk.scroll(over: 1)
+        desk.scroll(over: 2)
         #expect(desk.inFront == 2)
     }
 }

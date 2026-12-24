@@ -70,6 +70,7 @@ final class InputInjector {
                 try postMouse(type, x: x, y: y, button: button)
             }
         case .scroll(let x, let y, let dx, let dy):
+            if let raising { front.bringForScrolling(raising) }
             // Scrolling goes to whatever is under the pointer, so put the pointer there first.
             try postMouse(.mouseMoved, x: x, y: y, button: 0)
             let scroll = CGEvent(
@@ -141,8 +142,13 @@ final class InputInjector {
     /// Clicks and keys go to what is in front, so the window has to be. Called when the window
     /// is first shown to a client, and before every press and key.
     func bringToFront() {
-        guard Self.isAllowed, case .window(let window, let process) = target else { return }
-        front.bring(Raising(window: window, process: process, injector: self))
+        if Self.isAllowed, let raising { front.bring(raising) }
+    }
+
+    /// Nil for a display.
+    private var raising: Raising? {
+        guard case .window(let window, let process) = target else { return nil }
+        return Raising(window: window, process: process, injector: self)
     }
 
     private struct Raising: Raisable {
