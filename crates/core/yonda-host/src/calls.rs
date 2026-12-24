@@ -299,16 +299,18 @@ pub fn unheard(kept: &[Kept], session: &str) -> Vec<u32> {
         .filter(|kept| match state(kept) {
             CallState::Waiting => !kept.waited && kept.call.wants != Wants::Nothing,
             CallState::Answered => {
-                kept.call.wants != Wants::Nothing
-                    || kept
-                        .answer
-                        .as_ref()
-                        .is_some_and(|answer| answer.verdict == Verdict::Said)
+                kept.call.wants != Wants::Nothing || kept.answer.as_ref().is_some_and(has_something_to_say)
             }
             CallState::Taken | CallState::Withdrawn | CallState::Replaced { .. } => false,
         })
         .map(|kept| kept.call.number)
         .collect()
+}
+
+/// Whether there is more in an answer than that they have seen it.
+fn has_something_to_say(answer: &Answer) -> bool {
+    let words = answer.words.as_deref().unwrap_or_default();
+    answer.verdict == Verdict::Said || !words.trim().is_empty()
 }
 
 /// Whether the agent in `session` has told the person something so lately that they need not
@@ -779,10 +781,12 @@ mod tests {
         calls.answer(seen, &answer(Verdict::Good, None), None).unwrap();
         assert!(unheard().is_empty());
 
-        let said = calls.make(tell(), &[], 200).unwrap().number;
-        calls
-            .answer(said, &answer(Verdict::Said, Some("Stop it.")), None)
-            .unwrap();
-        assert_eq!(unheard(), [said]);
+        // With what they wrote they may as well press the button that they have seen it.
+        for verdict in [Verdict::Said, Verdict::Good] {
+            let said = calls.make(tell(), &[], 200).unwrap().number;
+            calls.answer(said, &answer(verdict, Some("Stop it.")), None).unwrap();
+            assert_eq!(unheard(), [said]);
+            calls.take(said).unwrap();
+        }
     }
 }

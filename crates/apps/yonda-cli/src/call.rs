@@ -222,9 +222,15 @@ fn some(words: Option<&String>) -> Option<&str> {
 /// What the person said, one thing a line.
 fn said(kept: &Kept, answer: &Answer) -> Vec<String> {
     let words = some(answer.words.as_ref());
+    let is_choice = !(kept.call.options.is_empty() && kept.call.versions.is_empty());
     let good = match kept.call.wants {
         Wants::Hands => "The person did it.",
         Wants::Nothing => "The person has seen it.",
+        // Version 0.2.0 shows a call with a page without its choices, and offers a yes.
+        Wants::Answer if is_choice => {
+            "The person looked at the page and chose none: their Yonda may be too old to show what there is to choose. \
+             That settles nothing, and is a yes to none of it. Ask again with the choice in the question itself."
+        }
         Wants::Answer => "The person tried it: good as it is.",
     };
     let first = match (answer.verdict, &answer.chosen) {
@@ -234,8 +240,8 @@ fn said(kept: &Kept, answer: &Answer) -> Vec<String> {
                     .to_string(),
             ];
         }
-        (Verdict::Good, _) => Some(good.to_string()),
-        (Verdict::Said, Some(chosen)) => Some(format!("The person chose: {chosen}")),
+        (Verdict::Good, None) => Some(good.to_string()),
+        (Verdict::Said | Verdict::Good, Some(chosen)) => Some(format!("The person chose: {chosen}")),
         (Verdict::Said, None) if answer.cannot => Some("The person says that it cannot be done.".to_string()),
         (Verdict::Said, None) if words.is_none() && answer.replies.is_empty() => {
             Some("The person pointed at something without a word.".to_string())
@@ -570,6 +576,23 @@ mod tests {
             of(kept(Some(walk))),
             "The person answered each place:\nAt 1 (#buy): tighter\nNot found in the page, and not shown: 2 (nav)"
         );
+    }
+
+    #[test]
+    fn a_yes_to_a_choice_is_said_to_settle_nothing() {
+        let good = || Some(answer(Verdict::Good, None));
+        let mut options = kept(good());
+        options.call.options = vec!["Delete".to_string(), "Keep".to_string()];
+        let mut versions = kept(good());
+        versions.call.versions = vec![version("A=5173").unwrap(), version("B=5174").unwrap()];
+        for asked in [options, versions] {
+            let says = outcome(CallState::Answered, &asked);
+            assert!(
+                says.contains("settles nothing") && !says.contains("good as it is"),
+                "{says}"
+            );
+        }
+        assert!(outcome(CallState::Answered, &kept(good())).contains("good as it is"));
     }
 
     #[test]
