@@ -51,21 +51,9 @@ public struct ViewerView<Accessory: View>: View {
             // A page has the top of the window to itself, with its own bar on it.
             .background { WindowAppearance(isDark: isPicture ? session.pictureEdge?.isDark : nil) }
             .overlay(alignment: .top) {
-                VStack(spacing: 8) {
-                    if session.phase == .connected, let problem = session.notice {
-                        ProblemBanner(text: problem, dismiss: session.dismissProblem)
-                            .transition(.move(edge: .top).combined(with: .opacity))
-                    }
-                    // What is there can be pasted only into a window.
-                    if let bringing = session.bringing, !bringing.isThere || isPicture {
-                        BringingNote(bringing: bringing, host: session.hostLabel)
-                            .transition(.move(edge: .top).combined(with: .opacity))
-                    }
-                }
-                .padding(.top, isPage ? 28 : 12)
+                // A page has them above what it says itself.
+                if !isPage { SessionNotes(session: session, isOverPicture: isPicture).padding(.top, 12) }
             }
-            .animation(.snappy, value: session.bringing)
-            .animation(.snappy, value: session.problem)
             .animation(.smooth(duration: 0.25), value: isHome)
             .task(id: session.phase) {
                 // Windows come and go on the host; keep the list current while connected.
@@ -88,7 +76,7 @@ public struct ViewerView<Accessory: View>: View {
         if let port = shownHere {
             ServerPage(
                 port: port, server: here.running?.first { $0.port == port }, hostLabel: String(localized: "this Mac"),
-                page: pagesHere.page(at: port), title: title, subtitle: subtitle, leave: leave)
+                page: pagesHere.page(at: port), title: title, subtitle: subtitle, notes: SessionNotes(session: session), leave: leave)
                 .id("here \(port)")
                 .task {
                     while !Task.isCancelled {
@@ -99,7 +87,7 @@ public struct ViewerView<Accessory: View>: View {
         } else if let port = session.shownServer {
             ServerPage(
                 port: port, server: shownServer, hostLabel: session.hostLabel, page: pages.page(at: port), title: title,
-                subtitle: subtitle, leave: leave)
+                subtitle: subtitle, notes: SessionNotes(session: session), leave: leave)
                 .id(port)
         } else if isPicture {
             RemotePicture(session: session, showTextBar: showTextBar)
@@ -213,6 +201,28 @@ public struct ViewerView<Accessory: View>: View {
 extension ViewerView where Accessory == EmptyView {
     public init(session: Session) {
         self.init(session: session) { EmptyView() }
+    }
+}
+
+/// What there is to say of the connection, one line under the other.
+struct SessionNotes: View {
+    let session: Session
+    var isOverPicture = false
+
+    var body: some View {
+        VStack(spacing: 8) {
+            if session.phase == .connected, let problem = session.notice {
+                ProblemBanner(text: problem, dismiss: session.dismissProblem)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+            }
+            // What is there can be pasted only into a window.
+            if let bringing = session.bringing, !bringing.isThere || isOverPicture {
+                BringingNote(bringing: bringing, host: session.hostLabel)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+            }
+        }
+        .animation(.snappy, value: session.bringing)
+        .animation(.snappy, value: session.problem)
     }
 }
 

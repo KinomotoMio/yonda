@@ -10,10 +10,11 @@ struct ServerPage: View {
     let page: LivePage
     let title: String
     let subtitle: String
+    let notes: SessionNotes
     let leave: () -> Void
 
     var body: some View {
-        PageArea(page: page, title: title, subtitle: subtitle, address: server?.address, absence: absence) {
+        PageArea(page: page, title: title, subtitle: subtitle, address: server?.address, absence: absence, notes: notes) {
             Button("All That Is Running", systemImage: "chevron.backward", action: leave)
                 .labelStyle(.iconOnly)
                 .buttonStyle(BarButton())

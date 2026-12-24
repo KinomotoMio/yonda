@@ -12,6 +12,9 @@ struct PageArea<Back: View, Actions: View>: View {
     var absence: PageAbsence?
     /// How much of the bottom the page has to keep clear.
     var coveredBelow: CGFloat = 0
+    /// What else is to be said over the page. In one column with what the page has saved, so
+    /// that neither covers the other.
+    var notes: SessionNotes?
     @ViewBuilder let back: Back
     @ViewBuilder let actions: Actions
 
@@ -51,9 +54,15 @@ struct PageArea<Back: View, Actions: View>: View {
         // It runs on, and there is nothing to be seen of it that says so.
         .onChange(of: isAbsent) { if isAbsent { page.stopRecording() } }
         .overlay(alignment: .top) {
-            DownloadNote(downloads: page.downloads)
-                .padding(.top, 2 * PageBar<Back, Actions>.margin + PageBar<Back, Actions>.height)
-                .environment(\.colorScheme, isAbsent ? systemScheme : page.isDarkAbove.map { $0 ? .dark : .light } ?? systemScheme)
+            VStack(spacing: 8) {
+                notes
+                DownloadNote(downloads: page.downloads)
+            }
+            // The one below moves up when the one above goes.
+            .animation(.snappy, value: notes?.session.bringing)
+            .animation(.snappy, value: notes?.session.problem)
+            .padding(.top, 2 * PageBar<Back, Actions>.margin + PageBar<Back, Actions>.height)
+            .environment(\.colorScheme, isAbsent ? systemScheme : page.isDarkAbove.map { $0 ? .dark : .light } ?? systemScheme)
         }
         .ignoresSafeArea()
         .modifier(
