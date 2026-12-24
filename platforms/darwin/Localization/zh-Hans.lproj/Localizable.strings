@@ -163,6 +163,16 @@
 "Click to fold these away." = "点按收起。";
 "Click to keep these shown." = "点按后一直显示。";
 
+/* Files a page gives */
+"Saving %@" = "正在存储 %@";
+"Saved %@" = "已存储 %@";
+"%lld files" = "%lld 个文件";
+"Show in Finder" = "在访达中显示";
+"%@ could not be saved: %@" = "无法存储 %1$@：%2$@";
+"This Is a File" = "这是一个文件";
+"It cannot be shown here. Save it to open it in another app." = "这里显示不了它。存储之后，可以用别的 App 打开。";
+"Save to Downloads" = "存储到“下载”";
+
 /* Settings */
 "Viewing" = "查看";
 "Sharing" = "共享";

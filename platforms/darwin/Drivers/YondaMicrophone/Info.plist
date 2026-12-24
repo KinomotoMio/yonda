@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- The version is the plug-in's own. Raise it with every change to the plug-in, and only then:
+     `yonda microphone install` does nothing where the same one is installed. -->
+<plist version="1.0">
+<dict>
+  <key>CFBundleDevelopmentRegion</key><string>en</string>
+  <key>CFBundleExecutable</key><string>YondaMicrophone</string>
+  <key>CFBundleIdentifier</key><string>io.github.kinomotomio.yonda.microphone</string>
+  <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+  <key>CFBundleName</key><string>YondaMicrophone</string>
+  <key>CFBundlePackageType</key><string>BNDL</string>
+  <key>CFBundleShortVersionString</key><string>1.0</string>
+  <key>CFBundleVersion</key><string>1.0</string>
+  <key>LSMinimumSystemVersion</key><string>26.0</string>
+  <key>CFPlugInFactories</key>
+  <dict>
+    <key>2F6D2678-F3E3-41B3-8949-E086D5BB4F4E</key><string>YondaMicrophoneFactory</string>
+  </dict>
+  <key>CFPlugInTypes</key>
+  <dict>
+    <key>443ABAB8-E7B3-491A-B985-BEB9187030DB</key>
+    <array><string>2F6D2678-F3E3-41B3-8949-E086D5BB4F4E</string></array>
+  </dict>
+</dict>
+</plist>

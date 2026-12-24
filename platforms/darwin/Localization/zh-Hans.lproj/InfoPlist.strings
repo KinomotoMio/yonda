@@ -1,0 +1,3 @@
+/* What macOS shows when it asks the person on behalf of the app, in simplified Chinese.
+   The English is in the Info.plist that Scripts/build-apple.sh writes. */
+"NSMicrophoneUsageDescription" = "你在 Yonda 里打开的页面想使用麦克风。";

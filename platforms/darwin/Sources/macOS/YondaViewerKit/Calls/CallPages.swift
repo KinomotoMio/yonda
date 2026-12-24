@@ -7,12 +7,14 @@ import YondaCore
 @MainActor
 @Observable
 final class CallPages {
-    private(set) var all = [LivePage()]
+    private(set) var all: [LivePage]
     private(set) var front = 0
     private(set) var standings = [Standing.same]
     /// How large the reply over them is, with the space around it.
     @ObservationIgnored var reply: CGSize? { didSet { for page in all { page.reply = reply } } }
     @ObservationIgnored private var shown: Asked.ID?
+    @ObservationIgnored private var state: CallState?
+    @ObservationIgnored private let make: @MainActor () -> LivePage
     /// Where each was opened. After a reconnection it may be at another port here.
     @ObservationIgnored private var opened: [URL?] = [nil]
     @ObservationIgnored private var turns = 0
@@ -21,6 +23,11 @@ final class CallPages {
 
     /// Nobody looks at a page for longer than this before it turns.
     private static let patience = Duration.milliseconds(200)
+
+    init(make: @escaping @MainActor () -> LivePage = { LivePage() }) {
+        self.make = make
+        all = [make()]
+    }
 
     var page: LivePage { all[front] }
     var standing: Standing { standings[front] }
@@ -32,12 +39,15 @@ final class CallPages {
         let pages = asked.pages
         guard !pages.isEmpty, now.count == pages.count else { return }
         let isNew = shown != asked.id
+        // What the person was asked for is over, and a page may still be listening.
+        if isNew || state != asked.state { stopRecording() }
+        state = asked.state
         if isNew {
             shown = asked.id
             turns += 1
             front = 0
             if all.count > pages.count { all.removeLast(all.count - pages.count) }
-            while all.count < pages.count { all.append(LivePage()) }
+            while all.count < pages.count { all.append(make()) }
             for page in all { page.reply = reply }
             opened = pages.map { _ in nil }
             standings = pages.map { _ in .same }
@@ -55,6 +65,8 @@ final class CallPages {
         }
         if standings != now { standings = now }
     }
+
+    func stopRecording() { for page in all { page.stopRecording() } }
 
     /// Goes to a mark in all of them, so that it is in view in whichever comes to the front.
     func go(to mark: Int?, smoothly: Bool = true) {
@@ -76,6 +88,7 @@ final class CallPages {
         from.stopPointing()
         let come = { [weak self] in
             guard let self, turn == turns, front != index else { return }
+            from.stopRecording()
             front = index
             Task { await to.measure() }
         }

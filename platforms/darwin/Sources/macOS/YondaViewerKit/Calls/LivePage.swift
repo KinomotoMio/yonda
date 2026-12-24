@@ -7,11 +7,13 @@ import YondaCore
 /// The page a call is about, running, and the part of it the person points at.
 @MainActor
 @Observable
-final class LivePage: NSObject {
+class LivePage: NSObject {
     /// Whether the next click picks a part of the page instead of using it.
     private(set) var pointing = false
     private(set) var pointed: Pointed?
     private(set) var problem: String?
+    /// What is at the address is a file and no page, so there is nothing of it to see.
+    private(set) var isFile = false
     /// Whether there is more of the page than its window shows. One that has it all in view,
     /// as an application does, is laid out to the window's edges, under what floats there.
     /// One that scrolls keeps its end clear of that.
@@ -39,16 +41,27 @@ final class LivePage: NSObject {
     private(set) var uses = 0
 
     @ObservationIgnored private var system: NSKeyValueObservation?
+    @ObservationIgnored private var microphone: NSKeyValueObservation?
     @ObservationIgnored let view = PointableWebView()
     /// The places in it an agent marked.
     let marking = Marking()
+    /// The files it has given the person.
+    let downloads: PageDownloads
     /// How far to scroll it once it is here.
     @ObservationIgnored private var restored: [[String: Any]]?
     @ObservationIgnored private var isArriving = false
     @ObservationIgnored private var site: URL?
+    /// Nothing of `site` has come yet. What is in the view is what was there before.
+    @ObservationIgnored private var isAwaited = false
+    /// The person has asked for the file that is at `site`.
+    @ObservationIgnored private var isWanted = false
     @ObservationIgnored private let world = WKContentWorld.world(name: PageScript.world)
+    /// Opens what is not of this site.
+    @ObservationIgnored private let openOutside: (URL) -> Void
 
-    override init() {
+    init(downloads: PageDownloads? = nil, openOutside: @escaping (URL) -> Void = { NSWorkspace.shared.open($0) }) {
+        self.downloads = downloads ?? PageDownloads()
+        self.openOutside = openOutside
         super.init()
         let content = view.web.configuration.userContentController
         content.addUserScript(
@@ -60,6 +73,9 @@ final class LivePage: NSObject {
         // The window goes by the page, so the page has to go by the system and not the window.
         system = NSApp?.observe(\.effectiveAppearance, options: [.initial]) { [weak view] app, _ in
             MainActor.assumeIsolated { view?.web.appearance = app.effectiveAppearance }
+        }
+        microphone = view.web.observe(\.microphoneCaptureState) { [weak self] web, _ in
+            MainActor.assumeIsolated { self?.records(web.microphoneCaptureState != .none) }
         }
         view.web.used = { [weak self] in
             self?.uses += 1
@@ -87,11 +103,23 @@ final class LivePage: NSObject {
 
     func open(_ url: URL) {
         site = url
-        problem = nil
-        isArriving = true
+        (isFile, isWanted) = (false, false)
         forget()
+        load(url)
+    }
+
+    private func load(_ url: URL) {
+        problem = nil
+        (isArriving, isAwaited) = (true, true)
         // What an agent has just changed must not come from a cache.
         view.web.load(URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData))
+    }
+
+    /// Saves the file that is there in place of a page.
+    func saveFile() {
+        guard isFile, let site else { return }
+        isWanted = true
+        load(site)
     }
 
     /// Opens it, unless it is what is here already, however far the person has gone in it.
@@ -104,8 +132,11 @@ final class LivePage: NSObject {
 
     func reload() {
         forget()
-        if view.web.url == nil, let site { open(site) } else { view.web.reloadFromOrigin() }
+        if !hasPage, let site { open(site) } else { view.web.reloadFromOrigin() }
     }
+
+    /// Whether there is anything in the view, and it is what was asked for.
+    private var hasPage: Bool { view.web.url != nil && !isAwaited }
 
     /// Looks at the page as it is drawn. What it says its colour is can be anything: a page
     /// whose background is a picture or a gradient says it is white.
@@ -120,7 +151,7 @@ final class LivePage: NSObject {
         let small = WKSnapshotConfiguration()
         small.rect = part
         small.snapshotWidth = 48
-        guard view.web.url != nil, !part.isEmpty, let drawn = try? await view.web.takeSnapshot(configuration: small) else { return nil }
+        guard hasPage, !part.isEmpty, let drawn = try? await view.web.takeSnapshot(configuration: small) else { return nil }
         return drawn.light.map { $0 < 0.5 }
     }
 
@@ -129,7 +160,7 @@ final class LivePage: NSObject {
         let small = WKSnapshotConfiguration()
         small.rect = view.open
         small.snapshotWidth = 960
-        guard view.web.url != nil, problem == nil, !view.open.isEmpty else { return nil }
+        guard hasPage, problem == nil, !view.open.isEmpty else { return nil }
         return try? await view.web.takeSnapshot(configuration: small)
     }
 
@@ -257,10 +288,20 @@ final class LivePage: NSObject {
             })
     }
 
+    // MARK: The microphone
+
+    /// The person has turned away from it, and it runs on. It is not to hear them any more.
+    func stopRecording() { view.web.setMicrophoneCaptureState(.none, completionHandler: nil) }
+
+    /// A page that was allowed to once may begin again without asking.
+    func records(_ now: Bool) {
+        if now, !view.isInFront { stopRecording() }
+    }
+
     // MARK: What the person saw
 
     func seen() async -> Seen? {
-        guard let found = await ask("return yonda.seen()"), let path = found["path"] as? String else { return nil }
+        guard hasPage, let found = await ask("return yonda.seen()"), let path = found["path"] as? String else { return nil }
         let size = view.open.size
         return Seen(
             path: path, width: (found["width"] as? NSNumber)?.uint32Value ?? UInt32(size.width),
@@ -272,7 +313,7 @@ final class LivePage: NSObject {
         // Without what floats over it, and what is under that.
         let part = WKSnapshotConfiguration()
         part.rect = view.open
-        guard view.web.url != nil, let page = try? await view.web.takeSnapshot(configuration: part) else { return nil }
+        guard hasPage, let page = try? await view.web.takeSnapshot(configuration: part) else { return nil }
         let outline = view.outline
         let marked = NSImage(size: page.size, flipped: true) { area in
             page.draw(in: area, from: .zero, operation: .copy, fraction: 1, respectFlipped: true, hints: nil)
@@ -346,7 +387,7 @@ private final class MovedHandler: NSObject, WKScriptMessageHandler {
 
 extension LivePage: WKNavigationDelegate {
     func webView(_ web: WKWebView, didCommit navigation: WKNavigation!) {
-        problem = nil
+        (problem, isFile, isAwaited) = (nil, false, false)
         (isBusyBelow, isCramped, room) = (false, false, .middle)
         // What was pointed at went with the page it was on.
         view.outline = nil
@@ -369,19 +410,49 @@ extension LivePage: WKNavigationDelegate {
     }
 
     func webView(_ web: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-        if (error as? URLError)?.code != .cancelled { problem = error.localizedDescription }
+        // Nothing went wrong: what was asked for is a file. The page stays, or `isFile` says so.
+        if (error as NSError).domain == Self.webKitErrors, (error as NSError).code == Self.becameADownload {
+            isArriving = false
+        } else if (error as? URLError)?.code != .cancelled {
+            isFile = false
+            problem = error.localizedDescription
+        }
     }
+
+    /// WebKit's own names for these (WebKitErrorDomain, WebKitErrorFrameLoadInterruptedByPolicyChange)
+    /// belong to its older interface.
+    private static let (webKitErrors, becameADownload) = ("WebKitErrorDomain", 102)
 
     /// Links that lead away from the site open in the person's browser; this window is for
     /// the page the call is about.
     func webView(_ web: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
+        if action.shouldPerformDownload { return view.isInFront ? .download : .cancel }
         guard let url = action.request.url, action.targetFrame?.isMainFrame ?? true else { return .allow }
         guard ["http", "https", "mailto"].contains(url.scheme ?? "") else { return .allow }
         if url.host() == site?.host(), url.port == site?.port, action.targetFrame != nil { return .allow }
         if action.navigationType != .linkActivated, action.targetFrame != nil { return .allow }
-        NSWorkspace.shared.open(url)
+        openOutside(url)
         return .cancel
     }
+
+    /// Only a page the person has before them saves anything: one out of sight is not to fill
+    /// their Downloads folder.
+    func webView(_ web: WKWebView, decidePolicyFor response: WKNavigationResponse) async -> WKNavigationResponsePolicy {
+        let disposition = (response.response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Disposition") ?? ""
+        let isFile = disposition.trimmingCharacters(in: .whitespaces).lowercased().hasPrefix("attachment")
+        guard isFile || !response.canShowMIMEType else { return .allow }
+        // An address that an agent gave, and not something the person pressed in a page: they
+        // see that it is a file, and say whether they want it.
+        if isAwaited, response.isForMainFrame {
+            self.isFile = true
+            defer { isWanted = false }
+            return isWanted ? .download : .cancel
+        }
+        return view.isInFront ? .download : .cancel
+    }
+
+    func webView(_ web: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) { downloads.take(download) }
+    func webView(_ web: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) { downloads.take(download) }
 }
 
 /// What a page may ask a browser to show.
@@ -410,6 +481,12 @@ extension LivePage: WKUIDelegate {
         panel.allowsMultipleSelection = parameters.allowsMultipleSelection
         panel.canChooseDirectories = parameters.allowsDirectories
         return await panel.beginSheetModal(for: window) == .OK ? panel.urls : nil
+    }
+
+    func webView(
+        _ web: WKWebView, decideMediaCapturePermissionsFor origin: WKSecurityOrigin, initiatedBy frame: WKFrameInfo, type: WKMediaCaptureType
+    ) async -> WKPermissionDecision {
+        PageCapture.decision(for: type, inFront: view.isInFront)
     }
 
     private func dialog(_ message: String, buttons: [String], accessory: NSView? = nil) async -> NSApplication.ModalResponse {

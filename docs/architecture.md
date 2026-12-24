@@ -246,6 +246,22 @@ gives way in the same manner: once the person uses the page it is small, and
 page that scrolls, or has something to use all along its bottom, is told to keep
 clear of it.
 
+A page that hands over a file, by a `download` link, an `attachment` or a kind that
+cannot be shown, stays as it is, and the file is saved in the Downloads folder under
+a name of its own ([PageDownloads](../platforms/darwin/Sources/macOS/YondaViewerKit/Calls/PageDownloads.swift)).
+Only the page in front may do so. macOS's mark that a file came from elsewhere stays
+on it. A download goes on when its window is closed.
+
+An address that is itself such a file has no page to stay on. The window says so and
+offers to save it. Nothing is saved because an agent named the address.
+
+A page runs on the client, so the microphone it asks for is the one the person speaks
+into. Only the page in front may ask, WebKit and macOS put the question, and
+`LivePage.stopRecording` ends it when the person leaves the page, turns to another
+version, answers the call or closes the window, and when something is said in the page's
+place, such as that it has stopped. In a window that is minimized or hidden it goes on, as
+in a browser, and macOS shows that it does. The camera is refused.
+
 When a window channel ends, [the client](../crates/core/yonda-client/src/window.rs)
 sends the observer an optional `ConnectionFailure`. A local disconnect has
 no failure. A transport diagnosis takes precedence over an incomplete last
@@ -307,6 +323,11 @@ Ordinary builds use ad hoc signatures. The CLI relies on the system linker. For 
 three Swift products and their bundled helpers, `Scripts/build-apple.sh`
 passes `-` to `codesign` unless `YONDA_SIGN_IDENTITY` is set explicitly.
 Source builds do not look up a certificate or require a notary profile.
+
+The full app carries a [plug-in for macOS's audio service](../platforms/darwin/Drivers/YondaMicrophone/YondaMicrophone.c)
+in its resources, built for the same processors, signed like it and with a version of its
+own. It is a trial and does nothing there. `Scripts/check-microphone.sh`, a part of
+`make check-all`, loads it into a process of its own and tries it without an audio device.
 
 `Scripts/build-apple.sh` defaults to the full app. Its `--bindings-only`
 mode prepares SwiftPM for development and CI. `make release` stages all four products
@@ -566,6 +587,38 @@ of them. For another machine that is the application whose window of it they are
 picture of a whole display it is not known. A notice whose application they have been in for
 three seconds is taken back. Following one brings that application to the front here, or opens
 its window from the other machine, the one with the project in its title if there are several.
+
+## A microphone for the programs on the host
+
+A trial, of which only the first part is there. Programs on a Mac can be given another
+microphone only by a plug-in that macOS's audio service loads from
+`/Library/Audio/Plug-Ins/HAL`. Yonda has [one](../platforms/darwin/Drivers/YondaMicrophone/YondaMicrophone.c)
+with two devices: `Yonda`, the microphone, and one that is not listed, into which the app is to
+play what somebody says at the client. Nothing plays into it yet, so it is silent. Whether
+macOS loads it with an ad hoc signature has not been tried.
+
+The full app carries the plug-in and does nothing with it. A person installs it on the host:
+
+```bash
+sudo /Applications/Yonda.app/Contents/Helpers/yonda microphone install
+sudo /Applications/Yonda.app/Contents/Helpers/yonda microphone remove
+```
+
+| What | Where | Taken away by |
+|---|---|---|
+| The plug-in, `YondaMicrophone.driver`, owned by root | `/Library/Audio/Plug-Ins/HAL` | `yonda microphone remove`, or by hand, and then a restart of the Mac |
+
+Nothing else is installed, and [the command](../crates/adapters/yonda-unix/src/microphone.rs)
+writes nowhere else, also not under `~/.yonda`. It copies the plug-in to that folder under
+another name, gives it to root, checks the signature and the identifier of that copy, and
+renames it into place. It then ends `coreaudiod`, which macOS starts again, so all sound stops
+for a moment. If the microphone does not appear within ten seconds, the plug-in is removed, a
+version that macOS showed before is put back, and the audio service restarted once more. A
+plug-in marked as downloaded is refused. Uninstalling Yonda leaves the plug-in, so remove it
+first. Where the same version is installed and shown, `install` changes nothing.
+`yonda microphone status` says what is there, and needs no administrator.
+
+No program is switched to this microphone, and the default one stays as it is.
 
 ## Settings
 

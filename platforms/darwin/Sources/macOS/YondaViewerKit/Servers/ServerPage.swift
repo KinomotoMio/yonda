@@ -21,6 +21,7 @@ struct ServerPage: View {
                 .help("Back to all that is running")
         } actions: {
         }
+            .onDisappear(perform: page.stopRecording)
             .task(id: server?.address) {
                 guard let address = server?.address else { return page.left() }
                 page.show(address)
@@ -51,10 +52,13 @@ struct ServerPage: View {
 @Observable
 final class ServerPages {
     @ObservationIgnored private var pages: [UInt16: LivePage] = [:]
+    @ObservationIgnored private let make: @MainActor () -> LivePage
+
+    init(make: @escaping @MainActor () -> LivePage = { LivePage() }) { self.make = make }
 
     func page(at port: UInt16) -> LivePage {
         if let page = pages[port] { return page }
-        let page = LivePage()
+        let page = make()
         pages[port] = page
         return page
     }

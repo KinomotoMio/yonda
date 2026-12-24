@@ -9,6 +9,7 @@ use yonda_protocol::doctor::{AppCondition, By, Finding, Notices, Sharing, State}
 
 use super::facts::{Facts, Mac, OnPath, Open, Place, Saving};
 use super::hooks::Hooked;
+use crate::microphone::Status;
 
 const OPEN_AGAIN: &str = "Quit Yonda and open it again.";
 const MOVE: &str = "Quit Yonda, move Yonda.app itself to ~/Applications, and open it there.";
@@ -27,6 +28,7 @@ pub fn findings(facts: &Facts) -> Vec<Finding> {
         if !facts.is_over_ssh {
             all.push(over_ssh(mac.over_ssh.as_deref()));
         }
+        all.extend(microphone(&mac.microphone));
     }
     all
 }
@@ -404,6 +406,22 @@ fn permission(check: &str, is_allowed: Option<bool>, yes: &str, no: &str, list: 
     }
 }
 
+/// A trial that most do without, so that it is spoken of only where it is.
+fn microphone(status: &Status) -> Option<Finding> {
+    let Status::Installed { version, is_seen } = status else {
+        return None;
+    };
+    Some(if *is_seen {
+        let says = format!("The Yonda microphone {version} is installed, and macOS offers it to programs.");
+        Finding::new("microphone", State::Ok, "installed", says)
+    } else {
+        let says = format!(
+            "The Yonda microphone {version} is installed, but macOS does not show it here. Restarting the Mac may help."
+        );
+        Finding::new("microphone", State::Note, "not_shown", says)
+    })
+}
+
 /// Only trying it from the other Mac proves the way in.
 fn over_ssh(place: Option<&Path>) -> Finding {
     let (fact, found) = match place {
@@ -458,6 +476,23 @@ mod tests {
             needs_place: Some(true),
             has_socket: true,
             over_ssh: None,
+            microphone: Status::NotInstalled,
+        }
+    }
+
+    #[test]
+    fn the_microphone_is_spoken_of_only_where_it_is_installed() {
+        let mut facts = facts(mac(says(|_| {})));
+        assert!(findings(&facts).iter().all(|finding| finding.check != "microphone"));
+        for (is_seen, expected) in [
+            (true, is("installed", State::Ok, None)),
+            (false, is("not_shown", State::Note, None)),
+        ] {
+            facts.mac.as_mut().unwrap().microphone = Status::Installed {
+                version: "1.0".to_string(),
+                is_seen,
+            };
+            assert_eq!(of(&facts, "microphone"), expected);
         }
     }
 

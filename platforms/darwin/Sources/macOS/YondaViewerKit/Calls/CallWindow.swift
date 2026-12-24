@@ -130,6 +130,7 @@ struct CallView: View {
     /// Closed is not answered. Only what an agent just wanted to be known is known now.
     private func close() {
         attend(false)
+        pages.stopRecording()
         if let asked, asked.onlyTells, asked.state == .waiting, calls.begun[asked.id]?.words.isEmpty ?? true {
             let calls = calls
             Task { try? await calls.answer(asked, with: Saying.noted.answer, picture: nil) }

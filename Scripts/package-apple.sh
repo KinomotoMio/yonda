@@ -34,6 +34,7 @@ for name in Yonda YondaViewer; do
   test "$(plutil -extract CFBundleShortVersionString raw "$plist")" = "$version"
 done
 for bin in Yonda.app/Contents/MacOS/Yonda YondaViewer.app/Contents/MacOS/YondaViewer \
+           Yonda.app/Contents/Resources/YondaMicrophone.driver/Contents/MacOS/YondaMicrophone \
            YondaHost/YondaHost yonda; do
   test -x "$check/$bin"
   if LC_ALL=C grep -aFq -- "$HOME/" "$check/$bin"; then

@@ -241,6 +241,7 @@ platforms/darwin/
   Sources/
     Shared/      YondaCore (generated), YondaSupport, YondaVideo and YondaAudio
     macOS/       app entry points, hosting and viewing
+  Drivers/       a plug-in for macOS's audio service, in C. A trial
   Tests/
 ```
 
@@ -303,6 +304,8 @@ each finding has a `check`, a `state` and a `fact` that stay the same from
 version to version, and the exit status is 0 when nothing is wrong, 1 when
 something is, 2 for wrong usage and 3 when something could not be checked.
 Window sharing that is switched off is not a fault: pages and calls do without.
+The [microphone on trial](architecture.md#a-microphone-for-the-programs-on-the-host)
+is mentioned only where it is installed.
 
 `yonda doctor <host>` runs the same command on the other machine over an SSH
 connection of its own that may ask nothing, as the app's may not. It tells a

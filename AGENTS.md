@@ -21,6 +21,7 @@ platforms/darwin/   Swift package. Only macOS applications are built.
   Sources/Shared/   YondaCore (generated bindings), YondaVideo and YondaAudio (codecs), YondaSupport
   Sources/macOS/    YondaHostKit (capture and input), YondaHostUI (sharing controls),
                     YondaViewerKit (viewer UI and playback) and three entry points
+  Drivers/          YondaMicrophone, a plug-in for macOS's audio service. A trial.
 docs/               vision.md (product goals), architecture.md (implementation),
                     platforms.md (products and proposals), streaming.md (measurements)
 ```

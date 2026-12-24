@@ -91,6 +91,18 @@ copy_swift() {
   fi
 }
 
+# The microphone for other programs, which `yonda microphone install` takes from the app.
+# Only the audio service loads it, so nothing here links to it.
+driver() {
+  local source="$PACKAGE/Drivers/YondaMicrophone" out="$1/YondaMicrophone.driver" arch archs=()
+  for arch in $(lipo -archs "$PRODUCTS/Yonda"); do archs+=(-arch "$arch"); done
+  mkdir -p "$out/Contents/MacOS"
+  cp "$source/Info.plist" "$out/Contents/"
+  xcrun clang "${archs[@]}" -std=c17 -O2 -Wall -Wextra -Werror -Wno-unused-parameter -fvisibility=hidden \
+    -bundle -framework CoreFoundation -o "$out/Contents/MacOS/YondaMicrophone" "$source/YondaMicrophone.c"
+  sign "$out"
+}
+
 bundle() {
   local name="$1" suffix="$2" app="$stage/$1.app"
   mkdir -p "$app/Contents/MacOS"
@@ -118,16 +130,25 @@ bundle() {
   <key>LSMinimumSystemVersion</key><string>26.0</string>
   <key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
   <key>NSHighResolutionCapable</key><true/>
+  <key>NSMicrophoneUsageDescription</key><string>A page you opened in Yonda wants to use the microphone.</string>
 </dict>
 </plist>
 PLIST
   # Drawn in Icon Composer's format, from which the system makes every size and appearance.
   mkdir -p "$app/Contents/Resources"
-  xcrun actool "$PACKAGE/Icon/Yonda.icon" --compile "$app/Contents/Resources" --app-icon Yonda \
+  # A process that stays between builds does the work, in the directory it was first called
+  # from. While another checkout builds that is the other one, so the paths are whole.
+  xcrun actool "$PWD/$PACKAGE/Icon/Yonda.icon" --compile "$PWD/$app/Contents/Resources" --app-icon Yonda \
     --platform macosx --minimum-deployment-target "$MACOSX_DEPLOYMENT_TARGET" \
-    --output-partial-info-plist "$stage/icon.plist" --errors --output-format human-readable-text >/dev/null
+    --output-partial-info-plist "$PWD/$stage/icon.plist" --errors --output-format human-readable-text >/dev/null
   cp -R "$PACKAGE"/Localization/*.lproj "$app/Contents/Resources/"
-  sign "$app"
+  if [ "$name" = Yonda ]; then driver "$app/Contents/Resources"; fi
+  # Without its reason macOS ends an app that asks for the microphone, so a build that lost
+  # it fails here.
+  plutil -extract NSMicrophoneUsageDescription raw "$app/Contents/Info.plist" >/dev/null
+  plutil -extract NSMicrophoneUsageDescription raw "$app/Contents/Resources/zh-Hans.lproj/InfoPlist.strings" >/dev/null
+  # The hardened runtime, which only a notarized build has, wants to be told of it as well.
+  sign "$app" --entitlements "$PACKAGE/App.entitlements"
 }
 
 case "$mode" in

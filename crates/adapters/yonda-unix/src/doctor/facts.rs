@@ -13,7 +13,8 @@ use yonda_protocol::doctor::{AppCondition, Notices, Sharing};
 
 use super::hooks::{self, Hooked};
 use crate::limited::{self, Ran};
-use crate::{condition, system, system_ssh};
+
+use crate::{condition, microphone, system, system_ssh};
 
 /// Where to look: what this process was given.
 pub struct Around {
@@ -26,6 +27,9 @@ pub struct Around {
     pub codex: PathBuf,
     /// The Applications folder of all users.
     pub applications: PathBuf,
+    /// Where macOS loads microphones from that other programs bring, and whether it offers ours.
+    pub microphones: PathBuf,
+    pub offers_microphone: fn() -> bool,
     /// The app this command came in.
     pub enclosing: Option<PathBuf>,
     pub is_over_ssh: bool,
@@ -43,6 +47,8 @@ impl Around {
             claude: or("CLAUDE_CONFIG_DIR", ".claude"),
             codex: or("CODEX_HOME", ".codex"),
             applications: "/Applications".into(),
+            microphones: microphone::FOLDER.into(),
+            offers_microphone: microphone::is_offered,
             enclosing: crate::app::enclosing_app(),
             is_over_ssh: system::is_over_ssh(),
             home,
@@ -114,6 +120,7 @@ pub struct Mac {
     pub has_socket: bool,
     /// The first of the places besides the PATH where a session over SSH finds the command.
     pub over_ssh: Option<PathBuf>,
+    pub microphone: microphone::Status,
 }
 
 pub enum Open {
@@ -256,6 +263,7 @@ fn mac(around: &Around, said: Option<Vec<AppCondition>>, state: &Path) -> Mac {
                 None => PathBuf::from(place),
             })
             .find(|place| is_program(place)),
+        microphone: microphone::status_in(&around.microphones, around.offers_microphone),
     }
 }
 
@@ -439,6 +447,8 @@ pub(super) mod tests {
                 claude: home.join(".claude"),
                 codex: home.join(".codex"),
                 applications: self.path("Applications"),
+                microphones: self.path("HAL"),
+                offers_microphone: || false,
                 enclosing: None,
                 is_over_ssh: false,
                 home,

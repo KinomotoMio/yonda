@@ -92,8 +92,8 @@ final class Stills {
 
 /// Loads one page and takes its picture.
 @MainActor
-private final class Photographer: NSObject, WKNavigationDelegate {
-    private let web: WKWebView
+final class Photographer: NSObject, WKNavigationDelegate, WKUIDelegate {
+    let web: WKWebView
     private var ended: CheckedContinuation<Bool, Never>?
     private var isAPage = true
 
@@ -104,6 +104,7 @@ private final class Photographer: NSObject, WKNavigationDelegate {
         web = WKWebView(frame: CGRect(origin: .zero, size: Stills.size), configuration: configuration)
         super.init()
         web.navigationDelegate = self
+        web.uiDelegate = self
         web.appearance = NSApp?.effectiveAppearance
     }
 
@@ -159,6 +160,11 @@ private final class Photographer: NSObject, WKNavigationDelegate {
         isAPage = response.response.mimeType == "text/html" && status < 400
         return isAPage ? .allow : .cancel
     }
+
+    /// Nobody opened this page, so nobody is asked for anything on its behalf.
+    func webView(
+        _ web: WKWebView, decideMediaCapturePermissionsFor origin: WKSecurityOrigin, initiatedBy frame: WKFrameInfo, type: WKMediaCaptureType
+    ) async -> WKPermissionDecision { .deny }
 
     func webView(_ web: WKWebView, didFinish navigation: WKNavigation!) { end(true) }
     func webView(_ web: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) { end(false) }
