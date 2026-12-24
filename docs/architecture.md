@@ -274,6 +274,17 @@ port, or the same port of another Mac, is another page with another picture, and
 the same folder is not. A page goes once its server has left the list, unless a window shows it,
 and all those of a Mac go when it is left. An interruption of the connection drops nothing.
 
+While the host cannot be reached, what was known of it stands and is marked as out of date
+([Outage](../platforms/darwin/Sources/macOS/YondaViewerKit/Servers/Outage.swift)): the servers until
+it says again what is running, the windows until they are listed again. Neither can be stopped,
+closed or quit meanwhile, and only a page that is here already can be opened. After a second and a
+half, so that a blink of the network shows nothing, the cards are dimmed and one line says that the
+host cannot be reached and is tried again; after half an hour, since when. A page stays as it was
+left, in its window and in that of a call, and goes on when the host is back at the same address. At
+another address here it is loaded again. The windows' connection may end before the servers hear
+of the outage, so their list and the picture are kept for the same second and a half, and then only
+if the servers' connection is being made again.
+
 A page can have a window of its own (`PageWindow`), and is in one window at a time: the main one
 goes home before the same web view is put into the new one, with what was written in it. What the
 person is asked, and what came of it, is in the window they used last. The window says when its
@@ -291,12 +302,14 @@ the session: the list, the clipboard, whether sound is wanted, and closing and q
 over the first connection whichever window they are asked in. The picture, its size, whether it
 rests, files on their way and what is held down belong to each.
 
-A window whose connection is lost keeps its last picture, dimmed. Once the host is there and has
-listed its windows, they are connected again one after the other, the one used last at the end,
-since each comes to the front there. `same_window` finds each by its number and application, or a
-display by its name. If it is not there, that is said, and nothing like it is opened. A window
-that is closed there from here closes here too, and one that closes by itself says so. If the
-host takes no further session, only the window that asked for it says that.
+A window whose connection is lost, the main one or one of its own, keeps its last picture,
+dimmed, and takes nothing for the host; the main window's connection is made again after the
+servers'. Once the host is there and has listed its windows, they are connected again one after
+the other, the one used last at the end, since each comes to the front there. `same_window`
+finds each by its number and application, or a display by its name. If it is not there, that is
+said, and nothing like it is opened. A window that is closed there from here closes here too,
+and one that closes by itself says so. If the host takes no further session, only the window
+that asked for it says that.
 
 A page that hands over a file, by a `download` link, an `attachment` or a kind that
 cannot be shown, stays as it is, and the file is saved in the Downloads folder under
