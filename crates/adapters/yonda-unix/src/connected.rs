@@ -71,6 +71,7 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
+    use crate::inherited::keep_from_programs;
 
     fn becomes(state: &Path, is_connected: bool) -> bool {
         (0..500).any(|_| {
@@ -83,7 +84,11 @@ mod tests {
     fn a_client_that_gave_signs_is_gone_with_its_connection_and_an_old_one_stays() {
         let state = std::env::temp_dir().join(format!("yonda-connected-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&state);
-        let (mut client, here) = UnixStream::pair().unwrap();
+        // Other tests start programs, and list ports, at the same time.
+        let (mut client, here) = {
+            let (client, here) = UnixStream::pair().unwrap();
+            (keep_from_programs(client), keep_from_programs(here))
+        };
         follow(here, Mark::new(under(&state)));
         assert!(is_any(&under(&state)), "at once");
         client.write_all(yonda_protocol::SIGN_OF_LIFE).unwrap();

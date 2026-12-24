@@ -18,6 +18,7 @@ use yonda_host::HostSettings;
 use yonda_host::share::{Offers, Serving, WindowProvider, serve};
 use yonda_host::trace;
 
+use crate::inherited::keep_from_programs;
 use crate::marks::{Mark, is_any};
 use crate::system;
 
@@ -91,7 +92,7 @@ impl AttachServer {
             // Left behind by a host that did not exit cleanly.
             std::fs::remove_file(path)?;
         }
-        let listener = UnixListener::bind(path)?;
+        let listener = keep_from_programs(UnixListener::bind(path)?);
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
         let shared = Shared {
             path: path.to_path_buf(),
@@ -137,13 +138,16 @@ impl AttachServer {
     /// Serves clients until stopped. Only the stopper owns cleanup of the path.
     pub fn run(self) {
         for (number, stream) in self.listener.incoming().enumerate() {
+            // The app starts `ssh` while it serves, and nobody is to be cut off by that.
+            let stream = stream.map(keep_from_programs);
             // Check and register under the same lock used to disconnect clients.
             let mut clients = self.shared.clients.lock().unwrap();
             if self.shared.stopping.load(Ordering::SeqCst) {
                 break;
             }
             let Ok(stream) = stream else { continue };
-            let (Ok(reader), Ok(tracked)) = (stream.try_clone(), stream.try_clone()) else {
+            let another = || stream.try_clone().map(keep_from_programs);
+            let (Ok(reader), Ok(tracked)) = (another(), another()) else {
                 continue;
             };
             let number = number as u64;
@@ -260,6 +264,37 @@ mod tests {
         std::fs::remove_dir_all(directory).unwrap();
     }
 
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn programs_started_here_are_given_neither_the_socket_nor_a_client() {
+        use std::mem::ManuallyDrop;
+        use std::os::fd::FromRawFd;
+
+        let directory = std::env::temp_dir().join(format!("yonda-kept-{}", std::process::id()));
+        let path = directory.join("host.sock");
+        let server = AttachServer::bind(&path, Arc::new(Recording::default()), &HostSettings::default()).unwrap();
+        let stopper = server.stopper();
+        let running = std::thread::spawn(move || server.run());
+        let mut client = UnixStream::connect(&path).unwrap();
+        assert!(matches!(read_frame(&mut client), Ok(Some(_))), "served");
+
+        let is_of_the_server = |fd: &i32| {
+            // SAFETY: only asks for its address, which fails for what is no such socket, and
+            // never closes it.
+            let socket = ManuallyDrop::new(unsafe { UnixStream::from_raw_fd(*fd) });
+            let at = socket.local_addr();
+            at.is_ok_and(|at| at.as_pathname() == Some(&path))
+        };
+        // SAFETY: only asks.
+        let flags = |fd| unsafe { libc::fcntl(fd, libc::F_GETFD) };
+        let flags: Vec<_> = (3..1024).filter(is_of_the_server).map(flags).collect();
+        stopper.stop();
+        running.join().unwrap();
+        let _ = std::fs::remove_dir_all(&directory);
+        // Its own, and for the client one to read, one to write and one to end it by.
+        assert_eq!(flags, [libc::FD_CLOEXEC | crate::inherited::FD_CLOFORK; 4]);
+    }
+
     #[test]
     fn stopping_the_server_disconnects_clients_and_frees_the_socket() {
         let directory = std::env::temp_dir().join(format!("yonda-test-{}", std::process::id()));
@@ -273,7 +308,8 @@ mod tests {
         // A second host cannot take over a socket that is in use.
         assert!(AttachServer::bind(&path, provider.clone(), &HostSettings::default()).is_err());
 
-        let mut stream = UnixStream::connect(&path).unwrap();
+        // Other tests start programs, and list ports, at the same time.
+        let mut stream = keep_from_programs(UnixStream::connect(&path).unwrap());
         stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
         assert!(
             matches!(read_frame(&mut stream), Ok(Some((FRAME_CONTROL, _)))),
