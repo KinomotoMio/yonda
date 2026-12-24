@@ -207,6 +207,17 @@ private final class HoldingServer: Sendable {
         #expect(deeds.said == nil)
     }
 
+    @Test func aReasonThatIsNotKnownHereIsLeftOut() async throws {
+        #expect(Deeds.reason("The host is locked.") == "That Mac is locked.")
+        let window = Self.window(4)
+        let (session, _, listener) = try await connected([window])
+        session.managing.close(window)
+        listener.acted(window: 4, what: "close", came: .stays, message: "Something new.")
+        await flush(listener)
+        #expect(session.managing.said?.words == "“a” is still open.")
+        session.disconnect()
+    }
+
     @Test func aLongTitleIsShortenedInASentence() {
         let long = WindowInfo(id: 1, title: String(repeating: "a", count: 60) + "end", app: "Editor", width: 1, height: 1, kind: .window)
         #expect(Deeds.Question.close(long, agents: []).title(on: "").count < 70)
@@ -338,7 +349,7 @@ private final class HoldingServer: Sendable {
         #expect(deeds.act(on: two) == .quit && deeds.act(on: other) == nil)
         listener.acted(window: 4, what: "quit", came: .stays, message: "The application has no Quit in its menu.")
         await flush(listener)
-        #expect(deeds.said?.words == "Editor is still running. The application has no Quit in its menu.")
+        #expect(deeds.said?.words == "Editor is still running. It has no Quit in its menu.")
         #expect(deeds.act(on: two) == nil)
         session.disconnect()
         #expect(deeds.said == nil || deeds.said?.offer == nil)

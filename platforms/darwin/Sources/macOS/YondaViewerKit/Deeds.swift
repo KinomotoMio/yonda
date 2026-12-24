@@ -328,11 +328,25 @@ final class Deeds {
         case .unknown: say(one.unknown, window: window)
         case .stays, .elsewhere:
             let words = one.act == .close ? String(localized: "“\(one.window.shortTitle)” is still open.") : String(localized: "\(app) is still running.")
-            say([words, came == .stays ? message : nil].compactMap(\.self).joined(separator: " "), window: window)
+            say([words, message.flatMap(Self.reason)].compactMap(\.self).joined(separator: " "), window: window)
             // The other Mac has waited for a few seconds only, and some take longer.
             after(lag) { $0.list() }
         }
         return false
+    }
+
+    /// What the other Mac gives as the reason, in the language of the person. One that is not
+    /// known here is left out: that nothing came of it is said all the same.
+    static func reason(_ message: String) -> String? {
+        switch message {
+        case "The host is locked.": String(localized: "That Mac is locked.")
+        case "Two windows look the same.": String(localized: "Another window looks just like it.")
+        case "The application does not answer.": String(localized: "The application does not answer.")
+        case "The window has no close button.": String(localized: "It has no close button.")
+        case "The application does not show its menu.": String(localized: "Its menu cannot be reached.")
+        case "The application has no Quit in its menu.": String(localized: "It has no Quit in its menu.")
+        default: nil
+        }
     }
 
     /// Which windows there are now.

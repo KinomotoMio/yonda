@@ -1,12 +1,19 @@
 import Foundation
 import Testing
 import YondaCore
-import YondaHostKit
+@testable import YondaHostKit
 @testable import Yonda
 @testable import YondaViewerKit
 
 @MainActor
 struct ConditionTests {
+    /// The two halves may use no code of each other, and this has both.
+    @Test func whatTheHostGivesAsAReasonIsKnownToTheViewer() {
+        for obstacle in WindowDeeds.Obstacle.allCases {
+            #expect(Deeds.reason(obstacle.rawValue) != nil, "\(obstacle)")
+        }
+    }
+
     /// What the file says once `key` is `value`, or whatever it says in the end.
     private func said(in state: URL, until key: String, is value: String?) async throws -> [String: Any]? {
         let file = state.appending(path: "running/\(ProcessInfo.processInfo.processIdentifier).json")

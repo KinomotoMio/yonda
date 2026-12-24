@@ -271,6 +271,12 @@
 "Its windows close, and what runs in them ends." = "它的窗口会关闭，里面运行的程序也会结束。";
 "%@ asks something first." = "%@ 需要你先回答一个问题。";
 "“%@” is still open." = "“%@”还开着。";
+"That Mac is locked." = "那台 Mac 已锁定。";
+"Another window looks just like it." = "有另一个窗口和它一模一样。";
+"The application does not answer." = "这个应用没有响应。";
+"It has no close button." = "它没有关闭按钮。";
+"Its menu cannot be reached." = "够不到它的菜单。";
+"It has no Quit in its menu." = "它的菜单里没有“退出”。";
 "%@ is still running." = "%@ 还在运行。";
 "Whether “%@” closed is not known yet. The list will show it." = "还不知道“%@”关了没有，稍后看列表。";
 "Whether %@ quit is not known yet. The list will show it." = "还不知道 %@ 退出了没有，稍后看列表。";

@@ -47,6 +47,18 @@ enum WindowDeeds {
         return mayQuit ? [.close, .quit] : [.close]
     }
 
+    /// Why nothing could be pressed. A viewer knows these sentences and says them in the
+    /// language of the person, so one that is changed there is changed here too.
+    enum Obstacle: String, CaseIterable {
+        case looksTheSame = "Two windows look the same."
+        case noAnswer = "The application does not answer."
+        case noCloseButton = "The window has no close button."
+        case noMenu = "The application does not show its menu."
+        case noQuit = "The application has no Quit in its menu."
+
+        var error: YondaError { .Failed(message: rawValue) }
+    }
+
     // MARK: What came of it
 
     /// How things stand after the button or the menu item was pressed.
@@ -98,11 +110,11 @@ enum WindowDeeds {
         switch AccessibilityWindows.find(window: window, of: process) {
         case .window(let found): element = found
         case .notReachable: return AccessibilityWindows.entry(window) == nil ? .gone : .elsewhere
-        case .unsure: throw YondaError.Failed(message: "Two windows look the same.")
-        case .notAnswering: throw YondaError.Failed(message: "The application does not answer.")
+        case .unsure: throw Obstacle.looksTheSame.error
+        case .notAnswering: throw Obstacle.noAnswer.error
         }
         guard let button = AccessibilityWindows.value(element, kAXCloseButtonAttribute) else {
-            throw YondaError.Failed(message: "The window has no close button.")
+            throw Obstacle.noCloseButton.error
         }
         return press(button as! AXUIElement, within: .seconds(2), of: process, window: element, came: closing)
     }
@@ -112,7 +124,7 @@ enum WindowDeeds {
     static func quit(_ process: pid_t) throws -> ActCame {
         let application = AccessibilityWindows.application(process)
         guard let bar = AccessibilityWindows.value(application, kAXMenuBarAttribute) else {
-            throw YondaError.Failed(message: "The application does not show its menu.")
+            throw Obstacle.noMenu.error
         }
         var items: [AXUIElement] = []
         let quits = quitItem(in: children(bar as! AXUIElement)) { menu in
@@ -123,7 +135,7 @@ enum WindowDeeds {
                     modifiers: AccessibilityWindows.value($0, kAXMenuItemCmdModifiersAttribute) as? Int)
             }
         }
-        guard let quits else { throw YondaError.Failed(message: "The application has no Quit in its menu.") }
+        guard let quits else { throw Obstacle.noQuit.error }
         return press(items[quits], within: .seconds(5), of: process, window: nil, came: quitting)
     }
 
