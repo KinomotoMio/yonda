@@ -163,10 +163,24 @@ forwarding have separate controls.
   the connection. A bitrate you choose is held, and can cause stalls on a slower
   link.
 - Each viewer shows one window or display at a time. Resizing a window on the host
-  keeps the original stream dimensions. Audio and pointer shape are unavailable.
+  keeps the original stream dimensions. Pointer shape is unavailable.
+- When the host has locked its screen, Yonda says so. Its windows can be used again once
+  it is unlocked. Its pages work either way.
+- You hear what plays there. A window brings the sound of its whole application, a
+  display that of its Mac, notifications included. Switch it off with the speaker in the
+  toolbar, and nothing is sent; Yonda remembers that. The host's own speakers stay as they
+  are, so with both Macs in one room you hear everything twice. A browser or the iOS
+  Simulator may play through a helper process that a single window leaves out: open the
+  display instead. Changing the picture's size or settings interrupts the sound briefly.
+  Without a speaker in the toolbar, the host runs a version of Yonda that sends no sound.
 - Copy in the host's window and paste here, or the other way round, text or a picture.
   What you copied here is sent only when you paste into the host's window. Switch this
   off in **Settings → Viewing**.
+- Drop files on the host's window, or copy them in Finder and paste them there: they are
+  copied to the host and pasted where its cursor is, not where you let go of them. If you go
+  on typing meanwhile, press **Command-V** when Yonda says that they are there. This takes
+  up to 100 files and 200 MB at a time, no folders. They stay in `~/.yonda/drops` on the host until
+  you delete them. A host with version 0.2.0 or older pastes their paths.
 - The start page lets some of the desktop through. If that makes it hard to read over a
   dark one, turn off **Translucent background** in **Settings → Viewing**.
 

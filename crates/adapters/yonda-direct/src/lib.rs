@@ -3,7 +3,7 @@
 //! Everything else Yonda does rides inside the SSH connection, and that stays how a host is
 //! reached and how it is known to be the right one. But a byte stream delivers in order, so
 //! one lost packet holds up everything behind it, and for video that is a picture that
-//! freezes and then plays out late. Here nothing waits for anything else: video goes in
+//! freezes and then plays out late. Here nothing waits for anything else: video and sound go in
 //! datagrams, which are not sent again when lost, and what the client says goes on a stream
 //! of its own.
 //!
@@ -32,6 +32,7 @@ use yonda_client::window::{Connector, Shortcut};
 use yonda_host::share::{self, NotSent, PathState, Sent};
 use yonda_protocol::attach::{ClientMessage, MAX_FRAME_LENGTH, VideoFrame};
 use yonda_protocol::datagram::{self, Arrival, Assembler};
+use yonda_protocol::sound::SoundPacket;
 use yonda_protocol::strategy::{Choice, Layer, Parameter, Strategy, chosen};
 
 /// The name in the host's certificate. Nothing is looked up by it: it only has to match.
@@ -411,6 +412,21 @@ impl share::Link for Link {
         Ok(Sent { pieces, spares })
     }
 
+    fn send_sound(&self, stream: u8, packets: &[SoundPacket]) -> Result<usize, NotSent> {
+        if self.connection.close_reason().is_some() {
+            return Err(NotSent::Gone);
+        }
+        let most = self.connection.max_datagram_size().ok_or(NotSent::Gone)?;
+        let Some(datagram) = datagram::split_sound(stream, packets, most) else {
+            return Ok(0);
+        };
+        let bytes = datagram.len();
+        self.connection
+            .send_datagram(datagram.into())
+            .map_err(|_| NotSent::Gone)?;
+        Ok(bytes)
+    }
+
     fn pad(&self, stream: u8, cluster: u32, index: u16, bytes: usize) -> Result<usize, NotSent> {
         if self.connection.close_reason().is_some() {
             return Err(NotSent::Gone);
@@ -684,6 +700,51 @@ mod tests {
         );
         let most = link.pad(9, 7, 4, 100_000).unwrap();
         assert!((1000..2000).contains(&most), "{most}");
+    }
+
+    #[test]
+    fn sound_goes_between_pictures_and_costs_none_of_them() {
+        let listener = Listener::bind(None, quiet()).unwrap();
+        let (token, links) = listener.offer().unwrap();
+        let (arrivals, arrived) = channel();
+        let _direct = Direct::connect(
+            local(&listener),
+            listener.certificate(),
+            &token,
+            move |arrival| arrivals.send(arrival).unwrap(),
+            || {},
+        )
+        .unwrap();
+        let link = links.recv_timeout(SOON).expect("the host's end of the connection");
+        let packet = |number: u32, size: usize| SoundPacket {
+            number,
+            timestamp_us: u64::from(number) * 20_000,
+            data: vec![number as u8; size],
+        };
+        let mut sent = Vec::new();
+        for number in 0..20u32 {
+            let picture = frame(number == 0, u64::from(number), 9_000);
+            link.send(9, &picture, usize::MAX, &|_| 0).unwrap();
+            let packets = [packet(number + 6, 240), packet(number + 7, 240)];
+            assert_eq!(link.send_sound(9, &packets), Ok(datagram::HEADER + 2 * 242));
+            sent.push(Arrival::Frame {
+                stream: 9,
+                frame: picture,
+            });
+            sent.push(Arrival::Sound {
+                stream: 9,
+                packets: packets.to_vec(),
+            });
+        }
+        // The order in which datagrams arrive is not promised, only that none is missed here.
+        for _ in 0..sent.len() {
+            let arrival = arrived.recv_timeout(SOON).unwrap();
+            let at = sent.iter().position(|sent| *sent == arrival);
+            sent.remove(at.unwrap_or_else(|| panic!("not sent: {arrival:?}")));
+        }
+        assert_eq!(link.send_sound(9, &[packet(1, 100_000)]), Ok(0));
+        link.close();
+        assert_eq!(link.send_sound(9, &[packet(1, 1)]), Err(NotSent::Gone));
     }
 
     #[test]

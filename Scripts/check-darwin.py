@@ -15,7 +15,8 @@ HOST = "YondaHostKit"
 HOST_UI = "YondaHostUI"
 VIEWER = "YondaViewerKit"
 KITS = {HOST, VIEWER}
-SHARED = {"YondaCore", "YondaSupport", "YondaVideo"}
+CODECS = {"YondaVideo", "YondaAudio"}
+SHARED = {"YondaCore", "YondaSupport"} | CODECS
 ROLES = KITS | {HOST_UI}
 PRODUCTS = {"Yonda": ROLES, "YondaHost": {HOST}, "YondaViewer": {VIEWER}}
 
@@ -76,7 +77,7 @@ def violations(graph, kinds, products):
             allowed = {HOST, HOST_UI} if name == HOST_UI else {name}
             for other in sorted((ROLES - allowed) & paths.keys()):
                 yield f"{paths[other]}: compose roles in the app. Keep the kits and shared code independent."
-            if name == "YondaVideo":
+            if name in CODECS:
                 for dependency in sorted({"YondaCore", "YondaSupport", "yonda_coreFFI"} & paths.keys()):
                     yield f"{paths[dependency]}: keep codecs independent of bindings and app utilities."
 
@@ -182,7 +183,8 @@ class BoundaryExamples(unittest.TestCase):
     def test_rejects_cross_role_and_reverse_dependencies(self):
         for source, forbidden in [
             (HOST, VIEWER), (VIEWER, HOST), ("YondaSupport", HOST), ("YondaCore", VIEWER),
-            ("YondaVideo", "YondaCore"), ("YondaVideo", VIEWER), (HOST, "Full"), (VIEWER, "Tests"),
+            ("YondaVideo", "YondaCore"), ("YondaVideo", VIEWER),
+            ("YondaAudio", "YondaSupport"), ("YondaAudio", HOST), (HOST, "Full"), (VIEWER, "Tests"),
         ]:
             with self.subTest(source=source, forbidden=forbidden):
                 self.graph[source].add(forbidden)

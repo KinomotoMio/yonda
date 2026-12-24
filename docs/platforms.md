@@ -36,7 +36,7 @@ local host process. The CLI can run on either side without a viewer.
 | Use a native window | Full app or Viewer | Full app with sharing enabled or running `YondaHost`, plus the SSH helper |
 | Check frame delivery | `yonda window` counts frames without decoding them | Same window service and helper |
 | Try a dev server from the client, in the app or a local browser | The app or Viewer while connected, or `yonda up` | SSH runs `yonda host watch` for port discovery. Window sharing can stay off. |
-| Send a file | `yonda drop` | SSH and a shell suffice |
+| Send a file | A drop or paste into a window in the full app or Viewer, or `yonda drop` | For `yonda drop`, SSH and a shell suffice. To paste it in a window, that window has to be shared. |
 
 For windows, SSH runs `yonda host attach` to reach the host service through
 a local socket. This helper runs on the **host**. It has no dependency on a
@@ -63,12 +63,13 @@ the same window provider and Rust server. The app manages them through
 | Call a person and take the answer | CLI and full app, on one machine | CLI builds, unverified | Missing | Missing |
 | Capture and control | ScreenCaptureKit and Accessibility | Missing | Missing | Outside the proposed viewer scope |
 | Decode and display | VideoToolbox and AppKit | Missing | Missing | Missing |
+| Sound | ScreenCaptureKit, AudioToolbox and AVFAudio, tested with a tone | Missing | Missing | Missing |
 | End-to-end validation | Local SSH loopback with a test pattern | None | None | None |
 
 Only macOS has a working application. The Windows and WebAssembly checks build
 the three core crates. They exercise neither native APIs nor the platform
 adapters. On ARM64 iOS device and simulator targets, the Rust FFI passes
-`cargo check` and the three shared Swift modules compile against generated
+`cargo check` and the four shared Swift modules compile against generated
 headers. Linking a mobile app, opening a connection and displaying video on
 iOS remain unverified. The [FFI entry points](../crates/apps/yonda-ffi/src/lib.rs) currently
 use the Unix adapter to start a host or open a connection. Generating bindings
@@ -106,7 +107,7 @@ flowchart TB
         controls --> host
         app --> viewer["YondaViewerKit"]
         standalone["Standalone viewer"] --> viewer
-        host --> video["YondaVideo"]
+        host --> video["YondaVideo · YondaAudio"]
         viewer --> video
         host --> bridge["YondaCore · generated bindings"]
         controls --> bridge
@@ -198,6 +199,7 @@ and when resizing the viewer leads to a new capture request.
 | List, select and open a window | `ViewerState` owns the open and pending IDs. [Session](../platforms/darwin/Sources/macOS/YondaViewerKit/Session.swift) publishes the selection and [Listener](../platforms/darwin/Sources/macOS/YondaViewerKit/Listener.swift) delivers replies. | Keep enumeration on the host. Render the list, own focus and send requests on the client. |
 | Explain a window channel disconnect | [WindowClient](../crates/core/yonda-client/src/window.rs) combines the transport result with channel evidence. The FFI carries the failure kind and text. | Supply transport evidence at its source. Keep OS status codes in the adapter and recovery controls in each UI. |
 | Detect a stalled stream | `ViewerState::silent_seconds` evaluates the interval sampled by `Listener` on a timer in `Session`. | Supply elapsed time and the host's `steady` flag. An older host may simply be showing a static picture. |
+| Rest while nobody looks | [Unseen](../platforms/darwin/Sources/macOS/YondaViewerKit/Unseen.swift) watches the window. The host's session stops sending and goes on afterwards. | Notice that the picture cannot be seen, and tell each new connection. |
 | Explain a past interval | Host stream records and [CLI summaries](../crates/apps/yonda-cli/src/record_commands.rs) | Share event interpretation and coverage rules in Rust. Keep clocks, media buffers, decoding and export in adapters. |
 | Request picture quality | [PicturePreset](../crates/core/yonda-client/src/picture.rs) chooses capture options and whether to resize. [Picture.swift](../platforms/darwin/Sources/macOS/YondaViewerKit/Picture.swift) maps saved preferences. | Supply available pixels and the delivered picture size. Keep display scale, storage and controls native. |
 | Focus, composition and drawing | `VideoView`, AppKit and VideoToolbox | Keep views, pixel buffers, first responder and input methods on the device. |
@@ -219,11 +221,12 @@ when porting a viewer. The native boundary sits at the ends of each path.
 |---|---|---|
 | Control | List, open and close over SSH. One active stream per window connection. Closing the stream leaves the host window open. | Authenticate, reach the running host, enumerate accessible windows and present the results. |
 | Video | Encoded frames travel as QUIC datagrams when possible and through SSH otherwise. Rust handles assembly, pacing and loss feedback. | Capture, encode, decode and present frames. Report progress and decoder failures. |
+| Sound | Opus packets of 20 ms travel as QUIC datagrams when possible and through SSH otherwise. Rust leaves silence out, takes the bits from the video and says when to play each packet. | Capture, encode, decode and play, asking for each packet when it is about to be needed. |
 | Input | Pointer positions are fractions of the picture. Keys use USB HID usages. Composed text travels as text. Input and feedback use a direct stream or fall back to SSH. | Map native events, compose text, check permissions and deliver input on the host. |
 
 The [wire format](../crates/core/yonda-protocol/src/attach.rs) is independent
 of the generated language bindings. The window channel uses length-prefixed
-control and video frames over SSH. The [port feed](../crates/core/yonda-protocol/src/lib.rs)
+control, video and sound frames over SSH. The [port feed](../crates/core/yonda-protocol/src/lib.rs)
 uses one JSON object per line. Preserve protocol version 1 semantics during
 refactors. Older peers must be able to skip unknown messages and omit new fields.
 
@@ -236,7 +239,7 @@ products. Shared code lives alongside the platform-specific integration.
 platforms/darwin/
   Package.swift
   Sources/
-    Shared/      YondaCore (generated), YondaSupport and YondaVideo
+    Shared/      YondaCore (generated), YondaSupport, YondaVideo and YondaAudio
     macOS/       app entry points, hosting and viewing
   Tests/
 ```

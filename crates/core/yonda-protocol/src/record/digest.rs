@@ -124,7 +124,8 @@ pub fn periods(lines: &[Line], seconds: u64) -> Vec<Period> {
             | Event::ProbeSent { .. }
             | Event::ProbeArrived { .. }
             | Event::Mend { .. }
-            | Event::Gaps { .. } => {}
+            | Event::Gaps { .. }
+            | Event::Sound { .. } => {}
             Event::Rate {
                 bitrate,
                 frames_per_second,
@@ -333,7 +334,8 @@ pub fn measures(lines: &[Line]) -> Measures {
             | Event::Arrived { .. }
             | Event::ProbeArrived { .. }
             | Event::Direct { .. }
-            | Event::Path(_) => {}
+            | Event::Path(_)
+            | Event::Sound { .. } => {}
         }
     }
     if let Some((since, _)) = broken {

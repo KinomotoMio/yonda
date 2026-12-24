@@ -18,7 +18,7 @@ crates/apps/        programs: arguments, printing, bindings; choose the adapter
   yonda-cli  yonda-ffi  yonda-bindgen
 crates/rules/       the rules below, as a test
 platforms/darwin/   Swift package. Only macOS applications are built.
-  Sources/Shared/   YondaCore (generated bindings), YondaVideo (codec), YondaSupport
+  Sources/Shared/   YondaCore (generated bindings), YondaVideo and YondaAudio (codecs), YondaSupport
   Sources/macOS/    YondaHostKit (capture and input), YondaHostUI (sharing controls),
                     YondaViewerKit (viewer UI and playback) and three entry points
 docs/               vision.md (product goals), architecture.md (implementation),

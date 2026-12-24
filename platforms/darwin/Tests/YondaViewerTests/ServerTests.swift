@@ -45,7 +45,7 @@ private func until(_ done: () -> Bool) async throws {
 
     @Test func aHostThatIsNotSharingStillShowsWhatIsRunning() async throws {
         let mirrors = TestMirrors()
-        let session = Session(arguments: Arguments(["--host", "1"]), servers: mirrors.servers(), clipboard: SharedClipboard())
+        let session = Session(arguments: Arguments(["--host", "1"]), servers: mirrors.servers(), clipboard: SharedClipboard(), player: TestPlayer())
         let windows = try #require(session.beginConnection())
         session.servers.connect(host: "1", sshArgs: [], remoteYonda: nil)
         let (observer, _) = try await mirrors.latest(1)
@@ -216,7 +216,7 @@ private func until(_ done: () -> Bool) async throws {
 
     @Test func aPageIsShownInThePlaceOfAWindowUntilTheConnectionEnds() {
         let session = Session(arguments: Arguments(["--host", "studio"]), servers: TestMirrors().servers(),
-            clipboard: SharedClipboard(pasteboard: .withUniqueName()))
+            clipboard: SharedClipboard(pasteboard: .withUniqueName()), player: TestPlayer())
         session.show(server: 5173)
         #expect(session.shownServer == 5173)
         #expect(session.openWindow == nil)

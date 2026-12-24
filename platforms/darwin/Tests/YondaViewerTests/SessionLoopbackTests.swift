@@ -91,13 +91,45 @@ struct SessionLoopbackTests {
         await #expect(throws: YondaError.self) { try await calls.answer(asked, with: answer, picture: nil) }
     }
 
+    @Test func filesOfOneNameAreCopiedWhole() async throws {
+        let env = ProcessInfo.processInfo.environment
+        let ssh = try #require(env["YONDA_TEST_SSH_CONFIG"])
+        let target = try #require(env["YONDA_TEST_TARGET"])
+        let folder = FileManager.default.temporaryDirectory.appending(path: "yonda-send-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let files = try (0..<2).map { number in
+            let file = folder.appending(path: "\(number)/一张 picture.bin")
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data((0..<700_000).map { UInt8(truncatingIfNeeded: $0 &* 31 &+ number) }).write(to: file)
+            return file
+        }
+        let there = try await Task.detached { try sendFiles(host: target, sshArgs: ["-F", ssh], files: files.map(\.path)) }.value
+        #expect(Set(there).count == 2)
+        let drops = try #require(env["YONDA_TEST_HOST_HOME"]) + "/.yonda/drops/"
+        for (file, path) in zip(files, there) {
+            #expect(path.hasPrefix(drops) && path.hasSuffix("-一张-picture.bin"))
+            #expect(try Data(contentsOf: URL(filePath: path)) == Data(contentsOf: file))
+        }
+        await #expect(throws: YondaError.self) {
+            try await Task.detached { try sendFiles(host: target, sshArgs: ["-F", ssh], files: [folder.path]) }.value
+        }
+    }
+
     @Test func useTheNativeSessionOverSsh() async throws {
         let env = ProcessInfo.processInfo.environment
         let ssh = try #require(env["YONDA_TEST_SSH_CONFIG"])
         let helper = try #require(env["YONDA_TEST_REMOTE"])
         let target = try #require(env["YONDA_TEST_TARGET"])
+        // The test pattern sounds, and nobody is to hear it.
+        let player = TestPlayer()
+        let suite = "yonda-sound-loopback"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defaults.removePersistentDomain(forName: suite)
+        defer { defaults.removePersistentDomain(forName: suite) }
         func client(_ path: String) -> Session {
-            Session(arguments: Arguments(["--host", target, "--ssh-arg", "-F", "--ssh-arg", ssh, "--remote-yonda", path]))
+            Session(
+                arguments: Arguments(["--host", target, "--ssh-arg", "-F", "--ssh-arg", ssh, "--remote-yonda", path]),
+                servers: HostServers(), clipboard: SharedClipboard(), player: player, soundDefaults: defaults)
         }
         let session = client(helper)
         defer { session.disconnect() }
@@ -115,6 +147,12 @@ struct SessionLoopbackTests {
         #expect(session.opening == nil)
         #expect(session.pictureSize == CGSize(width: 1280, height: 960))
         #expect(session.silentSeconds == nil)
+        try await awaitEvent("sound to play", session) { session.sound != .unknown && player.next != nil }
+        // Stopped in the middle, after which nobody asks for what comes.
+        session.play(sound: false)
+        #expect(player.next == nil)
+        session.play(sound: true)
+        try await awaitEvent("sound again", session) { player.next != nil }
         session.closeWindow()
         try await awaitEvent("a closed stream", session) { session.selection == nil }
         #expect(session.phase == .connected)

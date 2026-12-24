@@ -53,6 +53,11 @@ public final class Session {
         }
     }
     public internal(set) var windows: [WindowInfo] = []
+    /// Whether the other Mac's screen is locked, as far as it says.
+    private(set) var isLocked = false
+    /// The notice that says so, while there may be one: the name in it may change.
+    @ObservationIgnored private var lockNotice: String?
+    var lockedNote: String { String(localized: "\(hostLabel) is locked. Its windows can be used once it is unlocked.") }
     /// The window being shown, and the one asked for but not yet shown.
     public var openWindow: UInt32? { viewer.openWindow }
     public var opening: UInt32? { viewer.opening }
@@ -62,13 +67,47 @@ public final class Session {
     private(set) var pictureEdge: PictureEdge?
     /// How the stream is doing, as the host last reported it.
     public internal(set) var stats: StreamStats?
+    /// What there is to hear of the other Mac: unknown from one that does not say.
+    enum Sound: Equatable {
+        case unknown, on, off
+        case impossible(String)
+    }
+    var sound: Sound {
+        guard hasSoundAnswer else { return .unknown }
+        if let soundProblem { return .impossible(soundProblem) }
+        return playsSound ? .on : .off
+    }
+    /// What the person chose, here and for every other Mac.
+    private(set) var playsSound: Bool
+    private var hasSoundAnswer = false
+    private var soundProblem: String?
+    private static let playsSoundKey = "playsSound"
     /// For how many seconds nothing at all has come from a host that would have sent
     /// something: the connection is not carrying. Nil while it is.
     public private(set) var silentSeconds: Int?
     public private(set) var recentHosts: [String] = []
+    /// Files on their way there, one lot at a time, or there and not pasted yet.
+    private(set) var bringing: Bringing?
 
     @ObservationIgnored let video = VideoView()
+    @ObservationIgnored let unseen: Unseen
     @ObservationIgnored let clipboard: SharedClipboard
+    /// Copies files to a host reached with these arguments. Takes its time.
+    @ObservationIgnored var copyFiles: @Sendable (String, [String], [String]) throws -> [String] = {
+        try sendFiles(host: $0, sshArgs: $1, files: $2)
+    }
+    /// Which lot of files is the present one.
+    @ObservationIgnored private var lot = 0
+    /// The state of the pasteboard those are from, if they were not dropped.
+    @ObservationIgnored private var lotState: Int?
+    /// Goes up whenever the person types or clicks in the window.
+    @ObservationIgnored private var deeds = 0
+    /// Files that arrived while no window was there to give them to.
+    @ObservationIgnored private var undelivered: (Clipboard, Bringing, state: Int?)?
+    /// For how long it is said that files are there to be pasted, in seconds.
+    @ObservationIgnored var saysThere = 10.0
+    @ObservationIgnored private let player: SoundPlaying
+    @ObservationIgnored private let soundDefaults: UserDefaults
     @ObservationIgnored private let sshArgs: [String]
     @ObservationIgnored private let remoteYonda: String?
     @ObservationIgnored private let remembersHosts: Bool
@@ -88,12 +127,19 @@ public final class Session {
     /// `--ssh-arg <arg>` (repeatable) and `--remote-yonda <path>` change how the host is
     /// reached; `--host <host>` names one to use without remembering it.
     public convenience init(arguments: Arguments = Arguments()) {
-        self.init(arguments: arguments, servers: HostServers(), clipboard: SharedClipboard())
+        self.init(arguments: arguments, servers: HostServers(), clipboard: SharedClipboard(), player: SoundPlayer())
     }
 
-    init(arguments: Arguments, servers: HostServers, clipboard: SharedClipboard) {
+    init(
+        arguments: Arguments, servers: HostServers, clipboard: SharedClipboard, player: SoundPlaying,
+        soundDefaults: UserDefaults = .standard
+    ) {
         self.servers = servers
         self.clipboard = clipboard
+        self.player = player
+        self.soundDefaults = soundDefaults
+        playsSound = soundDefaults.object(forKey: Self.playsSoundKey) as? Bool ?? true
+        unseen = Unseen(video)
         sshArgs = arguments.values("--ssh-arg")
         remoteYonda = arguments.value("--remote-yonda")
         remembersHosts = arguments.value("--host") == nil
@@ -102,9 +148,21 @@ public final class Session {
         host = arguments.value("--host") ?? recent.first ?? ""
         video.send = { [weak self] event in
             debugLog("input \(event)")
+            if event.isDeed { self?.deeds += 1 }
             try? self?.connection?.input(event: event)
         }
+        unseen.changed = { [weak self] resting in
+            debugLog(resting ? "nobody sees the picture: resting" : "the picture is seen again")
+            try? self?.connection?.rest(resting: resting)
+        }
         video.willPaste = { [weak self] in self?.bringClipboard() }
+        video.willPasteFiles = { [weak self] in
+            guard let self, let (files, state) = clipboard.filesToPaste() else { return false }
+            bring(files: files, pasting: state)
+            return true
+        }
+        video.takesFiles = { [weak self] in self?.canBring ?? false }
+        video.filesDropped = { [weak self] in self?.bring(files: $0) }
         video.edgeChanged = { [weak self] edge in
             if let self, pictureSize != nil { pictureEdge = edge }
         }
@@ -233,6 +291,9 @@ public final class Session {
         viewer = nextViewerState(state: viewer, event: .connected(attempt: attempt))
         windowsHostname = hostname
         remember(host)
+        // It was said to the connection before this one, and holds for that one only.
+        if unseen.isResting { try? connection?.rest(resting: true) }
+        try? connection?.hear(on: playsSound)
         refresh()
     }
 
@@ -267,6 +328,7 @@ public final class Session {
             interrupted = nil
             if let found = sought.among(windows) {
                 open(found.id)
+                noteLocked()
             } else {
                 problem = String(localized: "\(sought.name) has no window on \(hostLabel) that can be shown.")
             }
@@ -274,7 +336,30 @@ public final class Session {
         }
         guard let interrupted else { return }
         self.interrupted = nil
-        if windows.contains(where: { $0.id == interrupted }) { open(interrupted) }
+        if windows.contains(where: { $0.id == interrupted }) {
+            open(interrupted)
+            noteLocked()
+        }
+    }
+
+    /// Said each time the windows are listed. Over a window that is shown it is noted once, and
+    /// that is taken back when it is no longer so.
+    func locked(_ isLocked: Bool) {
+        guard isLocked != self.isLocked else { return }
+        self.isLocked = isLocked
+        if isLocked { noteLocked() } else { takeBackLocked() }
+    }
+
+    private func takeBackLocked() {
+        if lockNotice != nil, notice == lockNotice { notice = nil }
+        lockNotice = nil
+    }
+
+    /// For somebody who does not have the list of windows before them, where it says so.
+    private func noteLocked() {
+        guard isLocked, selection != nil else { return }
+        lockNotice = lockedNote
+        problem = lockNotice
     }
 
     private func releaseConnection() {
@@ -282,8 +367,16 @@ public final class Session {
         connection?.disconnect()
         connection = nil
         listener = nil
+        player.stop()
+        hasSoundAnswer = false
+        soundProblem = nil
         windowsHostname = nil
         clipboard.forget()
+        isLocked = false
+        takeBackLocked()
+        lot += 1
+        bringing = nil
+        undelivered = nil
         windows = []
         clearPicture()
     }
@@ -340,6 +433,7 @@ public final class Session {
             guard let video = self?.video else { return }
             video.window?.makeFirstResponder(video)
         }
+        deliver()
     }
 
     func failed(message: String) {
@@ -426,17 +520,109 @@ public final class Session {
     /// to the host: its input method never sees it.
     public func sendTyped() {
         guard !typed.isEmpty else { return }
+        deeds += 1
         try? connection?.input(event: .text(text: typed))
         typed = ""
     }
 
     /// Goes ahead of the keys that paste it.
     private func bringClipboard() {
+        if bringing?.isThere == true { bringing = nil }
         switch clipboard.toPaste() {
         case .nothingNew: break
         case .clipboard(let clipboard): try? connection?.input(event: .clipboard(clipboard: clipboard))
         case .tooLarge: problem = String(localized: "What you copied is too large to paste on \(hostLabel). Copy a smaller part of it.")
         }
+    }
+
+    private var busyNote: String { String(localized: "Something is still being copied to \(hostLabel). Paste again once it is there.") }
+
+    private var canBring: Bool { openWindow != nil && opening == nil && bringing?.isThere != false }
+
+    /// Copies files to the other Mac and pastes them where its cursor is. `state` is that of the
+    /// pasteboard they are from, if they were not dropped. That can take a while, and the
+    /// person may have gone on by then: a paste in the middle of what they are typing would
+    /// only do harm, so then it is theirs to do.
+    func bring(files: [URL], pasting state: Int? = nil) {
+        // Pressing again for what is on its way is impatience. For something else it is lost.
+        if bringing?.isThere == false, let state, state != lotState { problem = busyNote }
+        guard canBring, let window = openWindow else { return }
+        if let refusal = Bringing.refusal(of: files) { return problem = refusal }
+        notPasted()
+        lot += 1
+        lotState = state
+        let (lot, deeds) = (lot, deeds)
+        let (host, sshArgs, copyFiles) = (host, sshArgs, copyFiles)
+        bringing = Bringing(files)
+        DispatchQueue.global(qos: .userInitiated).async {
+            let result = Result { try copyFiles(host, sshArgs, files.map(\.path)) }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, lot == self.lot, let brought = bringing else { return }
+                bringing = nil
+                if notice == busyNote { notice = nil }
+                switch result {
+                case .failure(let error): problem = message(of: error)
+                case .success(let paths):
+                    let clipboard = Clipboard(text: paths.joined(separator: "\n"), png: nil, files: paths)
+                    if openWindow == window, opening == nil, deeds == self.deeds {
+                        paste(clipboard)
+                        self.clipboard.gave(filesOf: state)
+                    } else {
+                        undelivered = (clipboard, brought, state)
+                        deliver()
+                    }
+                }
+            }
+        }
+    }
+
+    private func paste(_ clipboard: Clipboard) {
+        try? connection?.input(event: .clipboard(clipboard: clipboard))
+        // The key that has a V on most keyboards.
+        guard let usage = usageForMacKey(keyCode: 0x09) else { return }
+        for down in [true, false] { try? connection?.input(event: .key(usage: usage, down: down, modifiers: modifierBits().meta)) }
+    }
+
+    /// Leaves files that have arrived on the other Mac's clipboard, once a window is open: only
+    /// with one does the other Mac take a clipboard.
+    private func deliver() {
+        guard let (clipboard, brought, state) = undelivered, openWindow != nil, opening == nil else { return }
+        undelivered = nil
+        try? connection?.input(event: .clipboard(clipboard: clipboard))
+        self.clipboard.leaveToHost(filesOf: state)
+        bringing = brought
+        bringing?.isThere = true
+        let lot = lot
+        DispatchQueue.main.asyncAfter(deadline: .now() + saysThere) { [weak self] in
+            if let self, lot == self.lot { notPasted() }
+        }
+    }
+
+    /// Files that are there are no longer spoken of, and a paste is of what was copied last.
+    private func notPasted() {
+        guard bringing?.isThere == true else { return }
+        bringing = nil
+        clipboard.takeBack()
+    }
+
+    /// Remembered. Without it the other Mac does not send any, so it costs nothing.
+    func play(sound: Bool) {
+        playsSound = sound
+        soundDefaults.set(sound, forKey: Self.playsSoundKey)
+        if !sound { player.stop() }
+        try? connection?.hear(on: sound)
+    }
+
+    /// The host says whether the sound of what is shown comes, or why it does not.
+    func hears(problem: String?) {
+        hasSoundAnswer = true
+        soundProblem = problem
+    }
+
+    /// Sound has come after there was none.
+    func audible() {
+        guard playsSound, let connection else { return }
+        player.play { connection.nextSound() }
     }
 
     public func dismissProblem() {
@@ -455,6 +641,18 @@ public final class Session {
         recentHosts = Array(recentHosts.prefix(6))
         UserDefaults.standard.set(recentHosts, forKey: "recentHosts")
         UserDefaults.standard.set(host, forKey: Self.connectedKey)
+    }
+}
+
+extension InputEvent {
+    /// Typing or clicking, after which the cursor may be elsewhere. A modifier key alone is
+    /// neither: ⌘Tab begins with one.
+    fileprivate var isDeed: Bool {
+        switch self {
+        case .pointerDown, .text: true
+        case .key(let usage, let down, _): down && !(0xE0...0xE7).contains(usage) && usage != 0x39
+        default: false
+        }
     }
 }
 

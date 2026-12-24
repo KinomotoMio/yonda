@@ -282,4 +282,37 @@ mod tests {
         let measured = pacing.measured(start + Duration::from_millis(500)).unwrap();
         assert_eq!(measured.delay, Duration::from_millis(400));
     }
+
+    #[test]
+    fn a_minute_without_frames_is_not_held_against_the_connection() {
+        // What a client that rests looks like from here: nothing but time passing.
+        let ms = Duration::from_millis;
+        let mut now = Instant::now();
+        let mut pacing = Steps::new(RateController::new(1600, 1200, 30, now));
+        let mut stamp = 0;
+        let mut frames = |pacing: &mut Steps, now: &mut Instant| {
+            for _ in 0..150 {
+                stamp += 1;
+                pacing.sent(stamp, 20_000, *now);
+                *now += ms(33);
+                pacing.shown(stamp, *now);
+                assert_eq!(pacing.turn(*now), Turn::Same);
+            }
+        };
+        frames(&mut pacing, &mut now);
+        let before = pacing.rate();
+        for _ in 0..240 {
+            now += ms(250);
+            assert_eq!(pacing.turn(now), Turn::Same);
+            assert_eq!(pacing.rate(), before);
+            assert!(pacing.measured(now).unwrap().delay < ms(100), "nothing is waited for");
+        }
+        let mut least = before.bitrate;
+        for _ in 0..3 {
+            frames(&mut pacing, &mut now);
+            least = least.min(pacing.rate().bitrate);
+        }
+        assert_eq!(least, before.bitrate);
+        assert!(pacing.rate().frames_per_second >= before.frames_per_second);
+    }
 }

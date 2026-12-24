@@ -16,9 +16,11 @@
 
 use std::sync::Arc;
 
+use yonda_client::window::Turn;
 use yonda_host::share as host;
 use yonda_protocol::attach;
 pub use yonda_protocol::attach::Clipboard;
+use yonda_protocol::sound::SoundPacket;
 
 pub mod calls;
 pub mod condition;
@@ -150,11 +152,14 @@ pub enum InputEvent {
     },
 }
 
-/// `png` is a picture as a PNG file in base64.
+/// `png` is a picture as a PNG file in base64. `files` are paths on the machine this is sent
+/// to; `text` then has the same, one a line, for a host that does not know of files.
 #[uniffi::remote(Record)]
 pub struct Clipboard {
     pub text: Option<String>,
     pub png: Option<String>,
+    #[uniffi(default = [])]
+    pub files: Vec<String>,
 }
 
 /// Whether there is anything in it to carry, and not too much.
@@ -306,6 +311,23 @@ impl FrameSink {
         });
     }
 
+    /// 20 ms of what sounds in the capture, while `hear` has it wanted, as an Opus packet of
+    /// 48 kHz and two channels. Every one, also of silence: `number` counts 20 ms at a time,
+    /// and `peak` is the loudest there is in it before encoding, from 0 to 1.
+    pub fn sound(&self, number: u32, timestamp_us: u64, data: Vec<u8>, peak: f32) {
+        let packet = SoundPacket {
+            number,
+            timestamp_us,
+            data,
+        };
+        self.0.sound(packet, peak);
+    }
+
+    /// There is no more sound, or none came, without it having been stopped.
+    pub fn sound_ended(&self, reason: String) {
+        self.0.sound_ended(reason);
+    }
+
     /// The capture is over without `stop` having been called: the window closed, or
     /// capturing failed.
     pub fn ended(&self, reason: String) {
@@ -341,6 +363,10 @@ pub trait WindowProvider: Send + Sync {
     /// Aim for this many bits and frames a second from now on. Called when a capture starts
     /// and whenever the connection turns out to carry more or less than was being sent.
     fn set_rate(&self, capture: u64, bitrate: u32, frames_per_second: u32);
+    /// Begin handing the sink what sounds in this capture at about so many bits a second, or
+    /// go on at that rate; with nil, stop. To return at once: what fails later is told with
+    /// `sound_ended`. An error says why there will be no sound.
+    fn hear(&self, capture: u64, bitrate: Option<u32>) -> Result<(), YondaError>;
     /// A number that is another one whenever something was put on this machine's clipboard;
     /// nil where it cannot be read.
     fn clipboard_changes(&self) -> Option<u64>;
@@ -353,6 +379,14 @@ impl host::WindowProvider for ProviderBridge {
     fn list_windows(&self) -> Result<Vec<attach::WindowInfo>, String> {
         let windows = self.0.list_windows().map_err(|error| error.to_string())?;
         Ok(windows.into_iter().map(Into::into).collect())
+    }
+
+    /// Not asked of the app: the adapter for the system knows.
+    fn is_locked(&self) -> Option<bool> {
+        #[cfg(unix)]
+        return yonda_unix::presence::is_locked();
+        #[cfg(not(unix))]
+        None
     }
 
     fn start(
@@ -407,6 +441,10 @@ impl host::WindowProvider for ProviderBridge {
 
     fn set_rate(&self, capture: u64, bitrate: u32, frames_per_second: u32) {
         self.0.set_rate(capture, bitrate, frames_per_second);
+    }
+
+    fn hear(&self, capture: u64, bitrate: Option<u32>) -> Result<(), String> {
+        self.0.hear(capture, bitrate).map_err(|error| error.to_string())
     }
 }
 
@@ -467,6 +505,9 @@ pub trait WindowObserver: Send + Sync {
     /// The host answered. Nothing else is reported before this.
     fn connected(&self, hostname: Option<String>);
     fn windows(&self, windows: Vec<WindowInfo>);
+    /// Whether the host's screen is locked or shows another person's session, so that its
+    /// windows cannot be used. Said before each `windows`, by a host that can tell.
+    fn locked(&self, is_locked: bool);
     /// Frames for `window` follow, `width` × `height` pixels, starting with a keyframe.
     fn opened(&self, window: u32, width: u32, height: u32, codec: String);
     fn frame(&self, keyframe: bool, timestamp_us: u64, data: Vec<u8>);
@@ -482,6 +523,34 @@ pub trait WindowObserver: Send + Sync {
     /// frames take to be shown, the bits and frames a second the host is aiming for, and the
     /// bits a second it has actually been sending.
     fn stats(&self, steady: bool, delay_ms: u32, bitrate: u32, sent_bitrate: u32, frames_per_second: u32);
+    /// Whether the sound of the open window comes, once `hear` was called: after each window
+    /// is open, and when that changes. With a `problem` it was wanted and cannot be had. An
+    /// older host never says this.
+    fn hears(&self, can: bool, problem: Option<String>);
+    /// There is something to play after there was nothing: ask `next_sound` again. May come
+    /// from another thread than the rest.
+    fn audible(&self);
+}
+
+/// What to play next.
+#[derive(Debug, Clone, uniffi::Enum)]
+pub enum SoundTurn {
+    /// This Opus packet, `speed` times as fast as it was captured.
+    Packet { data: Vec<u8>, speed: f64 },
+    /// Something in the place of a packet that did not come.
+    Conceal,
+    /// Nothing. Ask again a few milliseconds later.
+    Rest,
+}
+
+impl From<Turn> for SoundTurn {
+    fn from(turn: Turn) -> Self {
+        match turn {
+            Turn::Packet { data, speed } => SoundTurn::Packet { data, speed },
+            Turn::Conceal => SoundTurn::Conceal,
+            Turn::Rest => SoundTurn::Rest,
+        }
+    }
 }
 
 struct ObserverBridge(Arc<dyn WindowObserver>);
@@ -492,6 +561,9 @@ impl yonda_client::WindowObserver for ObserverBridge {
     }
     fn windows(&self, windows: Vec<attach::WindowInfo>) {
         self.0.windows(windows.into_iter().map(Into::into).collect());
+    }
+    fn locked(&self, is_locked: bool) {
+        self.0.locked(is_locked);
     }
     fn opened(&self, window: u32, width: u32, height: u32, codec: String) {
         self.0.opened(window, width, height, codec);
@@ -513,6 +585,32 @@ impl yonda_client::WindowObserver for ObserverBridge {
     }
     fn stats(&self, steady: bool, delay_ms: u32, bitrate: u32, sent_bitrate: u32, frames_per_second: u32) {
         self.0.stats(steady, delay_ms, bitrate, sent_bitrate, frames_per_second);
+    }
+    fn hears(&self, can: bool, problem: Option<String>) {
+        self.0.hears(can, problem);
+    }
+    fn audible(&self) {
+        self.0.audible();
+    }
+}
+
+/// Copies files to `~/.yonda/drops` on the host and returns their paths there, in the same
+/// order. `host` and `ssh_args` as for [`WindowConnection::connect`]: it goes beside that
+/// connection, not through it, so keys do not wait for a file. Returns when all are there, or
+/// at the first that could not be copied, so not to be called where something waits.
+#[uniffi::export]
+pub fn send_files(host: String, ssh_args: Vec<String>, files: Vec<String>) -> Result<Vec<String>, YondaError> {
+    #[cfg(unix)]
+    {
+        use yonda_unix::ssh_control::SshControl;
+        let control = SshControl::new(&host, &ssh_args, &SshControl::default_state_directory());
+        let sent = files.iter().map(|file| yonda_unix::drop::send(file, &control));
+        sent.collect::<Result<_, _>>().map_err(YondaError::new)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (host, ssh_args, files);
+        Err(YondaError::new("copying files is not available on this platform yet"))
     }
 }
 
@@ -580,6 +678,23 @@ impl WindowConnection {
     /// the stream by.
     pub fn shown(&self, timestamp_us: u64) -> Result<(), YondaError> {
         self.client.shown(timestamp_us).map_err(YondaError::new)
+    }
+
+    /// Tell the host that nobody can see the picture, or that somebody can again: it sends
+    /// none meanwhile. It holds for this connection, whatever window is open.
+    pub fn rest(&self, resting: bool) -> Result<(), YondaError> {
+        self.client.rest(resting).map_err(YondaError::new)
+    }
+
+    /// Tell the host whether to send what sounds in the window that is open. It holds for
+    /// this connection, whatever window is open. The observer hears `hears`.
+    pub fn hear(&self, on: bool) -> Result<(), YondaError> {
+        self.client.hear(on).map_err(YondaError::new)
+    }
+
+    /// The next 20 ms of sound, to be asked for shortly before it is to be played.
+    pub fn next_sound(&self) -> SoundTurn {
+        self.client.next_sound().into()
     }
 
     /// Ends the connection. The observer hears `disconnected(nil)`.

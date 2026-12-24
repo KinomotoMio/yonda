@@ -53,6 +53,48 @@ Datagrams do not keep their place among the messages that say which window is op
 carries the number of its stream, and the client holds frames of a stream it has not been
 told about yet.
 
+### Sound
+
+Sound is Opus, 48 kHz in two channels, in packets of 20 ms (`yonda-protocol::sound`). They
+are numbered by when they were captured, so what follows a silence says where it belongs. A
+packet goes in a datagram of its own, which has no pieces and takes no number among the
+frames; a client from before sound passes it over, and is never sent any, since it does
+not ask. It is never sent again. Where the transport counted more than one packet in two
+hundred lost over the last 30 seconds, each datagram carries the packet before it as well,
+and a single loss is not heard. Inside SSH a packet goes ahead of the pictures that have
+yet to be written, and of what cannot leave only the last ten are kept.
+
+After 0.4 seconds of silence nothing is sent until something sounds again.
+
+**Its bits come out of the pictures'.** What sound took in the last second, with 60 bytes a
+packet for headers, is taken off what the pacer allows before the encoder of the pictures
+is told, up to a quarter of it. At 96 kbit/s that is about 120 kbit/s. Sound is encoded at
+96 kbit/s where the pacer allows 2 Mbit/s or more, at 48 from 600 kbit/s and at 24 below.
+The pacer is told nothing of sound: it goes by pictures alone, and a record played back
+decides the same with it as without. While the pacer has the stream stopped there is no
+sound either.
+
+The client plays a packet as soon as it can without running dry
+(`yonda-protocol::playout`): as long after the quickest as the latest of the last 500 took
+longer, up to 100 ms, and 10 ms more. A packet that does not come is made up for, up to five
+in a row. The speed is off by half a percent at most, which keeps the two clocks together.
+On macOS the [player](../platforms/darwin/Sources/macOS/YondaViewerKit/SoundPlayer.swift)
+keeps 30 ms decoded ahead of the output device. A device takes several hundred frames at
+once, so the player goes by how far it must have got since: asked for unevenly, packets
+would seem late that are not. Nor does it catch up in a burst after a hold-up, which would
+ask for what has yet to come. The device is open while something sounds and for five
+seconds after.
+In tests, on made-up paths told the time:
+
+| Path | Made up | Played after it was sent, middle |
+|---|---|---|
+| 20 ms, uneven by about 1 ms, clocks up to 100 millionths apart | 0% | 37 ms |
+| 20 ms, uneven by about 5 ms, one packet in a hundred up to 80 ms late | 0.1% | 106 ms |
+| 20 ms, uneven by about 8 ms, 2% lost | 1.9% | 87 ms |
+| the same, each packet sent twice | under 0.1% | 107 ms |
+
+None of this has been heard on a real connection.
+
 ## How much is sent
 
 The host chooses a **strategy** for each of three decisions.
@@ -214,7 +256,11 @@ of the stream.
 | `mend` | The frame with this timestamp mends: built only on frames the client said it decoded, and sent because the client could not use what came before. |
 | `keyframe_asked` | The client asked for a keyframe: it could not use a frame. |
 | `direct` | Video went over to the direct connection, or back. |
+| `sound` | Sound was sent since the last such line, once a second at most: how many packets of 20 ms, their bytes with headers, and how many went with the packet before again. No pacer is told. |
 | `path` | A twentieth of a second of the direct connection's path: bytes sent, acknowledged and lost, the quickest and slowest acknowledgement, the window and what was in flight. |
+
+While the client says nobody can see the picture nothing is sent, so a record shows no
+frames for that time, only `turn`s, as it does while a screen does not change.
 
 `path` counts as lost what the transport gave up on. On a path that delivers packets out
 of order that is more than did not arrive: between two phone hotspots the transport gave

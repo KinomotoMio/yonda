@@ -7,6 +7,8 @@ use std::time::Duration;
 
 use super::*;
 
+mod sound;
+
 /// Two fixed windows. A capture sends nothing by itself; tests push frames through the
 /// sink they are handed, and can read back what the server asked for.
 #[derive(Default)]
@@ -16,12 +18,17 @@ struct FakeProvider {
     rates: Mutex<Vec<(u32, u32)>>,
     /// How often something was put there, and what is there.
     clipboard: Mutex<(u64, Clipboard)>,
+    /// How long starting a capture takes.
+    starting_takes: Mutex<Duration>,
+    /// Why there is no sound to be had.
+    no_sound: Mutex<Option<String>>,
+    locked: Mutex<Option<bool>>,
 }
 
 fn holding(text: &str) -> Clipboard {
     Clipboard {
         text: Some(text.into()),
-        png: None,
+        ..Default::default()
     }
 }
 
@@ -66,11 +73,17 @@ impl WindowProvider for FakeProvider {
         ])
     }
 
+    fn is_locked(&self) -> Option<bool> {
+        *self.locked.lock().unwrap()
+    }
+
     fn start(&self, capture: u64, window: u32, _: CaptureOptions, sink: Arc<dyn FrameSink>) -> Result<Picture, String> {
         if window > 2 {
             return Err(format!("no window {window}"));
         }
         self.log.lock().unwrap().push(format!("start window {window}"));
+        let starting_takes = *self.starting_takes.lock().unwrap();
+        std::thread::sleep(starting_takes);
         self.sinks.lock().unwrap().insert(capture, sink);
         Ok(Picture {
             width: 1600,
@@ -124,6 +137,11 @@ impl WindowProvider for FakeProvider {
 
     fn set_rate(&self, _: u64, bitrate: u32, frames_per_second: u32) {
         self.rates.lock().unwrap().push((bitrate, frames_per_second));
+    }
+
+    fn hear(&self, _: u64, bitrate: Option<u32>) -> Result<(), String> {
+        self.log.lock().unwrap().push(format!("hear {bitrate:?}"));
+        self.no_sound.lock().unwrap().clone().map_or(Ok(()), Err)
     }
 }
 
@@ -454,6 +472,9 @@ fn a_loss_is_answered_with_what_was_chosen_and_a_keyframe_where_mending_cannot_b
 struct Taking {
     frames: AtomicUsize,
     padded: AtomicUsize,
+    /// The numbers of the packets in each datagram of sound, and how many were lost.
+    sound: Mutex<Vec<Vec<u32>>>,
+    lost: AtomicU64,
     messages: Mutex<Option<Receiver<ClientMessage>>>,
 }
 
@@ -465,6 +486,11 @@ impl Link for Taking {
         self.frames.fetch_add(1, Ordering::SeqCst);
         Ok(Sent { pieces: 1, spares: 0 })
     }
+    fn send_sound(&self, _: u8, packets: &[SoundPacket]) -> Result<usize, NotSent> {
+        let numbers = packets.iter().map(|packet| packet.number).collect();
+        self.sound.lock().unwrap().push(numbers);
+        Ok(packets.iter().map(|packet| packet.data.len()).sum())
+    }
     fn pad(&self, _: u8, _: u32, _: u16, bytes: usize) -> Result<usize, NotSent> {
         self.padded.fetch_add(1, Ordering::SeqCst);
         Ok(bytes)
@@ -473,7 +499,7 @@ impl Link for Taking {
         PathState {
             round_trip: Duration::from_millis(10),
             window: 16_000_000,
-            lost_packets: 0,
+            lost_packets: self.lost.load(Ordering::SeqCst),
             sent_packets: 0,
         }
     }
@@ -820,10 +846,24 @@ fn nothing_more_is_sent_while_what_was_sent_goes_unreported() {
 fn lists_windows() {
     let mut client = Client::connect();
     client.send(ClientMessage::List);
-    let ServerMessage::Windows { windows } = client.control() else {
+    let ServerMessage::Windows { windows, locked } = client.control() else {
         panic!("expected windows")
     };
     assert_eq!(windows.iter().map(|window| window.id).collect::<Vec<_>>(), [1, 2]);
+    assert_eq!(locked, None);
+}
+
+#[test]
+fn whether_the_host_is_locked_is_looked_at_each_time_the_windows_are_asked_for() {
+    let mut client = Client::connect();
+    for now in [Some(true), Some(false), None] {
+        *client.provider.locked.lock().unwrap() = now;
+        client.send(ClientMessage::List);
+        let ServerMessage::Windows { windows, locked } = client.control() else {
+            panic!("expected windows")
+        };
+        assert_eq!((windows.len(), locked), (2, now));
+    }
 }
 
 #[test]
@@ -977,19 +1017,8 @@ fn closing_and_a_window_going_away_are_both_reported() {
 
 #[test]
 fn it_is_told_that_a_window_is_sent_until_either_side_ends_it() {
-    let told = Arc::new(Mutex::new(Vec::new()));
-    let tells = Arc::clone(&told);
-    let mut client = Client::served_with(Serving {
-        on_streaming: Some(Arc::new(move |is_streaming| tells.lock().unwrap().push(is_streaming))),
-        ..Serving::default()
-    });
-    let comes_to = |expected: &[bool]| {
-        let is_so = (0..200).any(|_| {
-            std::thread::sleep(Duration::from_millis(10));
-            *told.lock().unwrap() == expected
-        });
-        assert!(is_so, "{:?} and not {expected:?}", told.lock().unwrap());
-    };
+    let (mut client, told) = telling();
+    let comes_to = |expected: &[bool]| comes_to(&told, expected);
     let open = |client: &mut Client, window| {
         client.send(ClientMessage::Open {
             window,
@@ -1103,4 +1132,356 @@ fn disconnecting_stops_the_capture() {
         std::thread::sleep(Duration::from_millis(10));
     }
     panic!("capture was not stopped: {:?}", provider.log());
+}
+
+fn key(usage: u16, down: bool) -> ClientMessage {
+    ClientMessage::Input {
+        event: InputEvent::Key {
+            usage,
+            down,
+            modifiers: 0,
+        },
+    }
+}
+
+/// What the provider was asked to do from the first input on.
+fn since_input(provider: &FakeProvider) -> Vec<String> {
+    let log = provider.log();
+    let first = log.iter().position(|line| line.starts_with("input"));
+    log[first.expect("some input")..].to_vec()
+}
+
+fn eventually(what: &str, is_so: impl Fn() -> bool) {
+    let waited = Instant::now();
+    while !is_so() {
+        assert!(waited.elapsed() < Duration::from_secs(1), "{what}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn what_is_still_held_comes_up_before_a_window_is_let_go_of() {
+    let mut client = Client::connect();
+    client.open(1);
+    // Command and a letter stay down. Return came up, and Caps Lock is a state.
+    for (usage, down) in [(0xE3, true), (0x28, true), (0x04, true), (0x28, false), (0x39, true)] {
+        client.send(key(usage, down));
+    }
+    client.send(ClientMessage::Close);
+    assert!(matches!(client.control(), ServerMessage::Closed { .. }));
+    assert_eq!(
+        since_input(&client.provider)[5..],
+        [
+            "input Key { usage: 4, down: false, modifiers: 0 }",
+            "input Key { usage: 227, down: false, modifiers: 0 }",
+            "stop"
+        ]
+    );
+
+    // Said once: nothing is owed for the window opened next.
+    client.open(2);
+    client.send(ClientMessage::Close);
+    assert!(matches!(client.control(), ServerMessage::Closed { .. }));
+    assert_eq!(client.provider.log().last().unwrap(), "stop");
+    let ups = client
+        .provider
+        .log()
+        .iter()
+        .filter(|line| line.contains("down: false"))
+        .count();
+    assert_eq!(ups, 3);
+}
+
+#[test]
+fn a_connection_lost_during_a_drag_lets_go_of_the_button_where_it_was() {
+    let mut client = Client::connect();
+    client.open(1);
+    client.send(ClientMessage::Input {
+        event: InputEvent::PointerDown {
+            x: 0.1,
+            y: 0.2,
+            button: 0,
+            clicks: 1,
+        },
+    });
+    client.send(ClientMessage::Input {
+        event: InputEvent::PointerMove { x: 0.5, y: 0.75 },
+    });
+    let provider = Arc::clone(&client.provider);
+    drop(client);
+    eventually("the capture goes on", || provider.log().last().unwrap() == "stop");
+    assert_eq!(
+        since_input(&provider)[2..],
+        ["input PointerUp { x: 0.5, y: 0.75, button: 0 }", "stop"]
+    );
+}
+
+fn stops(provider: &FakeProvider) -> usize {
+    provider.log().iter().filter(|line| *line == "stop").count()
+}
+
+/// Longer than three beats of the pulse.
+const THREE_PULSES: Duration = Duration::from_millis(900);
+
+/// A client whose `on_streaming` is kept, in order.
+fn telling() -> (Client, Arc<Mutex<Vec<bool>>>) {
+    let told = Arc::new(Mutex::new(Vec::new()));
+    let tells = Arc::clone(&told);
+    let client = Client::served_with(Serving {
+        on_streaming: Some(Arc::new(move |is_streaming| tells.lock().unwrap().push(is_streaming))),
+        ..Serving::default()
+    });
+    (client, told)
+}
+
+/// It is said by the pulse, and so a moment later.
+fn comes_to(told: &Mutex<Vec<bool>>, expected: &[bool]) {
+    let is_so = (0..200).any(|_| {
+        std::thread::sleep(Duration::from_millis(10));
+        *told.lock().unwrap() == expected
+    });
+    assert!(is_so, "{:?} and not {expected:?}", told.lock().unwrap());
+}
+
+#[test]
+fn a_window_closed_by_the_client_is_stopped_once() {
+    let (mut client, told) = telling();
+    client.open(1);
+    comes_to(&told, &[true]);
+    client.send(ClientMessage::Close);
+    assert!(matches!(client.control(), ServerMessage::Closed { .. }));
+    assert_eq!(stops(&client.provider), 1);
+    std::thread::sleep(THREE_PULSES);
+    assert_eq!(stops(&client.provider), 1);
+    comes_to(&told, &[true, false]);
+}
+
+#[test]
+fn a_window_that_goes_away_is_let_go_of_too() {
+    let (mut client, told) = telling();
+    let (_, sink) = client.open(1);
+    comes_to(&told, &[true]);
+    client.send(key(0xE3, true));
+    client.send(ClientMessage::List);
+    assert!(matches!(client.control(), ServerMessage::Windows { .. }));
+    sink.ended("the window was closed".into());
+    assert!(matches!(client.control(), ServerMessage::Closed { .. }));
+    eventually("the capture is kept", || stops(&client.provider) == 1);
+    comes_to(&told, &[true, false]);
+    let log = client.provider.log();
+    assert_eq!(
+        log[log.len() - 2..],
+        ["input Key { usage: 227, down: false, modifiers: 0 }", "stop"]
+    );
+    std::thread::sleep(THREE_PULSES);
+    assert_eq!(stops(&client.provider), 1);
+}
+
+#[test]
+fn opening_a_window_after_one_went_away_stops_only_the_old_one() {
+    let mut client = Client::connect();
+    let (_, sink) = client.open(1);
+    sink.ended("the window was closed".into());
+    assert!(matches!(client.control(), ServerMessage::Closed { .. }));
+    let (_, sink) = client.open(2);
+    std::thread::sleep(THREE_PULSES);
+    assert_eq!(stops(&client.provider), 1);
+    sink.frame(frame(true, 1));
+    assert_eq!(client.video().timestamp_us, 1, "and the new one goes on");
+}
+
+#[test]
+fn a_window_that_takes_long_to_open_is_waited_for_by_nobody_else() {
+    let provider = Arc::new(FakeProvider::default());
+    *provider.starting_takes.lock().unwrap() = Duration::from_secs(1);
+    // Asked of the session itself: with a window opening, the pulse has nothing else to do.
+    let (sender, _outgoing) = channel();
+    let session = Session {
+        provider: Arc::clone(&provider) as Arc<dyn WindowProvider>,
+        outbox: Arc::new(Outbox {
+            queue: Mutex::new(Some(sender)),
+            queued_frames: Arc::default(),
+            sound: Arc::default(),
+            direct: Mutex::new(None),
+        }),
+        current: Arc::default(),
+        current_sink: Mutex::new(None),
+        connection: Mutex::default(),
+        resting: Arc::default(),
+        hears: Mutex::default(),
+        turn: Mutex::new(()),
+        pacing: Chosen::new(None),
+        offers: None,
+        records: Arc::default(),
+        copying: Arc::default(),
+        held: Mutex::default(),
+    };
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            session.handle(ClientMessage::Open {
+                window: 1,
+                options: CaptureOptions::default(),
+            });
+        });
+        eventually("it does not start", || !provider.log().is_empty());
+        let asked = Instant::now();
+        session.stop_ended();
+        assert!(asked.elapsed() < Duration::from_millis(500));
+    });
+    assert!(session.sink().is_some());
+    assert_eq!(stops(&provider), 0);
+}
+
+impl Client {
+    /// Until what was said before has been dealt with, passing over statistics, which come
+    /// by themselves.
+    fn settled(&mut self) {
+        self.send(ClientMessage::List);
+        loop {
+            match self.control() {
+                ServerMessage::Windows { .. } => return,
+                ServerMessage::Stats { .. } => {}
+                other => panic!("unexpected {other:?}"),
+            }
+        }
+    }
+
+    fn rest(&mut self, resting: bool) {
+        self.send(ClientMessage::Rest { resting });
+        self.settled();
+    }
+
+    fn asked(&self, what: &str) -> usize {
+        self.provider.log().iter().filter(|line| *line == what).count()
+    }
+
+    fn frames_per_second(&self) -> u32 {
+        self.provider.rates.lock().unwrap().last().unwrap().1
+    }
+
+    /// The next frame, passing over statistics.
+    fn next_video(&mut self) -> VideoFrame {
+        loop {
+            let (kind, payload) = self.next();
+            if kind == FRAME_VIDEO {
+                return VideoFrame::decode(payload).expect("a video frame");
+            }
+            let message = ServerMessage::decode(&payload);
+            assert!(matches!(message, Some(ServerMessage::Stats { .. })), "{message:?}");
+        }
+    }
+}
+
+#[test]
+fn a_client_that_nobody_looks_at_is_sent_nothing_until_somebody_does() {
+    let (mut client, told) = telling();
+    let (_, sink) = client.open(2);
+    sink.frame(frame(true, 1));
+    assert_eq!(client.next_video().timestamp_us, 1);
+    client.send(ClientMessage::Shown { timestamp_us: 1 });
+    comes_to(&told, &[true]);
+
+    client.rest(true);
+    assert_eq!(client.frames_per_second(), 1);
+    comes_to(&told, &[true, false]);
+    let asked = client.asked("keyframe");
+    sink.frame(frame(false, 2));
+    sink.frame(frame(true, 3));
+    client.send(ClientMessage::Keyframe { mend: false });
+    client.send(ClientMessage::Keyframe { mend: true });
+    // Said twice, it is said once.
+    client.rest(true);
+    assert_eq!(client.asked("keyframe"), asked);
+    comes_to(&told, &[true, false]);
+    // The capture itself goes on, and so does what says the connection carries.
+    assert_eq!(stops(&client.provider), 0);
+    for _ in 0..2 {
+        assert!(matches!(client.control(), ServerMessage::Stats { steady: true, .. }));
+    }
+
+    let rates = client.provider.rates.lock().unwrap().len();
+    client.rest(false);
+    assert_eq!(client.provider.rates.lock().unwrap()[rates..], [(2_000_000, 30)]);
+    assert_eq!(client.asked("keyframe"), asked + 1);
+    // It goes on from a frame that builds on none that was left out.
+    sink.frame(frame(false, 4));
+    sink.frame(frame(true, 5));
+    sink.frame(frame(false, 6));
+    assert_eq!(client.next_video().timestamp_us, 5);
+    assert_eq!(client.next_video().timestamp_us, 6);
+    comes_to(&told, &[true, false, true]);
+    client.rest(false);
+    assert_eq!(client.asked("keyframe"), asked + 1);
+
+    client.rest(true);
+    client.send(ClientMessage::Close);
+    while !matches!(client.control(), ServerMessage::Closed { .. }) {}
+    comes_to(&told, &[true, false, true, false]);
+}
+
+#[test]
+fn a_pacer_that_changes_its_mind_does_not_end_the_rest() {
+    let serving = Serving {
+        pacing: Chosen::new(None),
+        ..Serving::default()
+    };
+    let mut client = Client::served_with(serving.clone());
+    client.open(2);
+    client.rest(true);
+    let before = client.provider.rates.lock().unwrap().len();
+    // Another strategy is chosen, which a running stream follows with a rate of its own.
+    let mut other = Client::served_with(serving);
+    other.send(ClientMessage::Choose {
+        pacing: Some("gcc:start=1000000".to_string()),
+        transport: None,
+        repair: None,
+    });
+    assert!(matches!(other.control(), ServerMessage::Chosen { problem: None, .. }));
+    let provider = Arc::clone(&client.provider);
+    eventually("the choice is not followed", || {
+        provider.rates.lock().unwrap().len() > before
+    });
+    assert_eq!(client.provider.rates.lock().unwrap()[before..], [(1_000_000, 1)]);
+    client.rest(false);
+    assert_eq!(client.provider.rates.lock().unwrap().last(), Some(&(1_000_000, 30)));
+}
+
+#[test]
+fn a_window_opened_while_nobody_looks_waits_for_somebody() {
+    let (mut client, told) = telling();
+    client.rest(true);
+    assert!(told.lock().unwrap().is_empty(), "there is no window yet");
+    let (_, sink) = client.open(2);
+    client.settled();
+    assert_eq!(client.asked("keyframe"), 0);
+    assert_eq!(client.frames_per_second(), 1);
+    for _ in 0..2 {
+        assert!(matches!(client.control(), ServerMessage::Stats { steady: true, .. }));
+    }
+    assert!(told.lock().unwrap().is_empty());
+    sink.frame(frame(true, 1));
+    client.rest(false);
+    assert_eq!(client.asked("keyframe"), 1);
+    assert_eq!(client.frames_per_second(), 30);
+    comes_to(&told, &[true]);
+    sink.frame(frame(true, 2));
+    assert_eq!(client.next_video().timestamp_us, 2);
+}
+
+#[test]
+fn the_first_picture_after_a_rest_is_asked_for_until_it_comes() {
+    let mut client = Client::connect();
+    let (_, sink) = client.open(2);
+    client.rest(true);
+    client.rest(false);
+    let asked = client.asked("keyframe");
+    // What was asked for does not come, and a picture that does not change sends nothing.
+    let provider = Arc::clone(&client.provider);
+    let keyframes = move || provider.log().iter().filter(|line| *line == "keyframe").count();
+    eventually("it is not asked for again", || keyframes() > asked);
+    sink.frame(frame(true, 1));
+    assert_eq!(client.next_video().timestamp_us, 1);
+    let asked = client.asked("keyframe");
+    std::thread::sleep(THREE_PULSES);
+    assert_eq!(client.asked("keyframe"), asked, "it has come");
 }

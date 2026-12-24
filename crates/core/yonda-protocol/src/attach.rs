@@ -2,7 +2,7 @@
 //!
 //! Unlike the port stream, both sides talk, and video does not fit in JSON lines. So the
 //! channel carries frames: a 4-byte big-endian length, one byte saying what kind of frame it
-//! is, then the payload. Control frames hold one JSON message; video frames are binary.
+//! is, then the payload. Control frames hold one JSON message; video and sound are binary.
 
 use std::io::{self, Read, Write};
 
@@ -12,6 +12,8 @@ use serde::{Deserialize, Serialize};
 pub const FRAME_CONTROL: u8 = 1;
 /// A frame whose payload is one encoded picture ([`VideoFrame`]).
 pub const FRAME_VIDEO: u8 = 2;
+/// A frame whose payload is 20 ms of sound ([`SoundPacket`](crate::sound::SoundPacket)).
+pub const FRAME_SOUND: u8 = 3;
 
 /// Larger frames are treated as a broken stream, not allocated.
 pub const MAX_FRAME_LENGTH: usize = 32 * 1024 * 1024;
@@ -155,6 +157,11 @@ pub struct Clipboard {
     /// A picture, such as a screenshot: a PNG file in base64.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub png: Option<String>,
+    /// Files, by their paths on the machine this is sent to, where they are already. `text`
+    /// has the same paths, one a line, for a host that does not know of files. Not said by a
+    /// host.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<String>,
 }
 
 impl Clipboard {
@@ -164,7 +171,8 @@ impl Clipboard {
     /// Whether there is anything in it to carry, and not too much.
     pub fn is_worth_carrying(&self) -> bool {
         let length = |part: &Option<String>| part.as_ref().map_or(0, String::len);
-        (1..=Self::MOST).contains(&(length(&self.text) + length(&self.png)))
+        let files: usize = self.files.iter().map(String::len).sum();
+        (1..=Self::MOST).contains(&(length(&self.text) + length(&self.png) + files))
     }
 }
 
@@ -272,6 +280,21 @@ pub enum ClientMessage {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         repair: Option<String>,
     },
+    /// Nobody can see what this client is sent (`resting`), or somebody can again. A host
+    /// sends no picture meanwhile, and goes on from the present afterwards. It holds for
+    /// the connection, also for a window opened later, until said otherwise. Hosts that do
+    /// not know it go on sending.
+    Rest {
+        resting: bool,
+    },
+    /// The client would hear what sounds in the window it has open, in one of these
+    /// `codecs` ([`crate::sound::OPUS`]), or, without any, not any more. Like
+    /// [`ClientMessage::Rest`] it holds for the connection until said again, and is answered
+    /// with [`ServerMessage::Sound`]. Hosts that do not know it say nothing and send none.
+    Hear {
+        #[serde(default)]
+        codecs: Vec<String>,
+    },
 }
 
 fn is_zero(number: &u32) -> bool {
@@ -293,6 +316,11 @@ pub enum ServerMessage {
     },
     Windows {
         windows: Vec<WindowInfo>,
+        /// Whether the host's screen is locked, or shows another person's session: its
+        /// windows cannot be used then. Left out by a host that cannot tell, or is from
+        /// before it was said.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        locked: Option<bool>,
     },
     /// Video frames for `window` follow. `width` and `height` are the picture's, in pixels.
     /// `stream` is the number its frames carry when they come in datagrams, which do not
@@ -307,18 +335,12 @@ pub enum ServerMessage {
         stream: Option<u8>,
     },
     /// The window's stream ended: it was closed here or on the host, or could not be captured.
-    Closed {
-        reason: String,
-    },
+    Closed { reason: String },
     /// The person copied something in what they are shown, and this is what the host's
     /// clipboard holds now.
-    Clipboard {
-        clipboard: Clipboard,
-    },
+    Clipboard { clipboard: Clipboard },
     /// A request could not be carried out. The connection stays usable.
-    Error {
-        message: String,
-    },
+    Error { message: String },
     /// The host also listens for a direct connection (QUIC, over UDP) on `port`, at the
     /// address this connection reached it at. A client that can get there says so with
     /// [`ClientMessage::Direct`] on that connection, and from then on video comes over it,
@@ -366,6 +388,17 @@ pub enum ServerMessage {
         /// What a loss is answered with; not said by a host from before there was a choice.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         repair: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        problem: Option<String>,
+    },
+    /// Whether the sound of `stream` follows, and in which `codec`: none if none does. With
+    /// a `problem` it was asked for and cannot be had. Said after each
+    /// [`ServerMessage::Opened`] to a client that ever said [`ClientMessage::Hear`], in
+    /// answer to that while a window is open, and when sound that was coming ends.
+    Sound {
+        stream: u8,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        codec: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         problem: Option<String>,
     },
@@ -556,21 +589,43 @@ mod tests {
         let text = String::from_utf8(
             ServerMessage::Windows {
                 windows: vec![display.clone()],
+                locked: None,
             }
             .encode(),
         )
         .unwrap();
         assert!(text.contains(r#""kind":"display""#), "{text}");
+        assert!(!text.contains("locked"), "a host that cannot tell says nothing: {text}");
         assert_eq!(
             ServerMessage::decode(text.as_bytes()),
-            Some(ServerMessage::Windows { windows: vec![display] })
+            Some(ServerMessage::Windows {
+                windows: vec![display],
+                locked: None
+            })
         );
 
         let older = br#"{"type":"windows","windows":[{"id":7,"title":"t","app":"a","width":1,"height":1}]}"#;
-        let Some(ServerMessage::Windows { windows }) = ServerMessage::decode(older) else {
+        let Some(ServerMessage::Windows { windows, locked }) = ServerMessage::decode(older) else {
             panic!("expected windows")
         };
         assert_eq!(windows[0].kind, WindowKind::Window);
+        assert_eq!(locked, None);
+    }
+
+    #[test]
+    fn a_host_says_with_its_windows_whether_it_is_locked() {
+        for (locked, text) in [
+            (Some(true), r#"{"type":"windows","windows":[],"locked":true}"#),
+            (Some(false), r#"{"type":"windows","windows":[],"locked":false}"#),
+            (None, r#"{"type":"windows","windows":[]}"#),
+        ] {
+            let message = ServerMessage::Windows {
+                windows: Vec::new(),
+                locked,
+            };
+            assert_eq!(String::from_utf8(message.encode()).unwrap(), text);
+            assert_eq!(ServerMessage::decode(text.as_bytes()), Some(message));
+        }
     }
 
     #[test]
@@ -593,6 +648,12 @@ mod tests {
             r#"{"type":"stats","delayMs":120,"bitrate":4000000,"sentBitrate":900000,"framesPerSecond":30}"#
         );
         assert_eq!(ServerMessage::decode(&stats.encode()), Some(stats));
+        let rest = ClientMessage::Rest { resting: true };
+        assert_eq!(
+            String::from_utf8(rest.encode()).unwrap(),
+            r#"{"type":"rest","resting":true}"#
+        );
+        assert_eq!(ClientMessage::decode(&rest.encode()), Some(rest));
         let steady = ServerMessage::Stats {
             steady: true,
             delay_ms: 1,
@@ -604,6 +665,34 @@ mod tests {
             String::from_utf8(steady.encode()).unwrap(),
             r#"{"type":"stats","steady":true,"delayMs":1,"bitrate":2,"sentBitrate":3,"framesPerSecond":4}"#
         );
+    }
+
+    #[test]
+    fn sound_is_asked_for_by_what_can_be_decoded() {
+        let hear = |codecs: &[&str]| ClientMessage::Hear {
+            codecs: codecs.iter().map(|codec| codec.to_string()).collect(),
+        };
+        let text = |message: &ClientMessage| String::from_utf8(message.encode()).unwrap();
+        assert_eq!(text(&hear(&["opus"])), r#"{"type":"hear","codecs":["opus"]}"#);
+        assert_eq!(text(&hear(&[])), r#"{"type":"hear","codecs":[]}"#);
+        assert_eq!(ClientMessage::decode(br#"{"type":"hear"}"#), Some(hear(&[])));
+
+        let sound = |codec: Option<&str>, problem: Option<&str>| ServerMessage::Sound {
+            stream: 4,
+            codec: codec.map(str::to_string),
+            problem: problem.map(str::to_string),
+        };
+        for (message, text) in [
+            (
+                sound(Some("opus"), None),
+                r#"{"type":"sound","stream":4,"codec":"opus"}"#,
+            ),
+            (sound(None, Some("no")), r#"{"type":"sound","stream":4,"problem":"no"}"#),
+            (sound(None, None), r#"{"type":"sound","stream":4}"#),
+        ] {
+            assert_eq!(String::from_utf8(message.encode()).unwrap(), text);
+            assert_eq!(ServerMessage::decode(text.as_bytes()), Some(message));
+        }
     }
 
     #[test]
@@ -786,6 +875,7 @@ mod tests {
                     height: 900,
                     kind: WindowKind::Window,
                 }],
+                locked: Some(true),
             },
             ServerMessage::Opened {
                 window: 7,
@@ -847,7 +937,7 @@ mod tests {
         let copied = ServerMessage::Clipboard {
             clipboard: Clipboard {
                 text: Some("你好".into()),
-                png: None,
+                ..Default::default()
             },
         };
         let text = String::from_utf8(copied.encode()).unwrap();
@@ -856,10 +946,18 @@ mod tests {
 
         let of = |length| Clipboard {
             text: Some("x".repeat(length)),
-            png: None,
+            ..Default::default()
         };
         assert!(of(1).is_worth_carrying() && of(Clipboard::MOST).is_worth_carrying());
         assert!(!of(0).is_worth_carrying() && !of(Clipboard::MOST + 1).is_worth_carrying());
         assert!(!Clipboard::default().is_worth_carrying());
+
+        let files = |length| Clipboard {
+            files: vec!["x".repeat(length)],
+            ..Default::default()
+        };
+        assert!(files(1).is_worth_carrying() && !files(Clipboard::MOST + 1).is_worth_carrying());
+        let text = String::from_utf8(serde_json::to_vec(&files(1)).unwrap()).unwrap();
+        assert_eq!(text, r#"{"files":["x"]}"#);
     }
 }

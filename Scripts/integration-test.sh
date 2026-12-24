@@ -407,6 +407,23 @@ if "$REMOTE_BIN" help | grep -q "host attach"; then
         swift test --package-path "$YONDA_TEST_SWIFT_PACKAGE" --skip-build --no-parallel --filter SessionLoopbackTests
     fi
 
+    step "app: nothing is sent while nobody sees the picture, and it is there at once afterwards"
+    OUT="$("$APP" --probe --host yonda-it "${ssh_opts[@]}" --window 1 --frames 40 --rest 3 2>&1)" || die "the picture did not come back: $OUT"
+    printf '%s\n' "$OUT" | grep '^rest: '
+    case "$OUT" in *"rest: 0 frames in"*"rest: first picture"*) ;; *) die "frames came while the client rested: $OUT" ;; esac
+
+    step "app: what sounds there arrives as it was, beside the picture, directly and inside SSH"
+    for way in true false; do
+      OUT="$(if [ "$way" = false ]; then export YONDA_DIRECT=off; fi
+        "$APP" --probe --host yonda-it "${ssh_opts[@]}" --window 1 --frames 40 --sound 2>&1)" || die "sound did not arrive: $OUT"
+      printf '%s\n' "$OUT" | grep '^sound: '
+      case "$OUT" in *"sound: 1000 Hz"*"quarters: pattern pattern pattern pattern"*) ;; *) die "it is not the tone, or not the picture: $OUT" ;; esac
+      YONDA_HOME="$TMP/home/.yonda" "$BIN" host report --every 600 --output "$TMP/record-sound.jsonl" > /dev/null 2>&1 || die "no record of the stream with sound"
+      grep -q '"sound":{"packets":' "$TMP/record-sound.jsonl" || die "the sound is not in the record"
+      grep -q "\"direct\":{\"connected\":$way}" "$TMP/record-sound.jsonl" || die "the stream did not go the way it should: direct $way"
+      if [ "$way" = false ] && grep -q '"direct":{"connected":true}' "$TMP/record-sound.jsonl"; then die "it went directly"; fi
+    done
+
     step "app: a client that says it lost frames is mended by the encoder, without a keyframe"
     here() { YONDA_HOME="$TMP/home/.yonda" "$BIN" host "$@"; }
     lost() { "$BIN" window yonda-it 1 --frames 90 --lose-after 60 "${ssh_opts[@]}" 2>&1 | grep -o '([0-9]* keyframes, [0-9]* that mend'; }

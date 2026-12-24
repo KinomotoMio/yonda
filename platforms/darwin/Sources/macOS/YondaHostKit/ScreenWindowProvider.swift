@@ -6,7 +6,7 @@ import YondaCore
 import YondaVideo
 
 /// This Mac's real windows and displays: listed and captured with ScreenCaptureKit, encoded with
-/// VideoToolbox, acted on through `InputInjector`. Needs the Screen Recording permission to
+/// VideoToolbox, heard through `SoundCapture`, acted on through `InputInjector`. Needs the Screen Recording permission to
 /// show anything and Accessibility to control anything.
 public final class ScreenWindowProvider: WindowProvider, @unchecked Sendable {
     private let lock = NSLock()
@@ -76,6 +76,7 @@ public final class ScreenWindowProvider: WindowProvider, @unchecked Sendable {
         let filter: SCContentFilter
         let size: CGSize
         let target: InputInjector.Target
+        let sounding: ScreenSound.What?
         if let displayID = lock.withLock({ displayEntries[window] }) {
             guard let display = content.displays.first(where: { $0.displayID == displayID }) else {
                 throw YondaError.Failed(message: "that display is no longer connected")
@@ -84,6 +85,7 @@ public final class ScreenWindowProvider: WindowProvider, @unchecked Sendable {
             filter = SCContentFilter(display: display, excludingWindows: [])
             size = CGSize(width: display.width, height: display.height)
             target = .display(displayID)
+            sounding = .display(displayID)
         } else {
             guard let found = content.windows.first(where: { $0.windowID == window }) else {
                 throw YondaError.Failed(message: "that window is no longer open")
@@ -91,6 +93,8 @@ public final class ScreenWindowProvider: WindowProvider, @unchecked Sendable {
             filter = SCContentFilter(desktopIndependentWindow: found)
             size = found.frame.size
             target = .window(found.windowID, process: found.owningApplication?.processID ?? 0)
+            let isOwn = found.owningApplication.map { ScreenSound.isYonda(process: $0.processID, bundle: $0.bundleIdentifier) }
+            sounding = isOwn == true ? nil : .window(filter)
         }
 
         // The picture is at the display's own resolution, shrunk only if the client cannot
@@ -123,7 +127,7 @@ public final class ScreenWindowProvider: WindowProvider, @unchecked Sendable {
 
         let state = Capture(
             encoder: encoder, handedOver: handedOver, sink: sink,
-            injector: InputInjector(target: target), awake: awake)
+            injector: InputInjector(target: target), sounding: sounding, awake: awake)
         let stream = SCStream(filter: filter, configuration: configuration, delegate: state)
         state.stream = stream
         state.configuration = configuration
@@ -142,6 +146,7 @@ public final class ScreenWindowProvider: WindowProvider, @unchecked Sendable {
 
     public func stop(capture: UInt64) {
         guard let state = lock.withLock({ captures.removeValue(forKey: capture) }) else { return }
+        state.sound?.stop()
         state.queue.sync { state.stopped = true }
         state.stream?.stopCapture { _ in }
         state.inputQueue.async { state.injector.finish() }
@@ -165,6 +170,21 @@ public final class ScreenWindowProvider: WindowProvider, @unchecked Sendable {
                 state.stream?.updateConfiguration(configuration) { _ in }
             }
         }
+    }
+
+    public func hear(capture: UInt64, bitrate: UInt32?) throws {
+        guard let state = lock.withLock({ captures[capture] }) else { return }
+        guard let bitrate = bitrate.map(Int.init) else {
+            state.sound?.stop()
+            state.sound = nil
+            return
+        }
+        if state.sound?.setBitRate(bitrate) == true { return }
+        guard let sounding = state.sounding else {
+            throw YondaError.Failed(message: "The sound of Yonda itself is not sent.")
+        }
+        state.sound = SoundCapture(bitRate: bitrate, source: ScreenSound(sounding), sink: state.sink)
+        if state.sound == nil { throw YondaError.Failed(message: "could not start the sound encoder") }
     }
 
     public func clipboardChanges() -> UInt64? { HostClipboard.changes }
@@ -225,7 +245,7 @@ public final class ScreenWindowProvider: WindowProvider, @unchecked Sendable {
         if let failure { throw failure }
     }
 
-    private static func explain(_ error: Error) -> String {
+    static func explain(_ error: Error) -> String {
         if !canSeeTheScreen {
             return "Yonda is not allowed to see this Mac's screen yet. "
                 + "Allow it in System Settings → Privacy & Security → Screen & System Audio Recording, then restart it."
@@ -242,7 +262,11 @@ private final class Capture: NSObject, SCStreamOutput, SCStreamDelegate, @unchec
     let handedOver: HandedOver
     let sink: FrameSink
     let injector: InputInjector
+    /// Nil where the sound would be Yonda's own.
+    let sounding: ScreenSound.What?
     private let awake: Awake?
+    /// The core asks for sound and stops a capture one after the other, never at once.
+    var sound: SoundCapture?
     var stream: SCStream?
     var configuration: SCStreamConfiguration?
     var lastPicture: CVPixelBuffer?
@@ -250,11 +274,12 @@ private final class Capture: NSObject, SCStreamOutput, SCStreamDelegate, @unchec
     var mend = false
     var stopped = false
 
-    init(encoder: H264Encoder, handedOver: HandedOver, sink: FrameSink, injector: InputInjector, awake: Awake?) {
+    init(encoder: H264Encoder, handedOver: HandedOver, sink: FrameSink, injector: InputInjector, sounding: ScreenSound.What?, awake: Awake?) {
         self.encoder = encoder
         self.handedOver = handedOver
         self.sink = sink
         self.injector = injector
+        self.sounding = sounding
         self.awake = awake
     }
 

@@ -46,6 +46,10 @@ final class Listener: WindowObserver, @unchecked Sendable {
         onMain { $0.listed(windows) }
     }
 
+    func locked(isLocked: Bool) {
+        onMain { $0.locked(isLocked) }
+    }
+
     func opened(window: UInt32, width: UInt32, height: UInt32, codec: String) {
         onMain { session in
             guard codec == "h264" else {
@@ -91,6 +95,14 @@ final class Listener: WindowObserver, @unchecked Sendable {
 
     func copied(clipboard: Clipboard) {
         onMain { $0.clipboard.copiedThere(clipboard) }
+    }
+
+    func hears(can: Bool, problem: String?) {
+        onMain { $0.hears(problem: can ? nil : problem) }
+    }
+
+    func audible() {
+        onMain { $0.audible() }
     }
 
     func failed(message: String) {

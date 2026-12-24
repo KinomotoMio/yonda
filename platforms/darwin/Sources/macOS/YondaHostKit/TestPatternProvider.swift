@@ -1,5 +1,6 @@
 import CoreMedia
 import Foundation
+import YondaAudio
 import YondaCore
 import YondaVideo
 
@@ -44,7 +45,8 @@ func handOver(to sink: FrameSink, remembering handedOver: HandedOver) -> H264Enc
 
 /// One made-up window showing the test pattern, encoded exactly as a real window would be.
 /// A click lights up the quarter it lands in and Escape clears it, so a test can tell from the
-/// picture alone that input made the round trip. Needs no permissions.
+/// picture alone that input made the round trip. It sounds too, a single tone, which is only
+/// ever sent. Needs no permissions.
 ///
 /// When `busy`, part of the picture is static that changes every frame, so the stream uses
 /// all the bits it is allowed: for testing a connection that cannot carry them.
@@ -61,14 +63,49 @@ public final class TestPatternProvider: WindowProvider, @unchecked Sendable {
         let encoder: H264Encoder
         let handedOver: HandedOver
         let timer: DispatchSourceTimer
+        let sink: FrameSink
+        var sound: Sound?
         var lit: Int?
         var number: UInt64 = 0
         var forceKeyframe = true
         var mend = false
-        init(encoder: H264Encoder, handedOver: HandedOver, timer: DispatchSourceTimer) {
+        init(encoder: H264Encoder, handedOver: HandedOver, timer: DispatchSourceTimer, sink: FrameSink) {
             self.encoder = encoder
             self.handedOver = handedOver
             self.timer = timer
+            self.sink = sink
+        }
+    }
+
+    /// The tone of one capture, in as many packets as time has passed for.
+    private final class Sound {
+        let encoder: OpusEncoder
+        let timer: DispatchSourceTimer
+        private var tone = Tone()
+        private var number: UInt32 = 0
+        private let began = DispatchTime.now()
+
+        init?(bitRate: Int, sink: FrameSink, queue: DispatchQueue) {
+            guard let encoder = OpusEncoder(bitRate: bitRate) else { return nil }
+            self.encoder = encoder
+            timer = DispatchSource.makeTimerSource(queue: queue)
+            timer.setEventHandler { [weak self] in self?.send(to: sink) }
+            timer.schedule(deadline: began + .milliseconds(20), repeating: .milliseconds(20), leeway: .milliseconds(1))
+            timer.resume()
+        }
+
+        deinit { timer.cancel() }
+
+        private func send(to sink: FrameSink) {
+            let passed = (DispatchTime.now().uptimeNanoseconds - began.uptimeNanoseconds) / 20_000_000
+            while number < passed {
+                let samples = tone.next()
+                if let data = encoder.encode(samples) {
+                    sink.sound(
+                        number: number, timestampUs: hostClockMicroseconds(), data: data, peak: Tone.peak(of: samples))
+                }
+                number += 1
+            }
         }
     }
 
@@ -90,7 +127,7 @@ public final class TestPatternProvider: WindowProvider, @unchecked Sendable {
         else { throw YondaError.Failed(message: "could not start the video encoder") }
 
         let timer = DispatchSource.makeTimerSource(queue: queue)
-        let state = Capture(encoder: encoder, handedOver: handedOver, timer: timer)
+        let state = Capture(encoder: encoder, handedOver: handedOver, timer: timer, sink: sink)
         let busy = busy
         timer.setEventHandler {
             state.number += 1
@@ -114,6 +151,7 @@ public final class TestPatternProvider: WindowProvider, @unchecked Sendable {
         queue.sync {
             guard let state = captures.removeValue(forKey: capture) else { return }
             state.timer.cancel()
+            state.sound = nil
             state.encoder.finish()
         }
     }
@@ -131,6 +169,22 @@ public final class TestPatternProvider: WindowProvider, @unchecked Sendable {
                 state.lit = nil
             default:
                 break
+            }
+        }
+    }
+
+    public func hear(capture: UInt64, bitrate: UInt32?) throws {
+        try queue.sync {
+            guard let state = captures[capture] else { return }
+            guard let bitrate else {
+                state.sound = nil
+                return
+            }
+            if let sound = state.sound {
+                sound.encoder.setBitRate(Int(bitrate))
+            } else {
+                state.sound = Sound(bitRate: Int(bitrate), sink: state.sink, queue: queue)
+                if state.sound == nil { throw YondaError.Failed(message: "could not start the sound encoder") }
             }
         }
     }

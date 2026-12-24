@@ -56,7 +56,13 @@ final class InputInjector {
         case .pointerUp(let x, let y, let button):
             buttonsDown.remove(button)
             let type: CGEventType = button == 0 ? .leftMouseUp : button == 1 ? .rightMouseUp : .otherMouseUp
-            try postMouse(type, x: x, y: y, button: button)
+            // A button must come up also where the window it went down in is gone: then it does
+            // where the pointer is.
+            if targetBounds() == nil, let pointer = CGEvent(source: nil)?.location {
+                postMouse(type, at: pointer, button: button)
+            } else {
+                try postMouse(type, x: x, y: y, button: button)
+            }
         case .scroll(let x, let y, let dx, let dy):
             // Scrolling goes to whatever is under the pointer, so put the pointer there first.
             try postMouse(.mouseMoved, x: x, y: y, button: 0)
@@ -108,6 +114,10 @@ final class InputInjector {
         guard let bounds = targetBounds() else { throw YondaError.Failed(message: "it is no longer there to act on") }
         let point = CGPoint(
             x: bounds.minX + min(max(x, 0), 1) * bounds.width, y: bounds.minY + min(max(y, 0), 1) * bounds.height)
+        postMouse(type, at: point, button: button, clicks: clicks)
+    }
+
+    private func postMouse(_ type: CGEventType, at point: CGPoint, button: UInt8, clicks: UInt8 = 1) {
         let mouseButton: CGMouseButton = button == 0 ? .left : button == 1 ? .right : .center
         let event = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: point, mouseButton: mouseButton)
         event?.setIntegerValueField(.mouseEventClickState, value: Int64(max(clicks, 1)))

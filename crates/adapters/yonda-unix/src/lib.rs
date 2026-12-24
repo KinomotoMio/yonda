@@ -60,3 +60,17 @@ pub fn strategies() -> Vec<yonda_protocol::strategy::Strategy> {
     all.extend(yonda_host::repair::strategies());
     all
 }
+
+/// Whether something let go of here is gone within a few seconds. A program that another test
+/// starts at that moment has a copy of every open file until it is running.
+#[cfg(test)]
+fn soon(is_so: impl Fn() -> bool) -> bool {
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while !is_so() {
+        if std::time::Instant::now() >= until {
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    true
+}

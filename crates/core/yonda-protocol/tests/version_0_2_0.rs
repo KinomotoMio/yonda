@@ -2,6 +2,7 @@
 //! copied from its source (tag `v0.2.0`) and stay as they are: it is in use.
 
 use yonda_protocol::HostMessage;
+use yonda_protocol::attach::{ClientMessage, Clipboard, InputEvent, ServerMessage, WindowInfo};
 use yonda_protocol::call::{Answer, Kept, Verdict, decode, encode};
 use yonda_protocol::notice::{Notice, NoticeAbout};
 
@@ -114,6 +115,53 @@ mod then {
         Snapshot,
         Calls,
         Ping,
+    }
+
+    /// What a host says to a client that is shown its windows, as far as it is tested here.
+    #[derive(Debug, PartialEq, Serialize, Deserialize)]
+    #[serde(tag = "type", rename_all = "camelCase")]
+    pub enum ServerMessage {
+        Windows { windows: Vec<WindowInfo> },
+    }
+
+    /// What a client says to a host it is shown a window of, as far as it is tested here.
+    #[derive(Debug, PartialEq, Serialize, Deserialize)]
+    #[serde(tag = "type", rename_all = "camelCase")]
+    pub enum ClientMessage {
+        Input { event: InputEvent },
+    }
+
+    #[derive(Debug, PartialEq, Serialize, Deserialize)]
+    #[serde(tag = "kind", rename_all = "camelCase")]
+    pub enum InputEvent {
+        Clipboard { clipboard: Clipboard },
+    }
+
+    #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+    pub struct Clipboard {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub text: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub png: Option<String>,
+    }
+
+    #[derive(Debug, PartialEq, Serialize, Deserialize)]
+    pub struct WindowInfo {
+        pub id: u32,
+        pub title: String,
+        pub app: String,
+        pub width: u32,
+        pub height: u32,
+        #[serde(default)]
+        pub kind: WindowKind,
+    }
+
+    #[derive(Debug, Default, PartialEq, Serialize, Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    pub enum WindowKind {
+        #[default]
+        Window,
+        Display,
     }
 
     /// Without the ports, which have not changed.
@@ -244,4 +292,56 @@ fn what_a_later_version_adds_costs_only_itself() {
     let notices = HostMessage::decode(line).unwrap().notices.unwrap();
     assert_eq!(notices.len(), 1);
     assert_eq!(notices[0].about, NoticeAbout::Unknown);
+}
+
+#[test]
+fn the_windows_of_a_locked_host_are_listed_by_an_older_client_too() {
+    let windows = vec![WindowInfo {
+        id: 7,
+        title: "t".to_string(),
+        app: "a".to_string(),
+        bundle: None,
+        width: 1,
+        height: 2,
+        kind: Default::default(),
+    }];
+    let now = ServerMessage::Windows {
+        windows: windows.clone(),
+        locked: Some(true),
+    };
+    let then::ServerMessage::Windows { windows: then } =
+        serde_json::from_slice(&now.encode()).expect("0.2.0 reads the list");
+    assert_eq!((then.len(), then[0].id), (1, 7));
+
+    let older = serde_json::to_vec(&then::ServerMessage::Windows { windows: then }).unwrap();
+    let read = ServerMessage::decode(&older);
+    assert_eq!(read, Some(ServerMessage::Windows { windows, locked: None }));
+}
+
+#[test]
+fn an_older_host_is_given_the_paths_of_files_as_text() {
+    let clipboard = |files| Clipboard {
+        text: Some("/a\n/b".to_string()),
+        png: None,
+        files,
+    };
+    let paste = |files| ClientMessage::Input {
+        event: InputEvent::Clipboard {
+            clipboard: clipboard(files),
+        },
+    };
+    let now = paste(vec!["/a".to_string(), "/b".to_string()]);
+    let then::ClientMessage::Input {
+        event: then::InputEvent::Clipboard { clipboard: read },
+    } = serde_json::from_slice(&now.encode()).expect("0.2.0 reads the clipboard");
+    assert_eq!((read.text.as_deref(), read.png.as_ref()), (Some("/a\n/b"), None));
+    assert_eq!(ClientMessage::decode(&now.encode()), Some(now));
+
+    // From an older client there are none, and this version adds nothing to one without.
+    let older = serde_json::to_vec(&then::ClientMessage::Input {
+        event: then::InputEvent::Clipboard { clipboard: read },
+    })
+    .unwrap();
+    assert_eq!(ClientMessage::decode(&older), Some(paste(Vec::new())));
+    assert_eq!(paste(Vec::new()).encode(), older);
 }

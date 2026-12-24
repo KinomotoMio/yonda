@@ -41,9 +41,12 @@ struct HostWindows: View {
                 Button("Try Again", action: session.retryWindows).buttonStyle(.glass)
             }
             .font(.callout)
-        } else if !windows.isEmpty {
+        } else if !windows.isEmpty || session.isLocked {
             VStack(alignment: .leading, spacing: 16) {
                 Text("Windows on \(session.hostLabel)").font(.title2.weight(.semibold))
+                if session.isLocked {
+                    Label(session.lockedNote, systemImage: "lock").font(.callout).foregroundStyle(.secondary)
+                }
                 Tiles {
                     ForEach(windows, id: \.id) { window in
                         Tile(title: window.title, detail: window.kind == .window ? window.app : nil, action: { session.open(window.id) }) {

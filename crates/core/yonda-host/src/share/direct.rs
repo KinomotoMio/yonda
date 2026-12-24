@@ -13,6 +13,7 @@ use std::time::Duration;
 
 use yonda_protocol::attach::{ClientMessage, VideoFrame};
 pub use yonda_protocol::record::{PathState, Span};
+use yonda_protocol::sound::SoundPacket;
 use yonda_protocol::strategy::Choice;
 
 /// Why a frame was not sent.
@@ -71,6 +72,10 @@ pub trait Link: Send + Sync {
         most_waiting: usize,
         spares: &dyn Fn(usize) -> usize,
     ) -> Result<Sent, NotSent>;
+    /// Sends the last of `packets` of `stream`'s sound in a datagram, with as many of those
+    /// before it as fit (`yonda_protocol::datagram::split_sound`), whatever still waits to
+    /// leave. Returns how many bytes it was, 0 if not even the last one fits.
+    fn send_sound(&self, stream: u8, packets: &[SoundPacket]) -> Result<usize, NotSent>;
     /// Sends a datagram that carries nothing, of `bytes` or as many of them as one holds:
     /// the `index`th of probe `cluster`, marked as `stream`'s
     /// (`yonda_protocol::datagram::padding`). Returns how many bytes it was.

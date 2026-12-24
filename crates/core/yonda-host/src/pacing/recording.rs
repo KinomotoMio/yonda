@@ -247,7 +247,8 @@ pub fn replay(about: &About, lines: &[Line], choice: Option<&Choice>, origin: In
             | Event::Mend { .. }
             | Event::KeyframeAsked {}
             | Event::Gaps { .. }
-            | Event::Path(_) => {
+            | Event::Path(_)
+            | Event::Sound { .. } => {
                 record.note_at(line.us, line.event.clone());
             }
         }
@@ -335,6 +336,29 @@ mod tests {
         again_lines.sort_by_key(|line| line.us);
         assert_eq!(again_lines, lines);
         assert_eq!(again.about().pacing, "steps");
+    }
+
+    #[test]
+    fn sound_on_a_record_changes_nothing_a_pacer_decides() {
+        let began = Instant::now();
+        let record = recorded("steps", began);
+        let lines = record.lines();
+        let sound = |second: u64| Line {
+            us: second * 1_000_000 + 7,
+            event: Event::Sound {
+                packets: 50,
+                bytes: 15_000,
+                twice: 3,
+            },
+        };
+        let mut with_sound: Vec<Line> = lines.iter().cloned().chain((1..20).map(sound)).collect();
+        with_sound.sort_by_key(|line| line.us);
+        let played = |lines: &[Line]| replay(record.about(), lines, None, began).unwrap().lines();
+        let (without, mut with) = (played(&lines), played(&with_sound));
+        let all = with.len();
+        with.retain(|line| !matches!(line.event, Event::Sound { .. }));
+        assert_eq!(all - with.len(), 19, "it is still on the record");
+        assert_eq!(with, without);
     }
 
     #[test]
