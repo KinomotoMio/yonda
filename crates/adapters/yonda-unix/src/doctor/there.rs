@@ -5,10 +5,12 @@
 use std::process::Command;
 use std::time::Duration;
 
+use yonda_client::Trouble;
 use yonda_protocol::call::decode;
 use yonda_protocol::doctor::{By, Finding, Report, State};
 
 use super::VERSION;
+use crate::connect_failure;
 use crate::limited::{self, Ran};
 use crate::ssh_control::SshControl;
 use crate::system_ssh::host_command;
@@ -50,19 +52,14 @@ pub fn judge(ran: &Ran) -> (Report, Option<String>) {
                     there = Some(report);
                     findings
                 }
-                (None, 255) => {
+                (None, 126 | 127 | 255) => {
                     let errors = String::from_utf8_lossy(errors);
-                    let finding = refused(&errors);
-                    if finding.fact == "ssh_other" {
+                    let trouble = connect_failure::judge(&errors, *status);
+                    if trouble == Trouble::Other {
                         said = errors.lines().rfind(|line| !line.trim().is_empty()).map(str::to_string);
                     }
-                    vec![finding]
+                    vec![in_the_way(trouble)]
                 }
-                (None, 126 | 127) => vec![problem(
-                    "no_yonda",
-                    "ssh gets there, but finds no yonda it can run.",
-                    "Install Yonda there, or say where it is with --remote-yonda.",
-                )],
                 (None, 2) => vec![
                     unknown("older", "The yonda that ssh finds there does not know doctor yet.").to_do(
                         By::Person,
@@ -101,65 +98,42 @@ fn reached(there: &Report) -> Vec<Finding> {
     findings
 }
 
-/// Why ssh did not get in, from what it wrote. The last line that tells is the one that
-/// decided it: before it may be a key that could not be read, or an address that did not answer.
-fn refused(errors: &str) -> Finding {
-    // The ssh that was started for a machine on the way writes here too, before this one,
-    // which then has no address to name.
-    let has_way = errors.contains("UNKNOWN port 65535");
-    let finding = errors.lines().rev().find_map(|line| told_by(line, has_way));
-    finding.unwrap_or_else(|| problem("ssh_other", "ssh could not connect.", TRY_IN_TERMINAL))
-}
-
-fn told_by(line: &str, has_way: bool) -> Option<Finding> {
-    let says = |phrases: &[&str]| phrases.iter().any(|phrase| line.contains(phrase));
-    let is_refused = says(&["Connection refused"]);
-    // A greeting from over there is among these lines, and may say anything.
-    let is_of_connecting = says(&["connect to host", "open failed: connect failed"]);
-    let is_unreachable = says(&[
-        "Connection timed out during banner exchange",
-        "No route to host",
-        "Network is unreachable",
-        "Host is down",
-    ]) || is_of_connecting && says(&["timed out"])
-        || line.starts_with("Connection to ") && line.trim_end().ends_with("timed out");
-    Some(
-        if says(&["Host key verification failed", "HOST IDENTIFICATION HAS CHANGED"]) {
-            problem(
-                "host_key",
-                "ssh does not recognise that machine's key.",
-                "Run ssh to it once in Terminal and compare the key. Do not switch the check off.",
-            )
-        } else if says(&["Could not resolve hostname"]) {
-            problem(
-                "no_such_name",
-                "ssh does not know that name.",
-                "Check how it is written, here and in ~/.ssh/config.",
-            )
-        } else if says(&["Permission denied (", "Too many authentication failures"]) {
-            problem(
-                "needs_answer",
-                "ssh cannot get in without asking something. The app cannot answer; yonda up in Terminal can.",
-                "Set up a key that ssh can use without asking.",
-            )
-        } else if (is_refused || is_unreachable) && has_way && line.contains("connect to host") {
-            problem(
-                "way_blocked",
-                "A machine that ssh goes through on the way does not answer.",
-                "Check the one that ProxyJump or ProxyCommand names in ~/.ssh/config.",
-            )
-        } else if is_refused {
-            problem("refused", "Nothing answers ssh there.", "Switch on Remote Login there.")
-        } else if is_unreachable {
-            problem(
-                "unreachable",
-                "The other machine cannot be reached.",
-                "Wake it, and check that both are on a network that joins them.",
-            )
-        } else {
-            return None;
-        },
-    )
+/// Why nothing came back from there. How ssh's words are read is in `connect_failure`.
+fn in_the_way(trouble: Trouble) -> Finding {
+    match trouble {
+        Trouble::HostKey | Trouble::HostKeyChanged => problem(
+            "host_key",
+            "ssh does not recognise that machine's key.",
+            "Run ssh to it once in Terminal and compare the key. Do not switch the check off.",
+        ),
+        Trouble::NoSuchName => problem(
+            "no_such_name",
+            "ssh does not know that name.",
+            "Check how it is written, here and in ~/.ssh/config.",
+        ),
+        Trouble::NeedsAnswer => problem(
+            "needs_answer",
+            "ssh cannot get in without asking something. The app cannot answer; yonda up in Terminal can.",
+            "Set up a key that ssh can use without asking.",
+        ),
+        Trouble::WayBlocked => problem(
+            "way_blocked",
+            "A machine that ssh goes through on the way does not answer.",
+            "Check the one that ProxyJump or ProxyCommand names in ~/.ssh/config.",
+        ),
+        Trouble::Refused => problem("refused", "Nothing answers ssh there.", "Switch on Remote Login there."),
+        Trouble::Unreachable => problem(
+            "unreachable",
+            "The other machine cannot be reached.",
+            "Wake it, and check that both are on a network that joins them.",
+        ),
+        Trouble::NotInstalled => problem(
+            "no_yonda",
+            "ssh gets there, but finds no yonda it can run.",
+            "Install Yonda there, or say where it is with --remote-yonda.",
+        ),
+        Trouble::Other => problem("ssh_other", "ssh could not connect.", TRY_IN_TERMINAL),
+    }
 }
 
 fn problem(fact: &str, says: &str, what: &str) -> Finding {

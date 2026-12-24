@@ -17,6 +17,7 @@
 //! | whether somebody is at the machine | [`presence`] |
 //! | when a connected client was heard, and telling other programs of it | [`connected`], with [`marks`] |
 //! | `PortForwarder` | [`ssh_control`], kept alive by [`system_ssh`] |
+//! | why a host could not be reached | [`connect_failure`], from what `ssh` wrote |
 //! | the two-way stream a window channel runs over | [`connect`] (client), [`attach`] (host) |
 //! | when a file was dropped, and getting it across | [`drop`] |
 //! | settings, and where the trace goes | [`settings`] |
@@ -35,6 +36,7 @@ pub mod calls;
 pub mod clipboard;
 pub mod condition;
 pub mod connect;
+pub mod connect_failure;
 pub mod connected;
 pub mod doctor;
 pub mod drop;
