@@ -84,6 +84,11 @@ pub trait WindowObserver: Send + Sync {
     /// The host answered. Nothing else is reported before this.
     fn connected(&self, hostname: Option<String>);
     fn windows(&self, windows: Vec<WindowInfo>);
+    /// Whether the host's screen is locked or shows another person's session, so that its
+    /// windows cannot be used. Said before each `windows`, by a host that can tell.
+    fn locked(&self, is_locked: bool) {
+        let _ = is_locked;
+    }
     /// Frames for `window` follow, `width` × `height` pixels, starting with a keyframe.
     fn opened(&self, window: u32, width: u32, height: u32, codec: String);
     fn frame(&self, frame: VideoFrame);
@@ -488,7 +493,12 @@ fn read_all(
                     greeted = true;
                     observer.connected(hostname)
                 }
-                Some(ServerMessage::Windows { windows }) => observer.windows(windows),
+                Some(ServerMessage::Windows { windows, locked }) => {
+                    if let Some(is_locked) = locked {
+                        observer.locked(is_locked);
+                    }
+                    observer.windows(windows)
+                }
                 Some(ServerMessage::Opened {
                     window,
                     width,
@@ -590,6 +600,9 @@ mod tests {
                 "windows {:?}",
                 windows.iter().map(|window| window.id).collect::<Vec<_>>()
             ));
+        }
+        fn locked(&self, is_locked: bool) {
+            self.note(format!("locked {is_locked}"));
         }
         fn opened(&self, window: u32, width: u32, height: u32, codec: String) {
             self.note(format!("opened {window} {width}x{height} {codec}"));
@@ -694,8 +707,17 @@ mod tests {
                 height: 1,
                 kind: Default::default(),
             }],
+            locked: None,
         });
         assert_eq!(next(&events), "windows [7]");
+        for locked in [true, false] {
+            host.says(ServerMessage::Windows {
+                windows: Vec::new(),
+                locked: Some(locked),
+            });
+            assert_eq!(next(&events), format!("locked {locked}"));
+            assert_eq!(next(&events), "windows []");
+        }
 
         client
             .open(

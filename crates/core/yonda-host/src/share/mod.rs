@@ -74,6 +74,12 @@ pub trait FrameSink: Send + Sync {
 /// Seam (platform): capturing, encoding and input, implemented once for each platform.
 pub trait WindowProvider: Send + Sync {
     fn list_windows(&self) -> Result<Vec<WindowInfo>, String>;
+    /// Whether the screen is locked, or shows another person's session, so that the windows
+    /// cannot be used until somebody unlocks it. `None` where that cannot be told. Asked each
+    /// time a client asks for the windows.
+    fn is_locked(&self) -> Option<bool> {
+        None
+    }
     fn start(
         &self,
         capture: u64,
@@ -841,7 +847,10 @@ impl Session {
         let (provider, outbox, current) = (&self.provider, &self.outbox, &self.current);
         match message {
             ClientMessage::List => outbox.control(match provider.list_windows() {
-                Ok(windows) => ServerMessage::Windows { windows },
+                Ok(windows) => ServerMessage::Windows {
+                    windows,
+                    locked: provider.is_locked(),
+                },
                 Err(message) => ServerMessage::Error { message },
             }),
             ClientMessage::Open { window, options } => {

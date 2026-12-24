@@ -306,6 +306,11 @@ pub enum ServerMessage {
     },
     Windows {
         windows: Vec<WindowInfo>,
+        /// Whether the host's screen is locked, or shows another person's session: its
+        /// windows cannot be used then. Left out by a host that cannot tell, or is from
+        /// before it was said.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        locked: Option<bool>,
     },
     /// Video frames for `window` follow. `width` and `height` are the picture's, in pixels.
     /// `stream` is the number its frames carry when they come in datagrams, which do not
@@ -320,18 +325,12 @@ pub enum ServerMessage {
         stream: Option<u8>,
     },
     /// The window's stream ended: it was closed here or on the host, or could not be captured.
-    Closed {
-        reason: String,
-    },
+    Closed { reason: String },
     /// The person copied something in what they are shown, and this is what the host's
     /// clipboard holds now.
-    Clipboard {
-        clipboard: Clipboard,
-    },
+    Clipboard { clipboard: Clipboard },
     /// A request could not be carried out. The connection stays usable.
-    Error {
-        message: String,
-    },
+    Error { message: String },
     /// The host also listens for a direct connection (QUIC, over UDP) on `port`, at the
     /// address this connection reached it at. A client that can get there says so with
     /// [`ClientMessage::Direct`] on that connection, and from then on video comes over it,
@@ -580,21 +579,43 @@ mod tests {
         let text = String::from_utf8(
             ServerMessage::Windows {
                 windows: vec![display.clone()],
+                locked: None,
             }
             .encode(),
         )
         .unwrap();
         assert!(text.contains(r#""kind":"display""#), "{text}");
+        assert!(!text.contains("locked"), "a host that cannot tell says nothing: {text}");
         assert_eq!(
             ServerMessage::decode(text.as_bytes()),
-            Some(ServerMessage::Windows { windows: vec![display] })
+            Some(ServerMessage::Windows {
+                windows: vec![display],
+                locked: None
+            })
         );
 
         let older = br#"{"type":"windows","windows":[{"id":7,"title":"t","app":"a","width":1,"height":1}]}"#;
-        let Some(ServerMessage::Windows { windows }) = ServerMessage::decode(older) else {
+        let Some(ServerMessage::Windows { windows, locked }) = ServerMessage::decode(older) else {
             panic!("expected windows")
         };
         assert_eq!(windows[0].kind, WindowKind::Window);
+        assert_eq!(locked, None);
+    }
+
+    #[test]
+    fn a_host_says_with_its_windows_whether_it_is_locked() {
+        for (locked, text) in [
+            (Some(true), r#"{"type":"windows","windows":[],"locked":true}"#),
+            (Some(false), r#"{"type":"windows","windows":[],"locked":false}"#),
+            (None, r#"{"type":"windows","windows":[]}"#),
+        ] {
+            let message = ServerMessage::Windows {
+                windows: Vec::new(),
+                locked,
+            };
+            assert_eq!(String::from_utf8(message.encode()).unwrap(), text);
+            assert_eq!(ServerMessage::decode(text.as_bytes()), Some(message));
+        }
     }
 
     #[test]
@@ -844,6 +865,7 @@ mod tests {
                     height: 900,
                     kind: WindowKind::Window,
                 }],
+                locked: Some(true),
             },
             ServerMessage::Opened {
                 window: 7,

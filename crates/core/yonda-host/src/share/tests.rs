@@ -22,6 +22,7 @@ struct FakeProvider {
     starting_takes: Mutex<Duration>,
     /// Why there is no sound to be had.
     no_sound: Mutex<Option<String>>,
+    locked: Mutex<Option<bool>>,
 }
 
 fn holding(text: &str) -> Clipboard {
@@ -70,6 +71,10 @@ impl WindowProvider for FakeProvider {
                 kind: Default::default(),
             },
         ])
+    }
+
+    fn is_locked(&self) -> Option<bool> {
+        *self.locked.lock().unwrap()
     }
 
     fn start(&self, capture: u64, window: u32, _: CaptureOptions, sink: Arc<dyn FrameSink>) -> Result<Picture, String> {
@@ -841,10 +846,24 @@ fn nothing_more_is_sent_while_what_was_sent_goes_unreported() {
 fn lists_windows() {
     let mut client = Client::connect();
     client.send(ClientMessage::List);
-    let ServerMessage::Windows { windows } = client.control() else {
+    let ServerMessage::Windows { windows, locked } = client.control() else {
         panic!("expected windows")
     };
     assert_eq!(windows.iter().map(|window| window.id).collect::<Vec<_>>(), [1, 2]);
+    assert_eq!(locked, None);
+}
+
+#[test]
+fn whether_the_host_is_locked_is_looked_at_each_time_the_windows_are_asked_for() {
+    let mut client = Client::connect();
+    for now in [Some(true), Some(false), None] {
+        *client.provider.locked.lock().unwrap() = now;
+        client.send(ClientMessage::List);
+        let ServerMessage::Windows { windows, locked } = client.control() else {
+            panic!("expected windows")
+        };
+        assert_eq!((windows.len(), locked), (2, now));
+    }
 }
 
 #[test]
