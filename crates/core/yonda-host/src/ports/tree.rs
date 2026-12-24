@@ -87,12 +87,25 @@ const INTERPRETERS: [&str; 3] = ["node", "bun", "deno"];
 /// They run a command in their own group, and hold what was typed into them.
 const EDITORS: [&str; 7] = ["vi", "vim", "nvim", "emacs", "nano", "pico", "hx"];
 
+/// Of the options an interpreter is given before the script, those whose value follows as an
+/// argument of its own.
+const WITH_A_VALUE: [&str; 8] = [
+    "-r",
+    "--require",
+    "--import",
+    "--loader",
+    "--experimental-loader",
+    "--preload",
+    "-C",
+    "--conditions",
+];
+
 /// What people call the agent that a process is, by the path of its program and the arguments
 /// it was started with, its own name first.
 pub fn agent_of(program: &str, arguments: &[String]) -> Option<&'static str> {
     let named = |path: &str| {
         let mut programs = PROGRAMS.iter();
-        programs.find_map(|(name, _, agent)| (last(path) == *name).then_some(*agent))
+        programs.find_map(|(name, _, agent)| is_called(last(path), name).then_some(*agent))
     };
     // Claude Code's program is called what its version is.
     let versioned = |path: &str| {
@@ -100,16 +113,42 @@ pub fn agent_of(program: &str, arguments: &[String]) -> Option<&'static str> {
         directory.ends_with("/claude/versions").then_some("Claude Code")
     };
     let script = || {
-        let mut given = arguments.iter().skip(1).take(2);
-        let script = given.find(|argument| !argument.starts_with('-'))?;
+        let script = script_of(arguments)?;
         let mut programs = PROGRAMS.iter();
-        let packaged = programs.find_map(|(_, package, agent)| script.contains(package).then_some(*agent));
+        let packaged = programs.find_map(|(_, packages, agent)| {
+            let is_in = |package: &&str| script.contains(*package);
+            packages.iter().any(is_in).then_some(*agent)
+        });
         packaged.or_else(|| named(script))
     };
     named(program)
         .or_else(|| versioned(program))
         .or_else(|| named(arguments.first()?))
         .or_else(|| INTERPRETERS.contains(&last(program)).then(script)?)
+}
+
+/// Whether a program file is the one of that `name`: also as a package for every system has it,
+/// and as it is called when downloaded, with the kind of machine it is for.
+fn is_called(file: &str, name: &str) -> bool {
+    file.strip_prefix(name).is_some_and(|rest| {
+        rest.is_empty() || rest == ".exe" || rest.starts_with("-aarch64-") || rest.starts_with("-x86_64-")
+    })
+}
+
+/// The script an interpreter was given, past its options.
+fn script_of(arguments: &[String]) -> Option<&str> {
+    let mut given = arguments.iter().skip(1).map(String::as_str);
+    while let Some(argument) = given.next() {
+        match argument {
+            // The next is the program itself.
+            "-e" | "--eval" | "-p" | "--print" | "-pe" => return None,
+            "run" => {}
+            _ if WITH_A_VALUE.contains(&argument) => _ = given.next(),
+            _ if argument.starts_with('-') => {}
+            _ => return Some(argument),
+        }
+    }
+    None
 }
 
 fn last(path: &str) -> &str {
@@ -597,12 +636,34 @@ pub(super) mod tests {
         assert_eq!(is(node, &["node", "/opt/homebrew/bin/codex"]), Some("Codex"));
         let package = "/x/node_modules/@anthropic-ai/claude-code/cli.js";
         assert_eq!(is(node, &["node", "--no-warnings", package]), Some("Claude Code"));
+        let sdk = "/x/node_modules/@anthropic-ai/claude-agent-sdk/cli.js";
+        for before in [
+            &["--no-warnings", "--enable-source-maps"][..],
+            &["-r", "./a.js", "--max-old-space-size=4096"],
+            &["--import", "tsx", "--"],
+            &["run"],
+        ] {
+            for script in [package, sdk] {
+                let arguments = [&["node"], before, &[script, "-p", "hello"]].concat();
+                assert_eq!(is(node, &arguments), Some("Claude Code"), "{arguments:?}");
+            }
+        }
+        assert_eq!(
+            is("/x/@anthropic-ai/claude-code/bin/claude.exe", &["-"]),
+            Some("Claude Code")
+        );
+        assert_eq!(is("/x/codex-aarch64-apple-darwin", &["-"]), Some("Codex"));
         // One that gave itself a name.
         assert_eq!(is(node, &["claude", "", ""]), Some("Claude Code"));
 
         assert_eq!(is("/Applications/Claude.app/Contents/MacOS/Claude", &[]), None);
         assert_eq!(is(node, &["node", "/x/claude/versions/server.js"]), None);
         assert_eq!(is(node, &["node", "build.js", "claude"]), None);
+        assert_eq!(is(node, &["node", "build.js", package]), None);
+        assert_eq!(is(node, &["node", "-e", package]), None);
+        assert_eq!(is(node, &["node", "-r", package, "server.js"]), None);
+        assert_eq!(is("/x/bin/claude-science", &[]), None);
+        assert_eq!(is("/x/bin/codex-code-mode-host", &[]), None);
         assert_eq!(is("/usr/bin/vim", &["vim", package]), None);
         assert_eq!(is("/usr/bin/tail", &["tail", "/x/codex"]), None);
     }

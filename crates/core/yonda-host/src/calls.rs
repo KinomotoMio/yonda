@@ -41,11 +41,15 @@ const LONGEST_TASK: usize = 60;
 /// with that one's variables.
 pub(crate) const AGENTS: [(&str, &str); 2] = [("CODEX_THREAD_ID", "Codex"), ("CLAUDE_CODE_SESSION_ID", "Claude Code")];
 
-/// What the program of each agent is called, the package its script comes in, and the name of
+/// What the program of each agent is called, the packages its script comes in, and the name of
 /// the agent, as above.
-pub(crate) const PROGRAMS: [(&str, &str, &str); 2] = [
-    ("codex", "/@openai/codex/", "Codex"),
-    ("claude", "/@anthropic-ai/claude-code/", "Claude Code"),
+pub(crate) const PROGRAMS: [(&str, &[&str], &str); 2] = [
+    ("codex", &["/@openai/codex/"], "Codex"),
+    (
+        "claude",
+        &["/@anthropic-ai/claude-code/", "/@anthropic-ai/claude-agent-sdk/"],
+        "Claude Code",
+    ),
 ];
 
 /// Where calls are kept on this machine, so that they outlive the programs that make and

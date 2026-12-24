@@ -148,8 +148,8 @@ fn arguments(given: &[u8]) -> Vec<String> {
     let Some((count, rest)) = split(given) else {
         return Vec::new();
     };
-    // Only the first are asked about, and one may be a whole program.
-    let first = rest.split(|&byte| byte == 0).take(count.min(3));
+    // Only the first are asked about, up to the script of an interpreter.
+    let first = rest.split(|&byte| byte == 0).take(count.min(16));
     first
         .map(|argument| String::from_utf8_lossy(argument).into_owned())
         .collect()
