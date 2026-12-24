@@ -440,6 +440,12 @@ extension LivePage: WKUIDelegate {
         return await panel.beginSheetModal(for: window) == .OK ? panel.urls : nil
     }
 
+    func webView(
+        _ web: WKWebView, decideMediaCapturePermissionsFor origin: WKSecurityOrigin, initiatedBy frame: WKFrameInfo, type: WKMediaCaptureType
+    ) async -> WKPermissionDecision {
+        PageCapture.decision(for: type, inFront: view.isInFront)
+    }
+
     private func dialog(_ message: String, buttons: [String], accessory: NSView? = nil) async -> NSApplication.ModalResponse {
         guard let window = view.window else { return .cancel }
         let alert = NSAlert()
