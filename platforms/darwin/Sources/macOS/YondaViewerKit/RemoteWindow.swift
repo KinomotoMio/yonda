@@ -242,8 +242,8 @@ final class RemoteWindow {
 
     /// The connection has ended. The servers have their own, and stay.
     func disconnected(failure: ConnectionFailure?) {
-        if isFirst { session.windowsLost(showing: selection, failed: failure != nil) }
         let wasConnected = phase == .connected
+        if isFirst { session.windowsLost(showing: selection, failed: failure != nil, wasConnected: wasConnected) }
         // The person did not end it. What it showed is still the best there is to see.
         if subject != nil, wasConnected, failure != nil { isLost = true }
         disconnect()
@@ -415,6 +415,7 @@ final class RemoteWindow {
 
     /// There was no connection to be had.
     private func notConnected() {
+        if isFirst { session.windowsStayAway() }
         guard isLost else { return session.tune() }
         if tries >= Self.mostTries { giveUp() }
         session.bringBack()

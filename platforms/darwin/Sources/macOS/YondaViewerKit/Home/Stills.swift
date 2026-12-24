@@ -66,6 +66,9 @@ final class Stills {
         if let picture = await picture(), visited.contains(page) { stills[page] = .picture(picture) }
     }
 
+    /// How a page looked last, wherever it was found then.
+    func last(of page: PageKey) -> Still? { stills.first { $0.key.page == page }?.value }
+
     /// What was known of these pages is over.
     func drop(where isGone: (PageKey) -> Bool) {
         if stills.contains(where: { isGone($0.key.page) }) { stills = stills.filter { !isGone($0.key.page) } }

@@ -28,12 +28,18 @@ public final class Session {
         if first.phase == .connected || servers.state == .connected { return .connected }
         return first.phase == .connecting || servers.state == .connecting ? .connecting : .idle
     }
+    /// Whether something is known of the host that stands: it is connected, or was and is to be
+    /// again without anybody doing something.
+    var isKnown: Bool { phase == .connected || servers.outage.isOn }
+    /// Lasts from the loss of the connection to the windows until they are listed again, or until
+    /// it is known that nothing brings it back by itself.
+    let windowsOutage = Outage()
     /// What the host calls itself, once connected.
     public var hostname: String? { windowsHostname ?? servers.hostname }
     private var windowsHostname: String?
     /// Why there are no windows to choose from, on a host that is otherwise connected.
     public var windowsProblem: String? {
-        first.phase == .idle ? first.connectionFailure?.message ?? String(localized: "Its windows are not connected.") : nil
+        first.phase == .idle && !windowsOutage.isOn ? first.connectionFailure?.message ?? String(localized: "Its windows are not connected.") : nil
     }
     /// The dev server whose page is shown, in the place of a window.
     public private(set) var shownServer: UInt16?
@@ -69,6 +75,7 @@ public final class Session {
         }
         set { first.problem = newValue }
     }
+    /// During an outage those there were before it.
     public internal(set) var windows: [WindowInfo] = []
     /// Whether the other Mac's screen is locked, as far as it says.
     private(set) var isLocked = false
@@ -114,6 +121,8 @@ public final class Session {
         host = arguments.value("--host") ?? recent.first ?? ""
         first = RemoteWindow(of: self, player: player)
         servers.onConnected = { [weak self] in self?.serversConnected() }
+        servers.onEnded = { [weak self] in self?.windowsStayAway() }
+        windowsOutage.missed = { [weak self] in self?.windowsStayAway() }
         servers.onServing = { [weak self] in
             self?.managing.serving($0)
             self?.serving($0)
@@ -121,7 +130,7 @@ public final class Session {
         managing.name = { [weak self] in self?.hostLabel ?? "" }
         managing.stop = { [servers] in try await servers.stop($0, forced: $1) }
         managing.isReached = { [servers] in servers.state == .connected && !servers.outage.isOn }
-        managing.isCarrying = { [weak self] in self?.first.silentSeconds == nil }
+        managing.isCarrying = { [weak self] in self.map { $0.first.silentSeconds == nil && !$0.windowsOutage.isOn } ?? false }
         managing.act = { [weak self] window, act, sure in
             guard let self else { throw Deeds.NotReached() }
             try first.act(window, act, sure: sure)
@@ -146,6 +155,7 @@ public final class Session {
 
     public func connect() {
         interrupted = nil
+        windowsOutage.end()
         managing.forget()
         guard let listener = first.beginConnection() else { return }
         for other in others where other.host != host { end(other) }
@@ -177,7 +187,7 @@ public final class Session {
         for other in others where other.silentSeconds != nil {
             other.disconnected(failure: ConnectionFailure(kind: .transport, message: String(localized: "The connection was lost.")))
         }
-        if first.connectionFailure?.kind != .refused { retryWindows() }
+        if first.connectionFailure?.kind != .refused { retryWindows() } else { windowsStayAway() }
     }
 
     /// `andWait` when the app is about to quit.
@@ -186,6 +196,7 @@ public final class Session {
         interrupted = nil
         sought = nil
         shownServer = nil
+        windowsOutage.end()
         managing.forget()
         servers.disconnect(andWait: andWait)
         others.forEach(end)
@@ -194,6 +205,7 @@ public final class Session {
     }
 
     func listed(_ windows: [WindowInfo]) {
+        windowsOutage.end()
         self.windows = windows
         (listing, hasList) = (listing + 1, true)
         managing.listed(windows)
@@ -227,7 +239,7 @@ public final class Session {
     }
 
     /// Whether a window whose connection was lost comes back without anybody doing something.
-    var canReturn: Bool { phase != .idle && !(servers.state == .connected && first.phase == .idle) }
+    var canReturn: Bool { phase != .idle && (servers.state != .connected || first.phase != .idle || windowsOutage.isOn) }
 
     /// Said each time the windows are listed. Over a window that is shown it is noted once, and
     /// that is taken back when it is no longer so.
@@ -256,23 +268,39 @@ public final class Session {
     }
 
     /// The connection of the first window has ended. The servers have their own, and stay.
-    func windowsLost(showing window: UInt32?, failed: Bool) {
+    func windowsLost(showing window: UInt32?, failed: Bool, wasConnected: Bool) {
         interrupted = failed ? window ?? interrupted : nil
         sought = nil
+        // The servers may be about to hear that the host is out of reach, and connect again.
+        if failed, wasConnected, [.connecting, .connected].contains(servers.state) { windowsOutage.begin() }
     }
 
     /// There was no connection to be had for the first window.
     func windowsRefused() { sought = nil }
 
-    /// Nothing is known of its windows without the connection of the first.
+    /// The connection of the first window has ended, or a new one takes its place. What was known
+    /// of the windows goes with it, unless that is to be made again by itself.
     func forgetWindows() {
-        windowsHostname = nil
         clipboard.forget()
-        isLocked = false
         takeBackLocked()
-        windows = []
         hasList = false
         managing.forgetWindows()
+        if !windowsOutage.isOn { dropWindows() }
+    }
+
+    private func dropWindows() {
+        windowsHostname = nil
+        isLocked = false
+        windows = []
+    }
+
+    /// Looks whether the connection to the windows is still to come back by itself. It is made
+    /// once each time the servers have theirs, which end with it if it was the network.
+    func windowsStayAway() {
+        guard windowsOutage.isOn, first.phase == .idle, servers.state != .connecting else { return }
+        if servers.state == .connected, !windowsOutage.isMissed { return }
+        windowsOutage.end()
+        dropWindows()
     }
 
     public func refresh() { first.list() }
@@ -291,6 +319,7 @@ public final class Session {
 
     /// Shows a window of the host in the main window, or brings its own forward if it has one.
     public func open(_ window: UInt32) {
+        guard !windowsOutage.isOn else { return }
         if let other = apart(window) { return bringsForward(other) }
         // One that is shown gives way to it.
         if first.selection == nil, isFull() { return problem = Self.fullNote }
@@ -314,6 +343,7 @@ public final class Session {
     /// Gives a window there one of its own, for which one is to be opened here, or finds the one
     /// it has. Nil if there are too many already, which is said.
     func turnOut(_ window: WindowInfo) -> WindowPlace? {
+        guard !windowsOutage.isOn else { return nil }
         if let other = apart(window.id), case .window(let place) = other.place { return place }
         guard !isFull(without: window.id) else {
             problem = Self.fullNote

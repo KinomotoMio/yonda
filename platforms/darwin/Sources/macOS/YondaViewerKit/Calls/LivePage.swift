@@ -151,7 +151,7 @@ class LivePage: NSObject {
     }
 
     /// Whether there is anything in the view, and it is what was asked for.
-    private var hasPage: Bool { view.web.url != nil && !isAwaited && !isLetGo }
+    var hasPage: Bool { view.web.url != nil && !isAwaited && !isLetGo }
 
     /// Looks at the page as it is drawn. What it says its colour is can be anything: a page
     /// whose background is a picture or a gradient says it is white.

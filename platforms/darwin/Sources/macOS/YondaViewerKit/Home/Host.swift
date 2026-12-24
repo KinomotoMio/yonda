@@ -15,12 +15,12 @@ struct HostPages: View {
         Running(title: Text(verbatim: session.hostLabel), host: shown.there, servers: pages, shown: shown, open: session.show(server:), openApart: openApart) {
             EmptyView()
         } note: {
-            switch session.servers.state {
-            case .failed(let problem): Text("What is running cannot be listed: \(problem)")
-            case .connected where session.servers.running?.isEmpty == true:
-                Text("A page an agent serves on \(session.hostLabel) appears here.")
-            case .connected where session.servers.running != nil: EmptyView()
-            default: Text("Looking…")
+            if case .failed(let problem) = session.servers.state {
+                Text("What is running cannot be listed: \(problem)")
+            } else if let running = session.servers.running {
+                if running.isEmpty { Text("A page an agent serves on \(session.hostLabel) appears here.") }
+            } else {
+                Text("Looking…")
             }
         }
     }
@@ -41,7 +41,7 @@ struct HostWindows: View {
         if let problem = session.windowsProblem {
             HStack(spacing: 12) {
                 Text(problem).foregroundStyle(.secondary).textSelection(.enabled)
-                Button("Try Again", action: session.retryWindows).buttonStyle(.glass)
+                Button("Try Again", action: session.retryWindows).buttonStyle(.glass).disabled(session.servers.outage.isOn)
             }
             .font(.callout)
         } else if !windows.isEmpty || session.isLocked {
@@ -52,9 +52,9 @@ struct HostWindows: View {
                 }
                 Tiles {
                     ForEach(windows, id: \.id) { window in
-                        let isApart = session.apart(window.id) != nil
+                        let isApart = session.apart(window.id) != nil, isStale = session.windowsOutage.isOn
                         let entries = WindowEntries(
-                            window: window, managing: session.managing, open: { session.open(window.id) }, openApart: isApart ? nil : { turnOut(window) })
+                            window: window, managing: session.managing, open: isStale ? nil : { session.open(window.id) }, openApart: isApart || isStale ? nil : { turnOut(window) })
                         Tile(
                             title: window.title, detail: window.kind == .window ? window.app : nil,
                             underWay: session.managing.act(on: window)?.words, hasMore: entries.entries.count > 1, isApart: isApart,
@@ -66,6 +66,8 @@ struct HostWindows: View {
                         } entries: {
                             entries
                         }
+                        .allowsHitTesting(!isStale)
+                        .outOfReach(session.windowsOutage.isMissed)
                     }
                 }
             }
@@ -102,7 +104,7 @@ struct HostLine: View {
     var body: some View {
         GlassEffectContainer(spacing: 10) {
             VStack(spacing: 10) {
-                if !isConnecting, let problem = session.problem {
+                if !isConnecting, !session.servers.outage.isMissed, let problem = session.problem {
                     Text(problem)
                         .font(.callout)
                         .textSelection(.enabled)
@@ -113,7 +115,7 @@ struct HostLine: View {
                         .glassEffectID("problem", in: glass)
                 }
                 HStack(spacing: 10) {
-                    if isConnecting { connecting } else if isWriting { writing } else { resting }
+                    if session.servers.outage.isMissed { unreached } else if isConnecting { connecting } else if isWriting { writing } else { resting }
                 }
             }
         }
@@ -155,16 +157,27 @@ struct HostLine: View {
     }
 
     @ViewBuilder private var connecting: some View {
+        underWay(Text("Connecting to \(session.hostLabel)…"))
+        round("Cancel", "xmark", id: "close") { session.disconnect() }
+    }
+
+    /// It was connected, and is to be again. The time in it goes on without anything else changing.
+    @ViewBuilder private var unreached: some View {
+        TimelineView(.everyMinute) { _ in underWay(Text(verbatim: session.unreachedWords)) }
+        round("Disconnect", "xmark", id: "close") { session.disconnect() }
+            .help("Disconnect from \(session.hostLabel)")
+    }
+
+    private func underWay(_ words: Text) -> some View {
         HStack(spacing: 10) {
             ProgressView().controlSize(.small)
-            Text("Connecting to \(session.hostLabel)…").lineLimit(1)
+            words.lineLimit(1)
         }
         .font(.title3)
         .padding(.horizontal, 18)
         .frame(height: Self.height)
         .glassEffect(.regular, in: .capsule)
         .glassEffectID("line", in: glass)
-        round("Cancel", "xmark", id: "close") { session.disconnect() }
     }
 
     private func piece(_ id: String, action: @escaping () -> Void, @ViewBuilder label: () -> some View) -> some View {

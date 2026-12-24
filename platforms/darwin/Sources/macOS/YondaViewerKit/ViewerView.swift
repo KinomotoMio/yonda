@@ -99,10 +99,8 @@ struct ViewerView<Accessory: View>: View {
 
     private var subtitle: String {
         if let page = shown.front { return shown.subtitle(of: page) }
-        return switch session.phase {
-        case .idle, .connecting: ""
-        case .connected: window.shownWindowInfo.map(session.subtitle(of:)) ?? session.hostLabel
-        }
+        guard session.isKnown else { return "" }
+        return window.shownWindowInfo.map(session.subtitle(of:)) ?? session.hostLabel
     }
 
     /// The way back, then in groups, each with its own glass: how the stream is doing, what
@@ -133,7 +131,7 @@ struct ViewerView<Accessory: View>: View {
             Button("Disconnect", systemImage: "eject", action: { session.disconnect() })
                 .help("Disconnect from \(session.hostLabel)")
         }
-        .hidden(session.phase != .connected || isPage)
+        .hidden(!session.isKnown || isPage)
     }
 }
 

@@ -118,7 +118,7 @@ import YondaSupport
         observer.interrupted()
         try await until { session.servers.outage.isOn }
         #expect(session.servers.running == [shop] && shown.server(of: key) == shop, "nobody has said that it stopped")
-        #expect(PageEntries(server: shop, managing: session.managing) {}.entries == [.open, .browser, .copy])
+        #expect(PageEntries(server: shop, managing: session.managing) {}.entries == [.open, .copy])
         #expect(shown.title(of: key) == "shop")
         observer.connected(hostname: "studio")
         observer.serving(servers: [shop])

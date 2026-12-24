@@ -110,6 +110,9 @@ final class ServerPages {
         return page
     }
 
+    /// Whether it is here and can be looked at without asking for it.
+    func has(_ key: PageKey) -> Bool { pages[key]?.hasPage ?? false }
+
     /// Closes those of these ports, which are kept also while they are not shown.
     func letGo(_ ports: [UInt16], on host: String?) async {
         for (key, page) in pages where key.host == host && ports.contains(key.port) { await page.letGo() }

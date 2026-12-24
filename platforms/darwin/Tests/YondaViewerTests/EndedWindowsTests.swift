@@ -69,9 +69,13 @@ import YondaSupport
         session.first.video.willPaste?()
         #expect(pasted(first) == 1 && player.next != nil && session.first.sound == .on)
 
+        session.windowsOutage.patience = 0.1
         listener.disconnected(failure: ConnectionFailure(kind: .transport, message: "gone"))
         await flush(listener)
         #expect(first.recorded.disconnected)
+        // The servers may be about to hear that it was the network.
+        #expect(session.windows == list && session.windowsProblem == nil)
+        try await until { session.windowsProblem != nil }
         #expect(session.phase == .connected && session.servers.running == [shop] && session.hostLabel == "studio")
         #expect(session.windows.isEmpty && !session.isLocked && session.first.openWindow == nil && session.first.pictureSize == nil)
         #expect(session.windowsProblem == "gone" && session.first.sound == .unknown && player.next == nil)
@@ -87,6 +91,54 @@ import YondaSupport
         await flush(next)
         session.first.video.willPaste?()
         #expect(pasted(second) == 1 && pasted(first) == 1)
+    }
+
+    /// The network is away: both connections end, and come back one after the other.
+    @Test func theWindowsStandUntilTheyAreListedAgain() async throws {
+        let (first, listener) = try await reachWindows()
+        try await reachServers()
+        let observer = try await mirrors.latest(1).observer
+        observer.connected(hostname: "studio")
+        try await until { session.servers.state == .connected }
+        listener.windows(windows: list)
+        listener.locked(isLocked: true)
+        await flush(listener)
+        #expect(session.managing.acts(on: list[0]) == [.close])
+        session.windowsOutage.patience = 0.1
+        observer.interrupted()
+        try await until { session.servers.outage.isOn }
+        listener.disconnected(failure: ConnectionFailure(kind: .transport, message: "gone"))
+        await flush(listener)
+        try await until { session.windowsOutage.isMissed }
+        #expect(session.windows == list && session.isLocked && session.windowsProblem == nil && session.isKnown)
+        #expect(session.hostLabel == "studio" && session.canReturn)
+        // Nothing can be done to them, or with them.
+        #expect(session.managing.acts(on: list[0]).isEmpty && !session.managing.isReached())
+        session.open(4)
+        #expect(session.first.opening == nil && session.turnOut(list[0]) == nil && first.recorded.opened.isEmpty)
+
+        // The next attempt fails too, and is no reason to give them up while the host is away.
+        let failing = try #require(session.first.beginConnection())
+        session.first.finishConnection(.failure(YondaError.Failed(message: "still gone")), for: failing)
+        #expect(session.windows == list && session.windowsProblem == nil)
+
+        let (_, next) = try await reachWindows()
+        #expect(session.windows == list && session.windowsOutage.isOn, "they are not listed yet")
+        next.windows(windows: [list[1]])
+        await flush(next)
+        #expect(session.windows == [list[1]] && !session.windowsOutage.isOn && session.managing.acts(on: list[1]) == [.close])
+
+        // It is there again, and does not share its windows any more.
+        next.disconnected(failure: ConnectionFailure(kind: .transport, message: "gone"))
+        await flush(next)
+        try await until { session.windowsOutage.isMissed }
+        let refused = try #require(session.first.beginConnection())
+        session.first.finishConnection(.success(TestConnection()), for: refused)
+        observer.connected(hostname: "studio")
+        try await until { session.servers.state == .connected }
+        refused.disconnected(failure: ConnectionFailure(kind: .refused, message: "not sharing"))
+        await flush(refused)
+        #expect(session.windows.isEmpty && !session.isLocked && session.windowsProblem == "not sharing" && !session.windowsOutage.isOn)
     }
 
     @Test func aWindowThatWasLeftOrIsGoneDoesNotComeBack() async throws {

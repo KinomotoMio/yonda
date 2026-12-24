@@ -20,7 +20,7 @@ struct Home: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 40) {
                 if let calls, !calls.waiting.isEmpty { waiting(calls) }
-                if session.phase == .connected {
+                if session.isKnown {
                     HostPages(session: session, shown: shown, openApart: openApart, except: called(on: session.hostLabel))
                     HostWindows(session: session, turnOut: turnOut)
                 }
@@ -34,10 +34,11 @@ struct Home: View {
         }
         .scrollEdgeEffectStyle(.soft, for: .all)
         .scrollsBelowToolbar()
-        .overlay { if isEmpty { Nothing(takesCalls: calls != nil) } }
+        .overlay { if let emptiness { Nothing(emptiness: emptiness) } }
         .overlay(alignment: .bottom) {
-            if session.phase != .connected { HostLine(session: session) }
+            if session.servers.outage.isMissed || !session.isKnown { HostLine(session: session).transition(.opacity) }
         }
+        .animation(.smooth(duration: 0.35), value: session.servers.outage.isMissed)
         .frostedWindow()
         .task {
             guard calls != nil else { return }
@@ -64,7 +65,7 @@ struct Home: View {
                     let (name, branch) = DevServer.parts(of: asked.project)
                     PageCard(
                         title: name, branch: branch, detail: asked.host, address: asked.address,
-                        still: place(of: asked).flatMap { stills.stills[$0] }, question: asked.call.question, caller: asked.caller,
+                        still: still(of: asked), question: asked.call.question, caller: asked.caller,
                         isAlone: pages.count == 1
                     ) { calls.show(asked) }
                 }
@@ -98,17 +99,40 @@ struct Home: View {
         return .init(page: shown.key(port: port, on: asked.host == nil ? nil : shown.there), address: address)
     }
 
+    /// Without a way to its page, how that looked last.
+    private func still(of asked: Asked) -> Stills.Still? {
+        if let place = place(of: asked) { return stills.stills[place] }
+        guard asked.isOutOfReach, let port = asked.port else { return nil }
+        return stills.last(of: shown.key(port: port, on: shown.there))
+    }
+
     private var wanted: [Stills.Place] {
         let called = (calls?.waiting ?? []).compactMap(place)
-        let there = session.phase == .connected ? session.servers.running ?? [] : []
+        // One of a Mac that cannot be reached stays as it is.
+        let there = session.phase == .connected && !session.servers.outage.isOn ? session.servers.running ?? [] : []
         // Loading one that is being stopped would hold it up.
         let running = there.filter { !session.managing.isStopping($0) }.compactMap { shown.place(of: $0, on: shown.there) }
             + (calls == nil ? [] : pagesHere.filter { !here.managing.isStopping($0) }).compactMap { shown.place(of: $0, on: nil) }
         return called + running.filter { !called.contains($0) }
     }
 
-    private var isEmpty: Bool {
-        session.phase != .connected && calls?.waiting.isEmpty != false && calls.map(hasNews) != true && pagesHere.isEmpty && (calls == nil || here.running != nil)
+    enum Emptiness: Equatable {
+        case nothingRuns
+        /// This app looks at another Mac only, and is told of none.
+        case noMac
+    }
+
+    /// What there is to say in the place of everything. That nothing runs is said only of what
+    /// was looked at, and `here` is how many run on this Mac, if that is known.
+    static func emptiness(phase: ConnectionPhase, takesCalls: Bool, here: Int?, waits: Bool) -> Emptiness? {
+        guard phase == .idle, !waits else { return nil }
+        guard takesCalls else { return .noMac }
+        return here == 0 ? .nothingRuns : nil
+    }
+
+    private var emptiness: Emptiness? {
+        Self.emptiness(
+            phase: session.phase, takesCalls: calls != nil, here: here.running?.count, waits: calls.map { !$0.waiting.isEmpty || hasNews($0) } ?? false)
     }
 }
 
@@ -138,18 +162,25 @@ struct Running<Accessory: View, Note: View>: View {
         self.note = note()
     }
 
+    /// The Mac cannot be reached: what is shown is as it was, and only a page that is here
+    /// already can be opened.
+    private var outage: Outage? { host == nil ? nil : shown.session.servers.outage }
+    private var isStale: Bool { outage?.isOn ?? false }
+    private func canOpen(_ server: DevServer) -> Bool { !isStale || shown.pages.has(PageKey(server, on: host)) }
+
     private var managing: Deeds { host == nil ? shown.here.managing : shown.session.managing }
     private func still(_ server: DevServer) -> Stills.Still? { shown.place(of: server, on: host).flatMap { shown.stills.stills[$0] } }
 
     private func isApart(_ server: DevServer) -> Bool { shown.apart.contains(PageKey(server, on: host)) }
 
     private func click(_ server: DevServer) {
+        guard canOpen(server) else { return }
         let page = PageKey(server, on: host)
         if shown.opensApart(page, with: NSApp.currentEvent?.modifierFlags ?? []) { openApart(page) } else { open(server.port) }
     }
 
     private func turnOut(_ server: DevServer) -> (() -> Void)? {
-        isApart(server) ? nil : { openApart(PageKey(server, on: host)) }
+        isApart(server) || !canOpen(server) ? nil : { openApart(PageKey(server, on: host)) }
     }
 
     var body: some View {
@@ -160,6 +191,8 @@ struct Running<Accessory: View, Note: View>: View {
                 PageCard(
                     server: server, still: still(server), managing: managing, isApart: isApart(server), openApart: turnOut(server)
                 ) { click(server) }
+                .allowsHitTesting(canOpen(server))
+                .outOfReach(outage?.isMissed ?? false)
             }
         } accessory: {
             accessory
@@ -177,6 +210,8 @@ struct Running<Accessory: View, Note: View>: View {
                         } entries: {
                             entries
                         }
+                        .allowsHitTesting(canOpen(server))
+                        .outOfReach(outage?.isMissed ?? false)
                     }
                 }
             }
@@ -368,6 +403,8 @@ struct PageCard: View {
     var openApart: (() -> Void)?
     /// It has a window of its own.
     var isApart = false
+    /// Whether a browser would find it.
+    var isReached = true
 
     @State private var isHovered = false
 
@@ -406,7 +443,7 @@ struct PageCard: View {
         .contextMenu { entries }
     }
 
-    private var entries: PageEntries { PageEntries(address: address, open: underWay == nil ? open : nil, openApart: underWay == nil ? openApart : nil, stop: stop) }
+    private var entries: PageEntries { PageEntries(address: address, open: underWay == nil ? open : nil, openApart: underWay == nil ? openApart : nil, isReached: isReached, stop: stop) }
 
     private var picture: some View {
         Color.clear
@@ -497,7 +534,8 @@ extension PageCard {
         self.isApart = isApart
         self.openApart = openApart
         if managing.isStopping(server) { underWay = String(localized: "Stopping…") }
-        if managing.canStop(server) { stop = { managing.askToStop(server) } }
+        isReached = managing.isReached()
+        if managing.canStop(server), isReached { stop = { managing.askToStop(server) } }
         if let address = server.address?.absoluteString {
             if server.localPort != server.port { note = Text("\(address), because port \(String(server.port)) is in use on this Mac") }
         } else {
@@ -540,17 +578,17 @@ struct AgentLine: View {
 
 /// Nothing runs, and nobody asks.
 private struct Nothing: View {
-    let takesCalls: Bool
+    let emptiness: Home.Emptiness
 
     var body: some View {
         VStack(spacing: 22) {
             MarkView().frame(height: 84)
             VStack(spacing: 6) {
-                Text("Nothing Is Running").font(.title2.weight(.semibold))
-                Text(takesCalls ? "A page an agent serves on this Mac appears here." : "Connect to a Mac to see what is running there.")
+                if emptiness == .nothingRuns { Text("Nothing Is Running").font(.title2.weight(.semibold)) }
+                Text(emptiness == .nothingRuns ? "A page an agent serves on this Mac appears here." : "Connect to a Mac to see what is running there.")
                     .foregroundStyle(.secondary)
             }
-            if takesCalls { AgentLine().buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.large) }
+            if emptiness == .nothingRuns { AgentLine().buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.large) }
         }
         .multilineTextAlignment(.center)
         .padding(.bottom, 60)

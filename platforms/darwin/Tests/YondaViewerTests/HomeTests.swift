@@ -92,6 +92,28 @@ private final class SmallServer: Sendable {
         #expect(stills.stills[one] == .picture(left))
     }
 
+    /// That nothing runs is said of what was looked at only, and not while a Mac is out of reach.
+    @Test func nothingIsRunningOnlyWhereThatIsKnown() {
+        func said(_ phase: ConnectionPhase, takesCalls: Bool = true, here: Int? = 0, waits: Bool = false) -> Home.Emptiness? {
+            Home.emptiness(phase: phase, takesCalls: takesCalls, here: here, waits: waits)
+        }
+        #expect(said(.idle) == .nothingRuns)
+        #expect(said(.idle, here: nil) == nil && said(.idle, here: 2) == nil && said(.idle, waits: true) == nil)
+        // The first connection is being made, or one that was lost is made again.
+        #expect(said(.connecting) == nil)
+        #expect(said(.connected) == nil, "the other Mac says so on its own shelf")
+        #expect(said(.idle, takesCalls: false, here: nil) == .noMac)
+        #expect(said(.connecting, takesCalls: false, here: nil) == nil)
+    }
+
+    @Test func aLongOutageSaysSinceWhen() {
+        let since = Date(timeIntervalSince1970: 1_800_000_000)
+        func words(_ minutes: Double) -> String { Session.unreachedWords("studio", since: since, now: since + minutes * 60) }
+        #expect(words(0) == "studio cannot be reached. Trying again…" && words(29.9) == words(0))
+        #expect(words(30) == "studio cannot be reached since \(CallMenu.time(since)).")
+        #expect(Session.unreachedWords("studio", since: nil, now: since) == words(0))
+    }
+
     @Test func aProjectIsNamedWithoutItsBranch() {
         let there = DevServer(project: "shop · agent/new-sidebar", process: "node", port: 5174, localPort: 5174, pid: 1)
         #expect(there.name == "shop" && there.branch == "agent/new-sidebar")

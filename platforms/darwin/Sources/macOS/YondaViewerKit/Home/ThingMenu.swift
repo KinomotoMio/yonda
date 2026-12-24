@@ -12,11 +12,13 @@ struct PageEntries: View {
     var open: (() -> Void)?
     /// Nil where it has a window of its own.
     var openApart: (() -> Void)?
+    /// Whether a browser would find it.
+    var isReached = true
     var stop: (() -> Void)?
     @Environment(\.openURL) private var openURL
 
     var entries: [Entry] {
-        [open == nil ? nil : .open, openApart == nil ? nil : .apart, open == nil || address == nil ? nil : .browser, address == nil ? nil : .copy, stop == nil ? nil : .stop]
+        [open == nil ? nil : .open, openApart == nil ? nil : .apart, open == nil || address == nil || !isReached ? nil : .browser, address == nil ? nil : .copy, stop == nil ? nil : .stop]
             .compactMap(\.self)
     }
 
@@ -44,7 +46,7 @@ extension PageEntries {
     init(server: DevServer, managing: Deeds, open: (() -> Void)?, openApart: (() -> Void)? = nil) {
         let isStopping = managing.isStopping(server)
         self.init(
-            address: server.address, open: isStopping ? nil : open, openApart: isStopping ? nil : openApart,
+            address: server.address, open: isStopping ? nil : open, openApart: isStopping ? nil : openApart, isReached: managing.isReached(),
             stop: managing.canStop(server) && managing.isReached() ? { managing.askToStop(server) } : nil)
     }
 }

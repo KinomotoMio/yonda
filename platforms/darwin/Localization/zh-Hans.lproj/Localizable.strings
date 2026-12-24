@@ -131,6 +131,8 @@
 "Cancel" = "取消";
 "Connection" = "连接";
 "Connecting to %@…" = "正在连接 %@…";
+"%@ cannot be reached. Trying again…" = "连不上 %@，正在重试…";
+"%@ cannot be reached since %@." = "从 %2$@ 起连不上 %1$@。";
 "Stop Connecting" = "停止连接";
 "Disconnect" = "断开连接";
 "Disconnect from %@" = "断开与 %@ 的连接";
