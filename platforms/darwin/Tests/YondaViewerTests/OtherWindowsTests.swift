@@ -45,10 +45,9 @@ import YondaSupport
     private var list: [WindowInfo] { [display, editor, notes, mail] }
 
     init() {
-        let defaults = UserDefaults(suiteName: "yonda-test-\(UUID().uuidString)")!
         session = Session(
             arguments: Arguments(["--host", "studio"]), servers: mirrors.servers(), clipboard: SharedClipboard(pasteboard: pasteboard),
-            player: TestPlayer(), soundDefaults: defaults, anotherPlayer: { TestPlayer() })
+            player: TestPlayer(), soundDefaults: Unsaved(), anotherPlayer: { TestPlayer() })
         shown = Shown(session: session, here: ServersHere { [] })
         session.reach = { [host] _, _, _, observer in try host.reach(observer) }
         session.bringsForward = { [weak self] in self?.forward.append($0) }
@@ -539,4 +538,13 @@ import YondaSupport
         let last = frame(800, 500, beside: CGRect(x: 1400, y: 800, width: 900, height: 600))
         #expect(last.maxX == screen.maxX && last.maxY == screen.maxY)
     }
+}
+
+/// Preferences that leave no file behind.
+private final class Unsaved: UserDefaults {
+    private var values: [String: Any] = [:]
+    override func object(forKey key: String) -> Any? { values[key] }
+    override func bool(forKey key: String) -> Bool { values[key] as? Bool ?? false }
+    override func set(_ value: Any?, forKey key: String) { values[key] = value }
+    override func set(_ value: Bool, forKey key: String) { values[key] = value }
 }
