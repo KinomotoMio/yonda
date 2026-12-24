@@ -311,11 +311,11 @@ private final class HoldingServer: Sendable {
         let server = try await HoldingServer()
         let page = LivePage()
         let pages = ServerPages { page }
-        _ = pages.page(at: 5173)
+        _ = pages.page(of: PageKey(host: nil, port: 5173))
         page.show(server.address)
         try await until { server.opened == 1 && page.arrivals == 1 }
         #expect(server.closed == 0)
-        await pages.letGo([5173, 5174])
+        await pages.letGo([5173, 5174], on: nil)
         try await until { server.closed == 1 }
         #expect(await page.still() == nil, "an empty page is not how it looked")
         page.show(server.address)

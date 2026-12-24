@@ -5,13 +5,13 @@ import YondaCore
 /// The other Mac's pages, beside this one's.
 struct HostPages: View {
     let session: Session
-    let stills: Stills
+    let shown: Shown
     let except: Set<UInt16>
 
     private var pages: [DevServer] { (session.servers.running ?? []).filter { !except.contains($0.port) } }
 
     var body: some View {
-        Running(title: Text(verbatim: session.hostLabel), servers: pages, stills: stills, managing: session.managing, open: session.show(server:)) {
+        Running(title: Text(verbatim: session.hostLabel), host: shown.there, servers: pages, shown: shown, open: session.show(server:)) {
             EmptyView()
         } note: {
             switch session.servers.state {

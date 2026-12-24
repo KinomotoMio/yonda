@@ -41,7 +41,7 @@ extension PageEntries {
     init(server: DevServer, managing: Deeds, open: (() -> Void)?) {
         self.init(
             address: server.address, open: managing.isStopping(server) ? nil : open,
-            stop: managing.canStop(server) ? { managing.askToStop(server) } : nil)
+            stop: managing.canStop(server) && managing.isReached() ? { managing.askToStop(server) } : nil)
     }
 }
 

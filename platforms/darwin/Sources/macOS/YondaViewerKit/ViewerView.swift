@@ -25,7 +25,6 @@ struct ViewerView<Accessory: View>: View {
     }
 
     private var here: ServersHere { shown.here }
-    private var shownHere: UInt16? { shown.pageHere }
 
     var body: some View {
         content
@@ -60,84 +59,42 @@ struct ViewerView<Accessory: View>: View {
             .onChange(of: calls?.homeVisits ?? 0, initial: true) { _, visits in
                 guard visits != shown.homeVisits else { return }
                 shown.homeVisits = visits
-                if !isHome { leave() }
+                if !isHome { shown.leave() }
             }
             // The connection stays: an agent there may call at any time.
             .onDisappear {
-                shownPage?.stopRecording()
+                if let page = shown.front { shown.pages.page(of: page).stopRecording() }
                 session.closeWindow()
             }
     }
 
     @ViewBuilder private var content: some View {
-        if let port = shownHere {
-            ServerPage(
-                port: port, server: here.running?.first { $0.port == port }, hostLabel: String(localized: "this Mac"),
-                page: shown.pagesHere.page(at: port), title: title, subtitle: subtitle, notes: SessionNotes(session: session, here: here.managing),
-                managing: here.managing, leave: leave)
-                .id("here \(port)")
-                .task {
-                    while !Task.isCancelled {
-                        await here.look()
-                        try? await Task.sleep(for: .seconds(2))
-                    }
-                }
-        } else if let port = session.shownServer {
-            ServerPage(
-                port: port, server: shownServer, hostLabel: session.hostLabel, page: shown.pages.page(at: port), title: title,
-                subtitle: subtitle, notes: SessionNotes(session: session, here: here.managing), managing: session.managing, leave: leave)
-                .id(port)
+        if let page = shown.front {
+            ServerPage(key: page, shown: shown, notes: SessionNotes(session: session, here: here.managing), leave: shown.leave)
+                .id(page)
         } else if isPicture {
             RemotePicture(session: session, showTextBar: showTextBar)
         } else {
-            Home(session: session, calls: calls, here: here, stills: shown.stills, show: shown.show(here:))
+            Home(session: session, calls: calls, shown: shown)
                 .transition(.opacity)
         }
     }
 
-    private var isPage: Bool { shownHere != nil || session.shownServer != nil }
+    private var isPage: Bool { shown.front != nil }
     private var isPicture: Bool { !isPage && (session.openWindow != nil || session.opening != nil) }
     private var isHome: Bool { !isPage && !isPicture }
 
-    private var shownPage: LivePage? {
-        shownHere.map(shown.pagesHere.page) ?? session.shownServer.map(shown.pages.page)
-    }
-
-    /// Back to all that is running, where the page is seen as it was left.
-    private func leave() {
-        shownPage?.stopRecording()
-        if let page = shownPage, let address = shownAddress {
-            Task { await shown.stills.keep(address) { await page.still() } }
-        }
-        shown.leave()
-    }
-
-    private var shownAddress: URL? {
-        if let shownHere { return here.running?.first { $0.port == shownHere }?.address }
-        return shownServer?.address
-    }
-
-    private var shownServer: DevServer? {
-        session.servers.running?.first { $0.port == session.shownServer }
-    }
-
     private var title: String {
-        if let shownHere {
-            let server = here.running?.first { $0.port == shownHere }
-            return server?.project ?? server?.process ?? "Yonda"
-        }
-        if session.shownServer != nil { return shownServer?.project ?? shownServer?.process ?? "Yonda" }
+        if let page = shown.front { return shown.title(of: page) }
         guard let window = session.shownWindowInfo else { return "Yonda" }
         // The whole screen is that Mac; which of its displays it is comes second.
         return window.kind == .display ? session.hostLabel : window.title
     }
 
     private var subtitle: String {
-        if let shownHere { return "localhost:\(shownHere)" }
+        if let page = shown.front { return shown.subtitle(of: page) }
         return switch session.phase {
         case .idle, .connecting: ""
-        case .connected where session.shownServer != nil:
-            String(localized: "\("localhost:\(shownServer?.localPort ?? session.shownServer ?? 0)") on \(session.hostLabel)")
         case .connected:
             switch session.shownWindowInfo {
             case let display? where display.kind == .display: display.title
@@ -151,7 +108,7 @@ struct ViewerView<Accessory: View>: View {
     /// concerns what is shown, and the connection.
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
         ToolbarItem(placement: .navigation) {
-            Button("All That Is Running", systemImage: "chevron.backward", action: leave)
+            Button("All That Is Running", systemImage: "chevron.backward", action: shown.leave)
                 .keyboardShortcut("[")
                 .help("Back to all that is running")
         }

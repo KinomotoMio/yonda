@@ -8,18 +8,18 @@ struct Home: View {
     @Bindable var session: Session
     /// Nil where this app takes no calls from agents on this Mac.
     let calls: Calls?
-    let here: ServersHere
-    let stills: Stills
-    /// Shows a page of this Mac's own.
-    let show: (UInt16) -> Void
+    let shown: Shown
     @Environment(\.controlActiveState) private var activity
+
+    private var here: ServersHere { shown.here }
+    private var stills: Stills { shown.stills }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 40) {
                 if let calls, !calls.waiting.isEmpty { waiting(calls) }
                 if session.phase == .connected {
-                    HostPages(session: session, stills: stills, except: called(on: session.hostLabel))
+                    HostPages(session: session, shown: shown, except: called(on: session.hostLabel))
                     HostWindows(session: session)
                 }
                 if let calls, hasNews(calls) { NewsShelf(calls: calls) }
@@ -65,7 +65,7 @@ struct Home: View {
                     let (name, branch) = DevServer.parts(of: asked.project)
                     PageCard(
                         title: name, branch: branch, detail: asked.host, address: asked.address,
-                        still: asked.address.flatMap { stills.stills[$0] }, question: asked.call.question, caller: asked.caller,
+                        still: place(of: asked).flatMap { stills.stills[$0] }, question: asked.call.question, caller: asked.caller,
                         isAlone: pages.count == 1
                     ) { calls.show(asked) }
                 }
@@ -79,7 +79,7 @@ struct Home: View {
 
     private var thisMac: some View {
         Running(
-            title: Text("This Mac"), servers: pagesHere, stills: stills, managing: here.managing, open: show,
+            title: Text("This Mac"), host: nil, servers: pagesHere, shown: shown, open: shown.show(here:),
             accessory: { AgentLine().buttonStyle(.borderless).foregroundStyle(.secondary) })
     }
 
@@ -93,12 +93,19 @@ struct Home: View {
         Set((calls?.waiting ?? []).filter { $0.host == host }.compactMap(\.port))
     }
 
-    private var wanted: [URL] {
-        let called = (calls?.waiting ?? []).compactMap(\.address)
+    /// The page it is about, where it is found here.
+    private func place(of asked: Asked) -> Stills.Place? {
+        guard let port = asked.port, let address = asked.address else { return nil }
+        return .init(page: shown.key(port: port, on: asked.host == nil ? nil : shown.there), address: address)
+    }
+
+    private var wanted: [Stills.Place] {
+        let called = (calls?.waiting ?? []).compactMap(place)
         let there = session.phase == .connected ? session.servers.running ?? [] : []
         // Loading one that is being stopped would hold it up.
-        let running = there.filter { !session.managing.isStopping($0) } + (calls == nil ? [] : pagesHere.filter { !here.managing.isStopping($0) })
-        return called + running.compactMap(\.address).filter { !called.contains($0) }
+        let running = there.filter { !session.managing.isStopping($0) }.compactMap { shown.place(of: $0, on: shown.there) }
+            + (calls == nil ? [] : pagesHere.filter { !here.managing.isStopping($0) }).compactMap { shown.place(of: $0, on: nil) }
+        return called + running.filter { !called.contains($0) }
     }
 
     private var isEmpty: Bool {
@@ -109,27 +116,29 @@ struct Home: View {
 /// All that runs on one Mac: the pages as they look, and in small what answers without one.
 struct Running<Accessory: View, Note: View>: View {
     let title: Text
+    /// The Mac, or nil for this one.
+    let host: String?
     let servers: [DevServer]
-    let stills: Stills
-    let managing: Deeds
+    let shown: Shown
     let open: (UInt16) -> Void
     @ViewBuilder var accessory: Accessory
     @ViewBuilder var note: Note
 
     init(
-        title: Text, servers: [DevServer], stills: Stills, managing: Deeds, open: @escaping (UInt16) -> Void,
+        title: Text, host: String?, servers: [DevServer], shown: Shown, open: @escaping (UInt16) -> Void,
         @ViewBuilder accessory: () -> Accessory = { EmptyView() }, @ViewBuilder note: () -> Note = { EmptyView() }
     ) {
         self.title = title
+        self.host = host
         self.servers = servers
-        self.stills = stills
-        self.managing = managing
+        self.shown = shown
         self.open = open
         self.accessory = accessory()
         self.note = note()
     }
 
-    private func still(_ server: DevServer) -> Stills.Still? { server.address.flatMap { stills.stills[$0] } }
+    private var managing: Deeds { host == nil ? shown.here.managing : shown.session.managing }
+    private func still(_ server: DevServer) -> Stills.Still? { shown.place(of: server, on: host).flatMap { shown.stills.stills[$0] } }
 
     var body: some View {
         let pages = servers.filter { still($0) != .notAPage }
@@ -160,6 +169,13 @@ struct Running<Accessory: View, Note: View>: View {
             note
         }
         .animation(.smooth(duration: 0.35), value: others.count)
+    }
+}
+
+extension Shown {
+    /// Where its picture is kept, if there is a way to it.
+    func place(of server: DevServer, on host: String?) -> Stills.Place? {
+        server.address.map { .init(page: PageKey(server, on: host), address: $0) }
     }
 }
 

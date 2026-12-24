@@ -64,7 +64,7 @@ import YondaSupport
         let servers = HostServers { _, _, _, _ in throw YondaError.Failed(message: "not here") }
         let session = Session(arguments: Arguments(["--host", "studio"]), servers: servers, clipboard: SharedClipboard(pasteboard: .withUniqueName()), player: TestPlayer())
         let pages = ServerPages { Told() }
-        func stops(_ port: UInt16) -> Int { (pages.page(at: port) as? Told)?.stops ?? -1 }
+        func stops(_ port: UInt16) -> Int { (pages.page(of: PageKey(host: "studio", port: port)) as? Told)?.stops ?? -1 }
         func until(_ done: () -> Bool) async throws {
             for _ in 0..<200 where !done() { try await Task.sleep(for: .milliseconds(20)) }
             #expect(done())
@@ -78,12 +78,12 @@ import YondaSupport
             rootView: AnyView(ViewerView(session: session, shown: Shown(session: session, here: ServersHere { [] }, pages: pages)) { EmptyView() }))
         window.contentView = host
         host.layoutSubtreeIfNeeded()
-        try await until { pages.page(at: 1).view.window != nil }
+        try await until { pages.page(of: PageKey(host: "studio", port: 1)).view.window != nil }
         #expect(stops(1) == 0)
 
         session.show(server: 2)
         try await until { stops(1) > 0 }
-        try await until { pages.page(at: 2).view.window != nil }
+        try await until { pages.page(of: PageKey(host: "studio", port: 2)).view.window != nil }
         #expect(stops(2) == 0)
 
         let back = try #require(
@@ -94,7 +94,7 @@ import YondaSupport
         #expect(stops(2) > 0 && session.shownServer == nil)
 
         session.show(server: 3)
-        try await until { pages.page(at: 3).view.window != nil }
+        try await until { pages.page(of: PageKey(host: "studio", port: 3)).view.window != nil }
         #expect(stops(3) == 0)
         // As when the window closes: all that was in it goes.
         host.rootView = AnyView(EmptyView())

@@ -6,7 +6,7 @@ import YondaSupport
 @testable import YondaViewerKit
 
 /// Stands in for ssh: keeps the observer, so a test can say what the host says.
-private final class TestMirrors: Sendable {
+final class TestMirrors: Sendable {
     final class Mirror: ServerMirrorProtocol, @unchecked Sendable {
         let stopped = Mutex(false)
         let answers = Mutex<[(number: UInt32, answer: Answer, picture: Data?)]>([])

@@ -54,7 +54,8 @@ private final class SmallServer: Sendable {
 
     @Test func aPageIsToldFromWhatHasNone() async throws {
         let server = try await SmallServer()
-        let (page, api, gone) = (try server.address("/"), try server.address("/api"), try server.address("/gone"))
+        func place(_ path: String) throws -> Stills.Place { .init(page: PageKey(host: nil, port: 1), address: try server.address(path)) }
+        let (page, api, gone) = (try place("/"), try place("/api"), try place("/gone"))
         let stills = Stills()
         stills.want([page, api, gone])
         try await until { stills.stills.count == 3 }
@@ -67,7 +68,8 @@ private final class SmallServer: Sendable {
     }
 
     @Test func aPageIsLoadedOnceAndNeverAfterThePersonHasBeenThere() async throws {
-        let (one, two) = (URL(string: "http://localhost:1")!, URL(string: "http://localhost:2")!)
+        func place(_ port: UInt16) -> Stills.Place { .init(page: PageKey(host: nil, port: port), address: URL(string: "http://localhost:\(port)")!) }
+        let (one, two) = (place(1), place(2))
         var loaded: [URL] = []
         let stills = Stills { page in
             loaded.append(page)
@@ -78,7 +80,7 @@ private final class SmallServer: Sendable {
         // The window looks again whenever anything changes. That alone loads nothing.
         stills.want([one, two])
         try await Task.sleep(for: .milliseconds(50))
-        #expect(loaded == [one, two])
+        #expect(loaded == [one, two].map(\.address))
         stills.want([one, two], age: 0)
         try await until { loaded.count == 4 }
 
@@ -86,7 +88,7 @@ private final class SmallServer: Sendable {
         await stills.keep(one) { left }
         stills.want([one, two], age: 0)
         try await until { loaded.count == 5 }
-        #expect(loaded.last == two)
+        #expect(loaded.last == two.address)
         #expect(stills.stills[one] == .picture(left))
     }
 

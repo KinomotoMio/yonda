@@ -38,6 +38,10 @@ public final class Session {
     @ObservationIgnored private var sought: SoughtWindow?
     /// Called when a window there is to be shown in place of whatever is.
     @ObservationIgnored var turnsThere: () -> Void = {}
+    /// Told which Mac the person has turned to, or nil when they have left it.
+    @ObservationIgnored var turnsTo: (String?) -> Void = { _ in }
+    /// Told what is running there each time it says so, or nil once that is not known.
+    @ObservationIgnored var serving: ([DevServer]?) -> Void = { _ in }
     /// Keep the cause of a lost connection separate from its display text.
     public private(set) var connectionFailure: ConnectionFailure?
     /// Something that went wrong while the connection stays usable.
@@ -172,7 +176,10 @@ public final class Session {
             if let self, pictureSize != nil { pictureEdge = edge }
         }
         servers.onConnected = { [weak self] in self?.serversConnected() }
-        servers.onServing = { [weak self] in self?.managing.serving($0) }
+        servers.onServing = { [weak self] in
+            self?.managing.serving($0)
+            self?.serving($0)
+        }
         managing.name = { [weak self] in self?.hostLabel ?? "" }
         managing.stop = { [servers] in try await servers.stop($0, forced: $1) }
         managing.isReached = { [servers] in servers.state == .connected }
@@ -232,6 +239,7 @@ public final class Session {
         interrupted = nil
         managing.forget()
         guard let listener = beginConnection() else { return }
+        turnsTo(host)
         servers.connect(host: host, sshArgs: sshArgs, remoteYonda: remoteYonda)
         connectWindows(listener)
     }
@@ -324,6 +332,7 @@ public final class Session {
         managing.forget()
         servers.disconnect(andWait: andWait)
         disconnectWindows()
+        turnsTo(nil)
     }
 
     private func disconnectWindows() {
