@@ -827,6 +827,8 @@ impl Session {
                     sink.settle(|pacer, now| pacer.shown(timestamp_us, now));
                 }
             }
+            // Allowed for in the protocol: the picture goes on.
+            ClientMessage::Rest { .. } => {}
             // Only the first thing said on a direct connection, where it is dealt with.
             ClientMessage::Direct { .. } => {}
             ClientMessage::Arrived {

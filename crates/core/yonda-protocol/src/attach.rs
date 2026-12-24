@@ -268,6 +268,13 @@ pub enum ClientMessage {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         repair: Option<String>,
     },
+    /// Nobody can see what this client is sent (`resting`), or somebody can again. A host
+    /// sends no picture meanwhile, and goes on from the present afterwards. It holds for
+    /// the connection, also for a window opened later, until said otherwise. Hosts that do
+    /// not know it go on sending.
+    Rest {
+        resting: bool,
+    },
 }
 
 fn is_zero(number: &u32) -> bool {
@@ -589,6 +596,12 @@ mod tests {
             r#"{"type":"stats","delayMs":120,"bitrate":4000000,"sentBitrate":900000,"framesPerSecond":30}"#
         );
         assert_eq!(ServerMessage::decode(&stats.encode()), Some(stats));
+        let rest = ClientMessage::Rest { resting: true };
+        assert_eq!(
+            String::from_utf8(rest.encode()).unwrap(),
+            r#"{"type":"rest","resting":true}"#
+        );
+        assert_eq!(ClientMessage::decode(&rest.encode()), Some(rest));
         let steady = ServerMessage::Stats {
             steady: true,
             delay_ms: 1,
