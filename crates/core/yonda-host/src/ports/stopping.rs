@@ -148,9 +148,12 @@ impl Stopping {
                 .clone()
                 .any(|process| run.iter().any(|known| known.is(process)))
             {
-                if is_late || closed.is_some() {
+                if is_late {
                     return Came::Still;
                 }
+                // It was not closed: a system may tell only after a moment that a young process
+                // shares the port. That one is ending too, and has the same time for it.
+                closed = None;
             } else if listening.any(is_again) {
                 return Came::Again;
             } else if now - *closed.get_or_insert(now) >= WATCHED_FOR {
@@ -200,6 +203,8 @@ mod tests {
         now: Duration,
         processes: Vec<Process>,
         deaf: Vec<i32>,
+        /// They end by themselves at a given time.
+        ending: Vec<(Duration, i32)>,
         /// They end as soon as another has.
         follow: Vec<(i32, i32)>,
         coming: Vec<(Duration, Process)>,
@@ -280,6 +285,13 @@ mod tests {
                 let now = machine.now;
                 let (here, coming) = machine.coming.drain(..).partition(|(at, _)| *at <= now);
                 machine.coming = coming;
+                let ending = machine.ending.clone();
+                let has_ended = |pid: i32| ending.iter().any(|(at, ends)| *at <= now && *ends == pid);
+                // One that was there already is only seen to listen now.
+                let is_seen_anew = |old: &Process| here.iter().any(|(_, new): &(_, Process)| new.is(old));
+                machine
+                    .processes
+                    .retain(|process| !has_ended(process.pid) && !is_seen_anew(process));
                 machine
                     .processes
                     .extend(here.into_iter().map(|(_, process): (_, Process)| process));
@@ -441,6 +453,19 @@ mod tests {
         let machine = Shared::with(&[serving(11, 1, "python"), serving(12, 1, "python")]);
         machine.0.borrow_mut().deaf = vec![12];
         assert_eq!(machine.stop(PORT, SEEN, false), came(Came::Still));
+    }
+
+    #[test]
+    fn a_young_worker_that_is_found_late_has_time_to_end_as_well() {
+        for (ends, expected) in [(2500, Came::Closed), (60_000, Came::Still)] {
+            let machine = Shared::with(&[serving(11, 1, "python"), process(12, 11, "python")]);
+            machine.0.borrow_mut().deaf = vec![12];
+            machine.0.borrow_mut().coming = vec![(Duration::from_millis(600), serving(12, 11, "python"))];
+            machine.0.borrow_mut().ending = vec![(Duration::from_millis(ends), 12)];
+            assert_eq!(machine.stop(PORT, SEEN, false), came(expected), "{ends}");
+            assert_eq!(machine.told(), [11, 12]);
+            assert!(machine.0.borrow().now <= PATIENCE + LOOKS_EVERY);
+        }
     }
 
     #[test]
