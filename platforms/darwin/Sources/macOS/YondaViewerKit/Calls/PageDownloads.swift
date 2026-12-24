@@ -69,16 +69,28 @@ final class PageDownloads: NSObject {
         (note, count, saved) = (nil, 0, [])
     }
 
+    /// What a file's name may have on a disk of macOS, in UTF-16.
+    private static let longest = 255
+
     /// `name` in `folder`, or with the first number after it that makes it a new one.
+    /// One that is too long for the disk loses the end of its stem.
     static func free(_ name: String, in folder: URL, taken: Set<String> = []) -> URL {
         // The page chooses the name, and not the folder.
         let last = (name as NSString).lastPathComponent
         let name = ["", ".", "..", "/"].contains(last) ? "Download" : last
-        let (stem, kind) = ((name as NSString).deletingPathExtension, (name as NSString).pathExtension)
-        var file = folder.appending(path: name, directoryHint: .notDirectory)
+        // What follows a dot far from the end is no kind of file.
+        let isKind = (name as NSString).pathExtension.utf16.count <= 32
+        let kind = isKind ? name.dropFirst((name as NSString).deletingPathExtension.count) : ""
+        let stem = name.dropLast(kind.count)
+        func place(_ number: String) -> URL {
+            var stem = stem
+            while (stem + number + kind).utf16.count > longest, !stem.isEmpty { stem.removeLast() }
+            return folder.appending(path: stem + number + kind, directoryHint: .notDirectory)
+        }
+        var file = place("")
         var number = 2
         while taken.contains(folded(file)) || (try? file.checkResourceIsReachable()) == true {
-            file = folder.appending(path: "\(stem) \(number)\(kind.isEmpty ? "" : ".\(kind)")", directoryHint: .notDirectory)
+            file = place(" \(number)")
             number += 1
         }
         return file

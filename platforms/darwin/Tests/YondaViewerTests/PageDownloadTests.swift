@@ -161,6 +161,7 @@ final class FileServer: Sendable {
         #expect(free("../../a.csv") == "a.csv")
         #expect(free("..") == "Download" && free("") == "Download" && free("/") == "Download")
         #expect(free("Makefile", taken: [PageDownloads.folded(folder.appending(path: "none/Makefile"))]) == "Makefile 2")
+        #expect(free("a.tar.gz", taken: [PageDownloads.folded(folder.appending(path: "none/a.tar.gz"))]) == "a.tar 2.gz")
     }
 
     /// The disk takes them for one name, and before the first file is there only we know of it.
@@ -185,6 +186,21 @@ final class FileServer: Sendable {
             for file in files { try FileManager.default.removeItem(at: folder.appending(path: file)) }
             window.close()
         }
+    }
+
+    @Test(arguments: ["a", "报", "😀"])
+    func aNameTooLongForTheDiskIsShortened(letter: String) async throws {
+        let downloads = downloads()
+        let (page, window) = try await open(downloads)
+        for count in 1...2 {
+            _ = try await page.view.web.evaluateJavaScript("blob.download = '\(letter)'.repeat(400) + '.csv'; blob.click(); 0")
+            try await until { downloads.count == count && files.count == count }
+        }
+        #expect(files.allSatisfy { $0.utf16.count > 250 && $0.hasSuffix(".csv") } && files.contains { $0.hasSuffix("\(letter) 2.csv") }, "\(files)")
+        // What comes after a dot in the middle of a sentence is no kind of file.
+        let sentence = PageDownloads.free("It is so. " + String(repeating: letter, count: 400), in: folder).lastPathComponent
+        #expect(sentence.hasPrefix("It is so. \(letter)") && sentence.utf16.count <= 255)
+        window.close()
     }
 
     @Test func aPageOutOfSightSavesNothing() async throws {
