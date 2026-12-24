@@ -54,7 +54,7 @@ impl FakeProvider {
 }
 
 impl WindowProvider for FakeProvider {
-    fn list_windows(&self) -> Result<Vec<WindowInfo>, String> {
+    fn list_windows(&self) -> Result<Vec<WindowInfo>, Refusal> {
         Ok(vec![
             WindowInfo {
                 id: 1,
@@ -83,9 +83,15 @@ impl WindowProvider for FakeProvider {
         *self.locked.lock().unwrap()
     }
 
-    fn start(&self, capture: u64, window: u32, _: CaptureOptions, sink: Arc<dyn FrameSink>) -> Result<Picture, String> {
+    fn start(
+        &self,
+        capture: u64,
+        window: u32,
+        _: CaptureOptions,
+        sink: Arc<dyn FrameSink>,
+    ) -> Result<Picture, Refusal> {
         if window > 2 {
-            return Err(format!("no window {window}"));
+            return Err(format!("no window {window}").into());
         }
         self.log.lock().unwrap().push(format!("start window {window}"));
         let starting_takes = *self.starting_takes.lock().unwrap();
@@ -107,9 +113,12 @@ impl WindowProvider for FakeProvider {
         self.log.lock().unwrap().push("stop".to_string());
     }
 
-    fn input(&self, _: u64, event: InputEvent) -> Result<(), String> {
+    fn input(&self, _: u64, event: InputEvent) -> Result<(), Refusal> {
         match event {
-            InputEvent::Text { text } if text == "fail" => Err("cannot type here".to_string()),
+            InputEvent::Text { text } if text == "fail" => Err(Refusal {
+                message: "cannot type here".to_string(),
+                code: Some("noControl".to_string()),
+            }),
             InputEvent::Clipboard { clipboard } => {
                 self.put_on_clipboard(clipboard);
                 Ok(())
@@ -975,7 +984,8 @@ fn input_reaches_the_open_window_and_failures_are_reported() {
     assert_eq!(
         client.control(),
         ServerMessage::Error {
-            message: "cannot type here".into()
+            message: "cannot type here".into(),
+            code: Some("noControl".into()),
         }
     );
     assert_eq!(
@@ -1099,7 +1109,8 @@ fn a_window_that_cannot_be_opened_leaves_the_connection_usable() {
     assert_eq!(
         client.control(),
         ServerMessage::Error {
-            message: "no window 99".into()
+            message: "no window 99".into(),
+            code: None,
         }
     );
     client.open(1);

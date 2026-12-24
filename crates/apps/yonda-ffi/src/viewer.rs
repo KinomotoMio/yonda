@@ -42,6 +42,8 @@ pub struct ConnectionFailure {
     pub message: String,
     #[uniffi(default = None)]
     pub trouble: Option<Trouble>,
+    #[uniffi(default = None)]
+    pub code: Option<String>,
 }
 
 #[uniffi::remote(Enum)]

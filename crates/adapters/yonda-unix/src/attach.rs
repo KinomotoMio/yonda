@@ -204,7 +204,7 @@ pub fn join_standard_streams(path: &Path) -> io::Result<()> {
 mod tests {
     use std::time::Duration;
 
-    use yonda_host::share::{FrameSink, Picture};
+    use yonda_host::share::{FrameSink, Picture, Refusal};
     use yonda_protocol::attach::{
         CaptureOptions, ClientMessage, FRAME_CONTROL, InputEvent, ServerMessage, WindowInfo, read_frame, write_frame,
     };
@@ -224,10 +224,10 @@ mod tests {
     }
 
     impl WindowProvider for Recording {
-        fn list_windows(&self) -> Result<Vec<WindowInfo>, String> {
+        fn list_windows(&self) -> Result<Vec<WindowInfo>, Refusal> {
             Ok(Vec::new())
         }
-        fn start(&self, _: u64, _: u32, _: CaptureOptions, _: Arc<dyn FrameSink>) -> Result<Picture, String> {
+        fn start(&self, _: u64, _: u32, _: CaptureOptions, _: Arc<dyn FrameSink>) -> Result<Picture, Refusal> {
             self.log.lock().unwrap().push("start".to_string());
             Ok(Picture {
                 width: 64,
@@ -238,7 +238,7 @@ mod tests {
         fn stop(&self, _: u64) {
             self.log.lock().unwrap().push("stop".to_string());
         }
-        fn input(&self, _: u64, _: InputEvent) -> Result<(), String> {
+        fn input(&self, _: u64, _: InputEvent) -> Result<(), Refusal> {
             Ok(())
         }
         fn request_keyframe(&self, _: u64) {}

@@ -269,7 +269,7 @@ final class Probe: WindowObserver, @unchecked Sendable {
 
     func copied(clipboard: Clipboard) {}
 
-    func failed(message: String) {
+    func failed(message: String, code: String?) {
         events.async { self.fail(message) }
     }
 

@@ -35,7 +35,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use yonda_client::window::{ConnectionFailure, Connector, Shortcut, WindowClient, WindowObserver};
 use yonda_direct::{Direct, Listener};
-use yonda_host::share::{Chosen, FrameSink, Picture, Serving, WindowProvider, serve};
+use yonda_host::share::{Chosen, FrameSink, Picture, Refusal, Serving, WindowProvider, serve};
 use yonda_protocol::attach::{CaptureOptions, ClientMessage, InputEvent, VideoFrame, WindowInfo};
 use yonda_protocol::strategy::Choice;
 
@@ -490,7 +490,7 @@ impl Screen {
 }
 
 impl WindowProvider for Screen {
-    fn list_windows(&self) -> Result<Vec<WindowInfo>, String> {
+    fn list_windows(&self) -> Result<Vec<WindowInfo>, Refusal> {
         Ok(vec![WindowInfo {
             id: 1,
             title: "made up".into(),
@@ -503,7 +503,7 @@ impl WindowProvider for Screen {
         }])
     }
 
-    fn start(&self, capture: u64, _: u32, _: CaptureOptions, sink: Arc<dyn FrameSink>) -> Result<Picture, String> {
+    fn start(&self, capture: u64, _: u32, _: CaptureOptions, sink: Arc<dyn FrameSink>) -> Result<Picture, Refusal> {
         let encoder = self.of(capture);
         encoder.keyframe_wanted.store(true, Ordering::SeqCst);
         let scene = self.scene;
@@ -570,7 +570,7 @@ impl WindowProvider for Screen {
     fn stop(&self, capture: u64) {
         self.of(capture).stopped.store(true, Ordering::SeqCst);
     }
-    fn input(&self, _: u64, _: InputEvent) -> Result<(), String> {
+    fn input(&self, _: u64, _: InputEvent) -> Result<(), Refusal> {
         Ok(())
     }
     fn request_keyframe(&self, capture: u64) {
@@ -624,7 +624,7 @@ impl WindowObserver for Viewer {
         });
     }
     fn closed(&self, _: String) {}
-    fn failed(&self, message: String) {
+    fn failed(&self, message: String, _: Option<String>) {
         eprintln!("failed: {message}");
     }
     fn disconnected(&self, _: Option<ConnectionFailure>) {}

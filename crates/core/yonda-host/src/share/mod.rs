@@ -69,6 +69,30 @@ pub trait FrameSink: Send + Sync {
     fn ended(&self, reason: String);
 }
 
+/// Why something was not done.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Refusal {
+    pub message: String,
+    /// One of those in `yonda_protocol::attach::refusal`, where a person has to change something
+    /// at this machine first. The client then finds the words, since it is not there.
+    pub code: Option<String>,
+}
+
+impl Refusal {
+    fn said(self) -> ServerMessage {
+        ServerMessage::Error {
+            message: self.message,
+            code: self.code,
+        }
+    }
+}
+
+impl From<String> for Refusal {
+    fn from(message: String) -> Self {
+        Refusal { message, code: None }
+    }
+}
+
 /// A platform's way of showing windows to a client and acting on them.
 ///
 /// `capture` is a number the server picks for one `start`; later calls name the capture by
@@ -76,7 +100,7 @@ pub trait FrameSink: Send + Sync {
 ///
 /// Seam (platform): capturing, encoding and input, implemented once for each platform.
 pub trait WindowProvider: Send + Sync {
-    fn list_windows(&self) -> Result<Vec<WindowInfo>, String>;
+    fn list_windows(&self) -> Result<Vec<WindowInfo>, Refusal>;
     /// Whether the screen is locked, or shows another person's session, so that the windows
     /// cannot be used until somebody unlocks it. `None` where that cannot be told. Asked each
     /// time a client asks for the windows.
@@ -89,7 +113,7 @@ pub trait WindowProvider: Send + Sync {
         window: u32,
         options: CaptureOptions,
         sink: Arc<dyn FrameSink>,
-    ) -> Result<Picture, String>;
+    ) -> Result<Picture, Refusal>;
     /// Bring the window of a capture to the front, so that what is done in it reaches it. Said
     /// once a client has opened one, and not when it opens the one it has open again, as it
     /// does for another size: a person at this machine may be in another window by then. Not
@@ -99,7 +123,7 @@ pub trait WindowProvider: Send + Sync {
     }
     /// Also called for a capture that ended by itself, for what is still kept for it.
     fn stop(&self, capture: u64);
-    fn input(&self, capture: u64, event: InputEvent) -> Result<(), String>;
+    fn input(&self, capture: u64, event: InputEvent) -> Result<(), Refusal>;
     /// Make the next frame one a decoder can start from.
     fn request_keyframe(&self, capture: u64);
     /// A loss on this capture will be answered by asking to mend (`request_mend`): an
@@ -887,8 +911,7 @@ impl Session {
         let _turn = self.turn.lock().unwrap();
         let (provider, outbox, current) = (&self.provider, &self.outbox, &self.current);
         match message {
-            ClientMessage::List => outbox
-                .control(deeds::list(provider.as_ref()).unwrap_or_else(|message| ServerMessage::Error { message })),
+            ClientMessage::List => outbox.control(deeds::list(provider.as_ref()).unwrap_or_else(Refusal::said)),
             ClientMessage::Act {
                 window,
                 app,
@@ -985,7 +1008,7 @@ impl Session {
                             provider.come_forward(capture);
                         }
                     }
-                    Err(message) => outbox.control(ServerMessage::Error { message }),
+                    Err(refusal) => outbox.control(refusal.said()),
                 }
             }
             ClientMessage::Close => {
@@ -1013,7 +1036,7 @@ impl Session {
                             self.held.lock().unwrap().saw(&done);
                         }
                     }
-                    Err(message) => outbox.control(ServerMessage::Error { message }),
+                    Err(refusal) => outbox.control(refusal.said()),
                 }
                 if copies {
                     copying::watch(&self.copying, provider, outbox);

@@ -160,7 +160,7 @@ public final class ScreenWindowProvider: WindowProvider, @unchecked Sendable {
             try stream.addStreamOutput(state, type: .screen, sampleHandlerQueue: state.queue)
             try waitFor { stream.startCapture(completionHandler: $0) }
         } catch {
-            throw YondaError.Failed(message: Self.explain(error))
+            throw Self.refusal(for: error)
         }
         lock.withLock { captures[capture] = state }
         return PictureFormat(width: UInt32(width), height: UInt32(height), codec: "h264")
@@ -304,7 +304,7 @@ public final class ScreenWindowProvider: WindowProvider, @unchecked Sendable {
         do {
             return try result.get()
         } catch {
-            throw YondaError.Failed(message: Self.explain(error))
+            throw Self.refusal(for: error)
         }
     }
 
@@ -319,8 +319,17 @@ public final class ScreenWindowProvider: WindowProvider, @unchecked Sendable {
         if let failure { throw failure }
     }
 
-    static func explain(_ error: Error) -> String {
-        if !canSeeTheScreen {
+    /// The same for a request of a client, which finds its own words for a permission that is
+    /// missing here.
+    static func refusal(for error: Error, canSee: Bool = canSeeTheScreen) -> YondaError {
+        let words = explain(error, canSee: canSee)
+        return canSee ? .Failed(message: words) : .Refused(message: words, code: "noScreen")
+    }
+
+    static func explain(_ error: Error) -> String { explain(error, canSee: canSeeTheScreen) }
+
+    private static func explain(_ error: Error, canSee: Bool) -> String {
+        if !canSee {
             return "Yonda is not allowed to see this Mac's screen yet. "
                 + "Allow it in System Settings → Privacy & Security → Screen & System Audio Recording, then restart it."
         }

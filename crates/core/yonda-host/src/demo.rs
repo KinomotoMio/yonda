@@ -17,7 +17,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use yonda_protocol::attach::{ActCame, CLOSE, CaptureOptions, InputEvent, QUIT, VideoFrame, WindowInfo};
 use yonda_protocol::sound::{PACKET_US, SoundPacket};
 
-use crate::share::{FrameSink, Picture, WindowProvider};
+use crate::share::{FrameSink, Picture, Refusal, WindowProvider};
 
 fn now_us() -> u64 {
     let since = SystemTime::now().duration_since(UNIX_EPOCH);
@@ -60,7 +60,7 @@ pub struct DemoProvider {
 }
 
 impl WindowProvider for DemoProvider {
-    fn list_windows(&self) -> Result<Vec<WindowInfo>, String> {
+    fn list_windows(&self) -> Result<Vec<WindowInfo>, Refusal> {
         let closed = self.closed.lock().unwrap();
         let there = WINDOWS.iter().filter(|(id, ..)| !closed.contains(id));
         let windows = there.map(|&(id, title, (width, height))| WindowInfo {
@@ -78,7 +78,13 @@ impl WindowProvider for DemoProvider {
 
     /// Quitting is closing here: each window is as good as an application of its own.
     fn act(&self, window: u32, app: &str, what: &str, sure: bool) -> Result<(ActCame, Option<String>), String> {
-        if app != APP || !self.list_windows()?.iter().any(|there| there.id == window) {
+        if app != APP
+            || !self
+                .list_windows()
+                .map_err(|refusal| refusal.message)?
+                .iter()
+                .any(|there| there.id == window)
+        {
             return Ok((ActCame::Gone, None));
         }
         if ![CLOSE, QUIT].contains(&what) {
@@ -109,7 +115,7 @@ impl WindowProvider for DemoProvider {
         window: u32,
         options: CaptureOptions,
         sink: Arc<dyn FrameSink>,
-    ) -> Result<Picture, String> {
+    ) -> Result<Picture, Refusal> {
         let windows = self.list_windows()?;
         let shown = windows.iter().find(|there| there.id == window);
         let shown = shown.ok_or_else(|| format!("there is no window {window}"))?;
@@ -163,9 +169,11 @@ impl WindowProvider for DemoProvider {
         }
     }
 
-    fn input(&self, capture: u64, event: InputEvent) -> Result<(), String> {
+    fn input(&self, capture: u64, event: InputEvent) -> Result<(), Refusal> {
         let captures = self.captures.lock().unwrap();
-        let state = captures.get(&capture).ok_or("that window is not open")?;
+        let state = captures
+            .get(&capture)
+            .ok_or_else(|| "that window is not open".to_string())?;
         state.inputs.fetch_add(1, Ordering::SeqCst);
         if let InputEvent::Text { text } = event {
             state.typed.lock().unwrap().push_str(&text);

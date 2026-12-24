@@ -2,7 +2,7 @@
 //! copied from its source (tag `v0.2.0`) and stay as they are: it is in use.
 
 use yonda_protocol::HostMessage;
-use yonda_protocol::attach::{ClientMessage, Clipboard, InputEvent, ServerMessage, WindowInfo};
+use yonda_protocol::attach::{ClientMessage, Clipboard, InputEvent, ServerMessage, WindowInfo, refusal};
 use yonda_protocol::call::{Answer, Kept, Verdict, decode, encode};
 use yonda_protocol::notice::{Notice, NoticeAbout};
 
@@ -122,6 +122,7 @@ mod then {
     #[serde(tag = "type", rename_all = "camelCase")]
     pub enum ServerMessage {
         Windows { windows: Vec<WindowInfo> },
+        Error { message: String },
     }
 
     /// What a client says to a host it is shown a window of, as far as it is tested here.
@@ -327,7 +328,10 @@ fn the_windows_of_a_locked_host_are_listed_by_an_older_client_too() {
         locked: Some(true),
     };
     let then::ServerMessage::Windows { windows: then } =
-        serde_json::from_slice(&now.encode()).expect("0.2.0 reads the list");
+        serde_json::from_slice(&now.encode()).expect("0.2.0 reads the list")
+    else {
+        panic!("0.2.0 reads something else");
+    };
     assert_eq!((then.len(), then[0].id), (1, 7));
 
     let older = serde_json::to_vec(&then::ServerMessage::Windows { windows: then }).unwrap();
@@ -364,6 +368,47 @@ fn a_window_that_can_be_closed_is_a_window_like_any_other_to_an_older_client() {
         sure: false,
     };
     assert!(serde_json::from_slice::<then::ClientMessage>(&act.encode()).is_err());
+}
+
+#[test]
+fn a_refusal_with_a_code_is_a_sentence_to_an_older_client_and_the_reverse() {
+    let message = "Yonda is not allowed to control this Mac yet. Allow it in System Settings.".to_string();
+    let now = ServerMessage::Error {
+        message: message.clone(),
+        code: Some(refusal::NO_CONTROL.to_string()),
+    };
+    let read: then::ServerMessage = serde_json::from_slice(&now.encode()).expect("0.2.0 reads the refusal");
+    assert_eq!(
+        read,
+        then::ServerMessage::Error {
+            message: message.clone()
+        }
+    );
+    let older = serde_json::to_vec(&read).unwrap();
+    assert_eq!(
+        ServerMessage::decode(&older),
+        Some(ServerMessage::Error { message, code: None })
+    );
+
+    // The three sentences as 0.2.0 has them.
+    for (sentence, code) in [
+        (
+            "Yonda is not allowed to control this Mac yet. Allow it in System Settings → Privacy & Security → Accessibility.",
+            Some("noControl"),
+        ),
+        (
+            "Yonda is not allowed to see this Mac's screen yet. Allow it in System Settings → Privacy & Security → Screen & \
+             System Audio Recording, then restart it.",
+            Some("noScreen"),
+        ),
+        (
+            "studio is not sharing its windows. Open Yonda there and switch on sharing in its settings.",
+            Some("notSharing"),
+        ),
+        ("that window is no longer open", None),
+    ] {
+        assert_eq!(refusal::of_0_2_0(sentence), code, "{sentence}");
+    }
 }
 
 #[test]

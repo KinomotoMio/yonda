@@ -8,6 +8,32 @@ use std::io::{self, Read, Write};
 
 use serde::{Deserialize, Serialize};
 
+/// Why a host cannot do what it is asked, where a person there has to change something first.
+/// Said on another machine than the one that it is about, so the client finds the words.
+pub mod refusal {
+    /// The system there does not let Yonda click or type.
+    pub const NO_CONTROL: &str = "noControl";
+    /// The system there does not let Yonda see the screen.
+    pub const NO_SCREEN: &str = "noScreen";
+    /// No host program runs there.
+    pub const NOT_SHARING: &str = "notSharing";
+
+    /// What version 0.2.0 meant, which has only its sentences. They are copied from its source
+    /// (tag `v0.2.0`) and stay as they are.
+    pub fn of_0_2_0(message: &str) -> Option<&'static str> {
+        if message.starts_with("Yonda is not allowed to control this Mac yet.") {
+            Some(NO_CONTROL)
+        } else if message.starts_with("Yonda is not allowed to see this Mac's screen yet.") {
+            Some(NO_SCREEN)
+        } else if message.contains(" is not sharing its windows. Open Yonda there") {
+            // The name of the host comes first.
+            Some(NOT_SHARING)
+        } else {
+            None
+        }
+    }
+}
+
 /// A frame whose payload is one JSON message ([`ClientMessage`] or [`ServerMessage`]).
 pub const FRAME_CONTROL: u8 = 1;
 /// A frame whose payload is one encoded picture ([`VideoFrame`]).
@@ -389,8 +415,14 @@ pub enum ServerMessage {
     /// The person copied something in what they are shown, and this is what the host's
     /// clipboard holds now.
     Clipboard { clipboard: Clipboard },
-    /// A request could not be carried out. The connection stays usable.
-    Error { message: String },
+    /// A request could not be carried out. The connection stays usable. `message` is for whoever
+    /// knows nothing better; for what the client may have better words for, `code` is one of
+    /// those in [`refusal`]. A host of version 0.2.0 sends none, and there will be others.
+    Error {
+        message: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        code: Option<String>,
+    },
     /// The host also listens for a direct connection (QUIC, over UDP) on `port`, at the
     /// address this connection reached it at. A client that can get there says so with
     /// [`ClientMessage::Direct`] on that connection, and from then on video comes over it,
@@ -1004,6 +1036,7 @@ mod tests {
             },
             ServerMessage::Error {
                 message: "no such window".into(),
+                code: Some("noScreen".into()),
             },
         ];
         for message in messages {

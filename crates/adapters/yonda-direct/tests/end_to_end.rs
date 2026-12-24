@@ -44,7 +44,7 @@ impl WindowObserver for Watcher {
     fn hears(&self, can: bool, _problem: Option<String>) {
         let _ = self.frames.lock().unwrap().send(format!("hears {can}"));
     }
-    fn failed(&self, _message: String) {}
+    fn failed(&self, _message: String, _: Option<String>) {}
     fn disconnected(&self, _failure: Option<ConnectionFailure>) {}
 }
 

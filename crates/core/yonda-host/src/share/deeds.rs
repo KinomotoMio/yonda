@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 
 use yonda_protocol::attach::{ActCame, ServerMessage, WindowInfo};
 
-use super::{Outbox, WindowProvider};
+use super::{Outbox, Refusal, WindowProvider};
 
 /// One thing asked for with [`ClientMessage::Act`](yonda_protocol::attach::ClientMessage::Act).
 pub(super) struct Deed {
@@ -70,7 +70,7 @@ fn carry_out(deed: Deed, provider: &dyn WindowProvider, outbox: &Outbox) {
 }
 
 /// The windows there are, as a client is told of them.
-pub(super) fn list(provider: &dyn WindowProvider) -> Result<ServerMessage, String> {
+pub(super) fn list(provider: &dyn WindowProvider) -> Result<ServerMessage, Refusal> {
     let mut windows: Vec<WindowInfo> = provider.list_windows()?;
     let locked = provider.is_locked();
     if locked == Some(true) {

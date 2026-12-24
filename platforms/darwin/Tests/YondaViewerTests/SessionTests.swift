@@ -194,6 +194,40 @@ func flush(_ listener: Listener) async {
         #expect(session.problem == nil)
     }
 
+    /// Each click and each new list of the windows brings the refusal again.
+    @Test func aPermissionThatIsMissingThereIsSaidOnceForEachWindow() async throws {
+        let (session, listener) = try startedSession()
+        let windows = [4, 5].map { WindowInfo(id: $0, title: "Editor", app: "Example", width: 640, height: 480, kind: .window) }
+        listener.connected(hostname: "studio")
+        listener.windows(windows: windows)
+        await flush(listener)
+        session.open(4)
+        listener.opened(window: 4, width: 1280, height: 960, codec: "h264")
+        listener.failed(message: "Yonda is not allowed to control this Mac yet.", code: "noControl")
+        await flush(listener)
+        #expect(session.problem != nil && session.first.openWindow == 4)
+        session.dismissProblem()
+        listener.failed(message: "Yonda is not allowed to control this Mac yet.", code: "noControl")
+        await flush(listener)
+        #expect(session.problem == nil, "said once")
+        // Something else is said all the same.
+        listener.failed(message: "it is no longer there to act on")
+        await flush(listener)
+        #expect(session.problem == "it is no longer there to act on")
+
+        session.open(5)
+        #expect(session.problem == nil)
+        // A click in the window before it.
+        listener.failed(message: "Yonda is not allowed to control this Mac yet.", code: "noControl")
+        await flush(listener)
+        #expect(session.problem != nil && session.first.opening == 5, "it is opened all the same")
+        // This is why it is not opened.
+        listener.failed(message: "Yonda is not allowed to see this Mac's screen yet.", code: "noScreen")
+        await flush(listener)
+        #expect(session.problem != nil && session.first.opening == nil)
+        session.disconnect()
+    }
+
     @Test func aMissingHelperAndASshFailureCanHaveTheSameMessage() async throws {
         for kind in [ConnectionFailureKind.helperUnavailable, .transport, .channelRead, .hostClosed] {
             let (session, listener) = try startedSession()

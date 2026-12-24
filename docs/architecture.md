@@ -332,7 +332,10 @@ sends the observer an optional `ConnectionFailure`. A local disconnect has
 no failure. A transport diagnosis takes precedence over an incomplete last
 frame. Without a transport diagnosis, a read error and a clean end of input
 have distinct categories. What a host says before it greets the client, such
-as that it is not sharing its windows, comes before all of these as `Refused`. The [SSH adapter](../crates/adapters/yonda-unix/src/connect.rs)
+as that it is not sharing its windows, comes before all of these as `Refused`. That refusal, and
+a permission that is missing on the host, carry a `code` beside their sentence
+(`refusal` in [attach.rs](../crates/core/yonda-protocol/src/attach.rs)), since the sentence speaks
+of *this Mac* and is read on another. The three sentences of 0.2.0 are recognized. The [SSH adapter](../crates/adapters/yonda-unix/src/connect.rs)
 maps exit status 126 or 127 to `HelperUnavailable`. This says the remote command
 could not be run. It cannot establish whether the app is installed.
 Beside the category it says [what stood in the way](../crates/core/yonda-client/src/trouble.rs),

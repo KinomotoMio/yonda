@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 
 use yonda_protocol::attach::{
     ActCame, CaptureOptions, ClientMessage, Clipboard, FRAME_CONTROL, FRAME_SOUND, FRAME_VIDEO, InputEvent,
-    ServerMessage, VideoFrame, WindowInfo, read_frame, write_frame,
+    ServerMessage, VideoFrame, WindowInfo, read_frame, refusal, write_frame,
 };
 use yonda_protocol::datagram::Arrival;
 pub use yonda_protocol::playout::Turn;
@@ -44,6 +44,8 @@ pub struct ConnectionFailure {
     pub message: String,
     /// What stood in the way, if whoever carries the connection can tell.
     pub trouble: Option<Trouble>,
+    /// What the host said with it, as with [`WindowObserver::failed`].
+    pub code: Option<String>,
 }
 
 impl ConnectionFailure {
@@ -52,11 +54,12 @@ impl ConnectionFailure {
             return None;
         }
         // The transport only knows that the host's side ended with an error.
-        if let Some(message) = end.refused {
+        if let Some((message, code)) = end.refused {
             return Some(Self {
                 kind: ConnectionFailureKind::Refused,
                 message,
                 trouble: None,
+                code,
             });
         }
         // A transport can report the cause of a truncated final frame.
@@ -68,11 +71,13 @@ impl ConnectionFailure {
                 kind: ConnectionFailureKind::ChannelRead,
                 message,
                 trouble: None,
+                code: None,
             },
             None => Self {
                 kind: ConnectionFailureKind::HostClosed,
                 message: "the host closed the connection".to_string(),
                 trouble: None,
+                code: None,
             },
         })
     }
@@ -82,7 +87,7 @@ impl ConnectionFailure {
 #[derive(Default)]
 struct End {
     /// What the host objected to before it ever said hello.
-    refused: Option<String>,
+    refused: Option<(String, Option<String>)>,
     broken: Option<String>,
 }
 
@@ -108,8 +113,10 @@ pub trait WindowObserver: Send + Sync {
     fn copied(&self, clipboard: Clipboard) {
         let _ = clipboard;
     }
-    /// A request could not be carried out; the connection is still usable.
-    fn failed(&self, message: String);
+    /// A request could not be carried out; the connection is still usable. `code` is one of
+    /// those in `yonda_protocol::attach::refusal`, or one of a later version, where the host
+    /// says more than its `message`.
+    fn failed(&self, message: String, code: Option<String>);
     /// The connection is gone. `failure` is `None` when this side ended it.
     fn disconnected(&self, failure: Option<ConnectionFailure>);
     /// How the stream is doing: how long frames take to be shown, and the bits and frames a
@@ -584,11 +591,12 @@ fn read_all(
                     }
                 }
                 Some(ServerMessage::Clipboard { clipboard }) => observer.copied(clipboard),
-                Some(ServerMessage::Error { message }) => {
+                Some(ServerMessage::Error { message, code }) => {
+                    let code = code.or_else(|| refusal::of_0_2_0(&message).map(str::to_string));
                     if !greeted {
-                        refused = Some(message.clone());
+                        refused = Some((message.clone(), code.clone()));
                     }
-                    observer.failed(message)
+                    observer.failed(message, code)
                 }
                 Some(ServerMessage::Stats {
                     steady,
@@ -678,12 +686,15 @@ mod tests {
         fn closed(&self, reason: String) {
             self.note(format!("closed {reason}"));
         }
-        fn failed(&self, message: String) {
-            self.note(format!("failed {message}"));
+        fn failed(&self, message: String, code: Option<String>) {
+            let code = code.map(|code| format!(" ({code})")).unwrap_or_default();
+            self.note(format!("failed {message}{code}"));
         }
         fn disconnected(&self, failure: Option<ConnectionFailure>) {
+            let code = failure.as_ref().and_then(|failure| failure.code.clone());
+            let code = code.map(|code| format!(" ({code})")).unwrap_or_default();
             let reason = failure.map(|failure| failure.message);
-            self.note(format!("disconnected {reason:?}"));
+            self.note(format!("disconnected {reason:?}{code}"));
         }
         fn chosen(&self, pacing: String, transport: Option<String>, repair: Option<String>, problem: Option<String>) {
             self.note(format!("chosen {pacing} {transport:?} {repair:?} {problem:?}"));
@@ -826,11 +837,19 @@ mod tests {
             data: vec![1, 2, 3],
         };
         write_frame(&mut host.0, FRAME_VIDEO, &frame.encode()).unwrap();
-        host.says(ServerMessage::Error { message: "nope".into() });
+        host.says(ServerMessage::Error {
+            message: "nope".into(),
+            code: None,
+        });
+        host.says(ServerMessage::Error {
+            message: "no".into(),
+            code: Some("noControl".into()),
+        });
         host.says(ServerMessage::Closed { reason: "gone".into() });
         assert_eq!(next(&events), "opened 7 1280x800 h264");
         assert_eq!(next(&events), "frame 5 key=true 3 bytes");
         assert_eq!(next(&events), "failed nope");
+        assert_eq!(next(&events), "failed no (noControl)");
         assert_eq!(next(&events), "closed gone");
     }
 
@@ -1098,6 +1117,7 @@ mod tests {
                     kind: ConnectionFailureKind::Transport,
                     message: "transport stopped".into(),
                     trouble: None,
+                    code: None,
                 })
             },
             None,
@@ -1119,6 +1139,7 @@ mod tests {
             kind: ConnectionFailureKind::HelperUnavailable,
             message: clean.message,
             trouble: Some(Trouble::NotInstalled),
+            code: None,
         };
         assert_eq!(
             ConnectionFailure::at_end(false, Some(helper.clone()), broke(&broken.message)),
@@ -1134,7 +1155,10 @@ mod tests {
     fn a_host_that_will_not_share_is_quoted_rather_than_its_exit_status() {
         let mut wire = Vec::new();
         let refusal = ServerMessage::Error {
-            message: "studio is not sharing its windows".into(),
+            message: "studio is not sharing its windows. Open Yonda there and switch on sharing in its settings."
+                .into(),
+            // As version 0.2.0 says it.
+            code: None,
         };
         write_frame(&mut wire, FRAME_CONTROL, &refusal.encode()).unwrap();
         let (recorder, events) = Recorder::new();
@@ -1142,12 +1166,13 @@ mod tests {
             kind: ConnectionFailureKind::Transport,
             message: "ssh exited with status 3".into(),
             trouble: Some(Trouble::Other),
+            code: None,
         };
         let _client = WindowClient::over(io::Cursor::new(wire), io::sink(), recorder, || Some(status), None);
         assert!(next(&events).contains("not sharing"));
         assert_eq!(
             next(&events),
-            r#"disconnected Some("studio is not sharing its windows")"#
+            r#"disconnected Some("studio is not sharing its windows. Open Yonda there and switch on sharing in its settings.") (notSharing)"#
         );
     }
 

@@ -33,9 +33,9 @@ final class InputInjector {
     private static let patience: Float = 0.3
 
     static var isAllowed: Bool { AXIsProcessTrusted() }
-    static let notAllowed = YondaError.Failed(
+    static let notAllowed = YondaError.Refused(
         message: "Yonda is not allowed to control this Mac yet. "
-            + "Allow it in System Settings → Privacy & Security → Accessibility.")
+            + "Allow it in System Settings → Privacy & Security → Accessibility.", code: "noControl")
 
     /// The client is done with this window.
     func finish() { keyboard.restore() }

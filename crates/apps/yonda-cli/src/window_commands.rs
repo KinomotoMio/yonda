@@ -67,7 +67,7 @@ impl WindowObserver for Forwarder {
     fn closed(&self, reason: String) {
         self.send(Event::Closed(reason));
     }
-    fn failed(&self, message: String) {
+    fn failed(&self, message: String, _: Option<String>) {
         self.send(Event::Failed(message));
     }
     fn disconnected(&self, failure: Option<ConnectionFailure>) {

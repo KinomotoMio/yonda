@@ -73,7 +73,12 @@ fn ssh_failure(host: &str, status: i32, complaint: &str) -> Option<ConnectionFai
         (status, None) => format!("ssh exited with status {status}"),
     };
     let trouble = Some(connect_failure::judge(complaint, status));
-    Some(ConnectionFailure { kind, message, trouble })
+    Some(ConnectionFailure {
+        kind,
+        message,
+        trouble,
+        code: None,
+    })
 }
 
 /// Connects to the host program on this machine, at the socket it listens on (see

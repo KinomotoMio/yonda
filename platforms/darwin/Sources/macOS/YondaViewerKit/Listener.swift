@@ -109,8 +109,8 @@ final class Listener: WindowObserver, @unchecked Sendable {
         onMain { $0.audible() }
     }
 
-    func failed(message: String) {
-        onMain { $0.failed(message: message) }
+    func failed(message: String, code: String? = nil) {
+        onMain { $0.failed(message: message, code: code) }
     }
 
     func disconnected(failure: ConnectionFailure?) {

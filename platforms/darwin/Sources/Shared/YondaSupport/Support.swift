@@ -3,8 +3,10 @@ import YondaCore
 
 /// What went wrong, in the core's own words when it was the core that said so.
 public func message(of error: Error) -> String {
-    if case YondaError.Failed(let message) = error { return message }
-    return error.localizedDescription
+    switch error as? YondaError {
+    case .Failed(let message), .Refused(let message, _): message
+    case nil: error.localizedDescription
+    }
 }
 
 /// Set YONDA_DEBUG to see, on stderr, what is sent and when pictures start arriving.

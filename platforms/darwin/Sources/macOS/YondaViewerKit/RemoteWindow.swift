@@ -10,6 +10,9 @@ import YondaSupport
 final class RemoteWindow {
     private var viewer = initialViewerState()
 
+    /// What the other Mac refused, by its codes, since the window was opened.
+    @ObservationIgnored private var told: Set<String> = []
+
     /// Text waiting to be sent as text rather than as keys.
     var typed = ""
     /// Keep the cause of a lost connection separate from its display text.
@@ -207,6 +210,7 @@ final class RemoteWindow {
         releaseConnection()
         if session.host != host { session.host = host }
         problem = nil
+        told = []
         viewer = nextViewerState(state: viewer, event: .connect)
         let listener = Listener(window: self, attempt: viewer.attempt)
         self.listener = listener
@@ -309,6 +313,7 @@ final class RemoteWindow {
         guard next != viewer, ask(for: window) else { return false }
         viewer = next
         problem = nil
+        told = []
         if lost?.id != window { letGoOfLost() }
         session.tune()
         return true
@@ -337,7 +342,13 @@ final class RemoteWindow {
         deliver()
     }
 
-    func failed(message: String) {
+    func failed(message: String, code: String?) {
+        // A permission that is missing there is met with every click, and with each new list of the
+        // windows. It is said once for each window that is opened.
+        if let code, opening == nil || code == "noControl", !isLost {
+            guard told.insert(code).inserted else { return }
+            if code == "noControl" { return problem = message }
+        }
         viewer = nextViewerState(state: viewer, event: .stopOpening)
         problem = message
         if isLost {

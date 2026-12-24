@@ -43,6 +43,20 @@ uniffi::setup_scaffolding!();
 pub enum YondaError {
     #[error("{message}")]
     Failed { message: String },
+    /// The same from a [`WindowProvider`] where a person has to change something at this machine
+    /// first. `code` is what `yonda_protocol::attach::refusal` calls it.
+    #[error("{message}")]
+    Refused { message: String, code: String },
+}
+
+impl From<YondaError> for host::Refusal {
+    fn from(error: YondaError) -> Self {
+        let (message, code) = match error {
+            YondaError::Failed { message } => (message, None),
+            YondaError::Refused { message, code } => (message, Some(code)),
+        };
+        host::Refusal { message, code }
+    }
 }
 
 impl YondaError {
@@ -419,8 +433,8 @@ pub trait WindowProvider: Send + Sync {
 struct ProviderBridge(Arc<dyn WindowProvider>);
 
 impl host::WindowProvider for ProviderBridge {
-    fn list_windows(&self) -> Result<Vec<attach::WindowInfo>, String> {
-        let windows = self.0.list_windows().map_err(|error| error.to_string())?;
+    fn list_windows(&self) -> Result<Vec<attach::WindowInfo>, host::Refusal> {
+        let windows = self.0.list_windows()?;
         Ok(windows.into_iter().map(Into::into).collect())
     }
 
@@ -438,11 +452,10 @@ impl host::WindowProvider for ProviderBridge {
         window: u32,
         options: attach::CaptureOptions,
         sink: Arc<dyn host::FrameSink>,
-    ) -> Result<host::Picture, String> {
+    ) -> Result<host::Picture, host::Refusal> {
         let picture = self
             .0
-            .start(capture, window, options.into(), Arc::new(FrameSink(sink)))
-            .map_err(|error| error.to_string())?;
+            .start(capture, window, options.into(), Arc::new(FrameSink(sink)))?;
         Ok(host::Picture {
             width: picture.width,
             height: picture.height,
@@ -458,8 +471,8 @@ impl host::WindowProvider for ProviderBridge {
         self.0.stop(capture);
     }
 
-    fn input(&self, capture: u64, event: attach::InputEvent) -> Result<(), String> {
-        self.0.input(capture, event.into()).map_err(|error| error.to_string())
+    fn input(&self, capture: u64, event: attach::InputEvent) -> Result<(), host::Refusal> {
+        Ok(self.0.input(capture, event.into())?)
     }
 
     fn request_keyframe(&self, capture: u64) {
@@ -568,8 +581,10 @@ pub trait WindowObserver: Send + Sync {
     fn closed(&self, reason: String);
     /// The person copied this in the window they are shown.
     fn copied(&self, clipboard: Clipboard);
-    /// A request could not be carried out; the connection is still usable.
-    fn failed(&self, message: String);
+    /// A request could not be carried out; the connection is still usable. `code` says it where
+    /// this side may have better words: `noControl`, `noScreen`, `notSharing`, or one of a later
+    /// version.
+    fn failed(&self, message: String, code: Option<String>);
     /// The connection is gone. `failure` is nil when this side ended it.
     fn disconnected(&self, failure: Option<ConnectionFailure>);
     /// How the stream is doing, about once a second while `shown` is being called: how long
@@ -633,8 +648,8 @@ impl yonda_client::WindowObserver for ObserverBridge {
     fn copied(&self, clipboard: Clipboard) {
         self.0.copied(clipboard);
     }
-    fn failed(&self, message: String) {
-        self.0.failed(message);
+    fn failed(&self, message: String, code: Option<String>) {
+        self.0.failed(message, code);
     }
     fn disconnected(&self, failure: Option<ConnectionFailure>) {
         self.0.disconnected(failure);

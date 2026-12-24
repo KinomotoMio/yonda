@@ -16,6 +16,16 @@ import YondaCore
         #expect(WindowDeeds.offered(to: .init(), canControl: false).isEmpty)
     }
 
+    @Test func whatIsNotAllowedHereIsSaidInACodeToo() {
+        struct Broken: Error {}
+        guard case .Refused(let message, "noControl") = InputInjector.notAllowed else { return #expect(Bool(false)) }
+        // How version 0.2.0 of the viewer knows it, and how this one knows 0.2.0.
+        #expect(message.hasPrefix("Yonda is not allowed to control this Mac yet."))
+        guard case .Refused(let words, "noScreen") = ScreenWindowProvider.refusal(for: Broken(), canSee: false) else { return #expect(Bool(false)) }
+        #expect(words.hasPrefix("Yonda is not allowed to see this Mac's screen yet."))
+        guard case .Failed = ScreenWindowProvider.refusal(for: Broken(), canSee: true) else { return #expect(Bool(false)) }
+    }
+
     @Test func aWindowIsClosedOnlyOnceTwoThingsSaySo() {
         #expect(WindowDeeds.closing(Seen()) == nil)
         // The host changed desktop.

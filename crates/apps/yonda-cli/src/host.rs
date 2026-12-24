@@ -82,7 +82,7 @@ pub fn run_watch(include_all: bool, interval: Duration) -> ! {
 /// so a client that ran it over SSH is talking to the host program. Carries bytes, nothing more.
 #[cfg(unix)]
 pub fn run_attach(socket: Option<&str>) -> ! {
-    use yonda_protocol::attach::{FRAME_CONTROL, ServerMessage, write_frame};
+    use yonda_protocol::attach::{FRAME_CONTROL, ServerMessage, refusal, write_frame};
     use yonda_unix::attach::{default_socket_path, join_standard_streams};
 
     let path = socket.map(std::path::PathBuf::from).unwrap_or_else(default_socket_path);
@@ -93,6 +93,7 @@ pub fn run_attach(socket: Option<&str>) -> ! {
     let name = yonda_unix::system::hostname().unwrap_or_else(|| "the host".to_string());
     let message = ServerMessage::Error {
         message: format!("{name} is not sharing its windows. Open Yonda there and switch on sharing in its settings."),
+        code: Some(refusal::NOT_SHARING.to_string()),
     };
     let mut out = std::io::stdout().lock();
     let _ = write_frame(&mut out, FRAME_CONTROL, &message.encode()).and_then(|()| out.flush());
