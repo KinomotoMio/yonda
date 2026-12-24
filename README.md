@@ -204,10 +204,12 @@ you if there is something only you can settle. You are taken to have
 left when the screen is locked, when nothing was touched for two minutes, or when the agent
 runs over SSH.
 
-Beside calls, the hook notes when an agent stops, with its last words, when Claude Code asks
-you something with options, and when either waits for a permission. It only tells: you answer
-where the agent asked. If you set the hook up before, run `yonda hook --help` again for the
-entries that tell of questions and permissions. The app does not show these notices yet.
+Beside calls, you are notified when an agent stops, with its last words, when Claude Code asks
+you something with options, and when either waits for a permission: on this Mac and from the
+one it is connected to, also with Yonda's windows closed. It only tells. A click leads to the
+window the agent runs in, where you answer. You hear nothing of an agent whose window you are
+in. Mute a project in the notification or in the settings. If you set the hook up before, run
+`yonda hook --help` again for the entries that tell of questions and permissions.
 
 You can answer hours later. Claude Code goes on by itself then. Codex would have stopped
 listening, so the hook waits for you there, and the conversation shows as busy until you
@@ -217,11 +219,12 @@ Without the hook, ask for a call in a prompt:
 
 > When you need me and I am not here, run `yonda call --help`, then call me and wait.
 
-A call can bring background, answers to pick from, a running page with the places to look at,
-or versions to compare. The app shows calls that have a page so far, and the page with the
-question; the rest is in the command.
+You get a notification with the agent's question, and can answer in it: pick one of the
+answers offered, write your own, or say that it is done. **Not Now** keeps the call and
+reminds you later. A click opens a small window with the background.
 
-You get a notification with the agent's question. It opens the running page. Use it, click
+A call can also bring a running page, places in it to look at, or versions to compare. The app
+shows the page with the question so far; the rest is in the command. Use the page, click
 **Point** to pick the part you mean, and answer. The agent receives your words, a selector
 for what you pointed at, and a picture. When it asks about the page again, the question
 changes in the same window.

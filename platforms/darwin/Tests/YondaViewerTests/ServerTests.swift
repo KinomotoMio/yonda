@@ -11,7 +11,7 @@ private final class TestMirrors: Sendable {
         let stopped = Mutex(false)
         let answers = Mutex<[(number: UInt32, answer: Answer, picture: Data?)]>([])
         func answer(number: UInt32, answer: Answer, picture: Data?) { answers.withLock { $0.append((number, answer, picture)) } }
-        func putOff(number: UInt32, seconds: UInt64?) {}
+        func putOff(number: UInt32, seconds: UInt64?) throws { throw YondaError.Failed(message: "unknown command") }
         func stop() { stopped.withLock { $0 = true } }
     }
     let made = Mutex<[(observer: any ServerObserver, mirror: Mirror)]>([])
@@ -144,6 +144,69 @@ private func until(_ done: () -> Bool) async throws {
         #expect(notices.announced.count == 1)
         servers.disconnect(andWait: true)
         #expect(calls.all.isEmpty)
+    }
+
+    @Test func aCallWithoutAPageComesFromTheOtherMacAndCanBePutOffThoughItIsTooOldToKnow() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "yonda-none-\(UUID().uuidString)")
+        let mirrors = TestMirrors()
+        var now = Date()
+        let (servers, calls) = (mirrors.servers(), Calls(desk: CallDesk.open(directory: directory.path), now: { now }))
+        calls.follow(servers) { "studio" }
+        servers.connect(host: "1", sshArgs: [], remoteYonda: nil)
+        let (observer, mirror) = try await mirrors.latest(1)
+        observer.connected(hostname: "studio")
+        let call = Call(number: 7, at: 5, question: "Which name?", wants: .answer, page: nil, project: "shop", servedFrom: nil, caller: nil)
+        observer.calling(calls: [HostCall(call: call, state: .waiting, standing: .same, localPort: nil)])
+        try await until { calls.waiting.first?.place == CallPlace(host: "studio", number: 7) }
+        try await calls.putOff(#require(calls.waiting.first), for: 60)
+        #expect(calls.waiting.isEmpty && calls.later.count == 1)
+        now += 61
+        await calls.look()
+        await calls.hand(.said("Tide"), to: "studio/7", at: CallPlace(host: "studio", number: 7))
+        #expect(mirror.answers.withLock { $0.first?.answer.words == "Tide" })
+        servers.disconnect(andWait: true)
+    }
+
+    @Test func whatAgentsOnTheOtherMacDoStandsWhileTheNetworkIsAwayAndEndsWithTheConnection() async throws {
+        let mirrors = TestMirrors()
+        let defaults = try #require(UserDefaults(suiteName: "yonda-news-there"))
+        defer { defaults.removePersistentDomain(forName: "yonda-news-there") }
+        let (servers, news) = (mirrors.servers(), AgentNews(desk: nil, defaults: defaults, isAway: { false }))
+        news.follow(servers) { "studio" }
+        news.inFront = { host in host == "studio" ? "editor" : "terminal" }
+        servers.connect(host: "1", sshArgs: [], remoteYonda: nil)
+        let (observer, _) = try await mirrors.latest(1)
+        observer.connected(hostname: "studio")
+        func notice(_ session: String, _ bundle: String) -> Notice {
+            Notice(id: session, session: session, at: 5, about: .stopped, words: "Done.", options: [], project: "shop", agent: nil,
+                app: AgentApp(name: bundle, bundle: bundle, pid: nil))
+        }
+        // The one runs in the window of that Mac the person works in, the other in an
+        // application that is in front only here.
+        observer.noticing(notices: [notice("a", "editor"), notice("b", "terminal")])
+        try await until { news.all.map(\.id) == ["studio/b"] }
+        observer.interrupted()
+        try await until { servers.state == .connecting }
+        #expect(news.all.count == 1)
+        observer.ended(problem: nil)
+        try await until { news.all.isEmpty }
+    }
+
+    @Test func aWindowIsFoundByItsApplicationAndThenByTheProjectInItsTitle() {
+        func window(_ id: UInt32, _ title: String, _ app: String, _ bundle: String?, _ kind: WindowKind = .window) -> WindowInfo {
+            WindowInfo(id: id, title: title, app: app, bundle: bundle, width: 1, height: 1, kind: kind)
+        }
+        let windows = [
+            window(1, "Terminal", "", nil, .display), window(2, "blog — claude", "终端", "com.apple.Terminal"),
+            window(3, "shop — codex", "终端", "com.apple.Terminal"), window(4, "Demo", "Xcode", nil),
+        ]
+        func found(_ name: String, _ bundle: String? = nil, _ project: String? = nil) -> UInt32? {
+            SoughtWindow(name: name, bundle: bundle, project: project).among(windows)?.id
+        }
+        #expect(found("Terminal", "com.apple.Terminal", "Shop") == 3)
+        #expect(found("Terminal", "com.apple.Terminal", "notes") == 2)
+        #expect(found("xcode", "com.apple.dt.Xcode") == 4, "an older host does not say its identifier")
+        #expect(found("Terminal") == nil)
     }
 
     @Test func aPageIsShownInThePlaceOfAWindowUntilTheConnectionEnds() {

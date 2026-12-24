@@ -22,6 +22,7 @@ struct Home: View {
                     HostPages(session: session, stills: stills, except: called(on: session.hostLabel))
                     HostWindows(session: session)
                 }
+                if let calls, hasNews(calls) { NewsShelf(calls: calls) }
                 if calls != nil, !pagesHere.isEmpty { thisMac }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -49,19 +50,32 @@ struct Home: View {
     }
 
     private func waiting(_ calls: Calls) -> some View {
-        Shelf(title: "Waiting for You", isLarge: true, count: calls.waiting.count) {
-            ForEach(calls.waiting) { asked in
-                let (name, branch) = DevServer.parts(of: asked.project)
-                PageCard(
-                    title: name, branch: branch, detail: asked.host, address: asked.address,
-                    still: asked.address.flatMap { stills.stills[$0] }, question: asked.call.question, caller: asked.caller,
-                    isAlone: calls.waiting.count == 1
-                ) { calls.wanted = asked.place }
+        let pages = calls.waiting.filter { $0.port != nil }
+        let asks = calls.waiting.filter { $0.port == nil }
+        return VStack(alignment: .leading, spacing: 16) {
+            Text("Waiting for You").font(.title2.weight(.semibold))
+            if !asks.isEmpty {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 340), spacing: 24, alignment: .top)], alignment: .leading, spacing: 24) {
+                    ForEach(asks) { asked in AskCard(asked: asked) { calls.wanted = asked.place } }
+                }
+                .padding(.bottom, pages.isEmpty ? 0 : 12)
             }
-        } note: {
-            if let reason = calls.unannounced { Text(reason) }
+            Shelf(nil, isLarge: true, count: pages.count) {
+                ForEach(pages) { asked in
+                    let (name, branch) = DevServer.parts(of: asked.project)
+                    PageCard(
+                        title: name, branch: branch, detail: asked.host, address: asked.address,
+                        still: asked.address.flatMap { stills.stills[$0] }, question: asked.call.question, caller: asked.caller,
+                        isAlone: pages.count == 1
+                    ) { calls.wanted = asked.place }
+                }
+            } note: {
+                if let reason = calls.unannounced { Text(reason) }
+            }
         }
     }
+
+    private func hasNews(_ calls: Calls) -> Bool { !(calls.told.isEmpty && calls.later.isEmpty && calls.news.all.isEmpty) }
 
     private var thisMac: some View {
         Running(
@@ -76,7 +90,7 @@ struct Home: View {
 
     /// The ports of the pages somebody asks about, which are shown for that already.
     private func called(on host: String?) -> Set<UInt16> {
-        Set((calls?.waiting ?? []).filter { $0.host == host }.map(\.port))
+        Set((calls?.waiting ?? []).filter { $0.host == host }.compactMap(\.port))
     }
 
     private var wanted: [URL] {
@@ -86,7 +100,7 @@ struct Home: View {
     }
 
     private var isEmpty: Bool {
-        session.phase != .connected && calls?.waiting.isEmpty != false && pagesHere.isEmpty && (calls == nil || here.running != nil)
+        session.phase != .connected && calls?.waiting.isEmpty != false && calls.map(hasNews) != true && pagesHere.isEmpty && (calls == nil || here.running != nil)
     }
 }
 
@@ -178,7 +192,7 @@ struct Tile<Icon: View>: View {
 
 /// A heading and what is under it, in as many columns as do it justice.
 struct Shelf<Cards: View, Accessory: View, Note: View>: View {
-    let title: Text
+    let title: Text?
     let isLarge: Bool
     let count: Int
     let cards: Cards
@@ -187,14 +201,7 @@ struct Shelf<Cards: View, Accessory: View, Note: View>: View {
     @State private var width: CGFloat = 0
 
     init(
-        title: LocalizedStringKey, isLarge: Bool, count: Int, @ViewBuilder cards: () -> Cards,
-        @ViewBuilder accessory: () -> Accessory = { EmptyView() }, @ViewBuilder note: () -> Note = { EmptyView() }
-    ) {
-        self.init(Text(title), isLarge: isLarge, count: count, cards: cards, accessory: accessory, note: note)
-    }
-
-    init(
-        _ title: Text, isLarge: Bool, count: Int, @ViewBuilder cards: () -> Cards,
+        _ title: Text?, isLarge: Bool, count: Int, @ViewBuilder cards: () -> Cards,
         @ViewBuilder accessory: () -> Accessory = { EmptyView() }, @ViewBuilder note: () -> Note = { EmptyView() }
     ) {
         self.title = title
@@ -214,16 +221,53 @@ struct Shelf<Cards: View, Accessory: View, Note: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            HStack(alignment: .firstTextBaseline) {
-                title.font(.title2.weight(.semibold))
-                Spacer()
-                accessory
+            if let title {
+                HStack(alignment: .firstTextBaseline) {
+                    title.font(.title2.weight(.semibold))
+                    Spacer()
+                    accessory
+                }
             }
             if count > 0 { LazyVGrid(columns: columns, alignment: .leading, spacing: 28) { cards } }
             note.font(.callout).foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+    }
+}
+
+/// A call without a page: what the agent needs, lit from behind like a page that is asked about.
+struct AskCard: View {
+    let asked: Asked
+    let open: () -> Void
+    @State private var isHovered = false
+
+    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: 22, style: .continuous) }
+
+    var body: some View {
+        Button(action: open) {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 8) {
+                    Circle().fill(Color.call).frame(width: 9, height: 9)
+                    Text(verbatim: [asked.caller ?? asked.project, asked.host].compactMap(\.self).joined(separator: " · ")).lineLimit(1)
+                }
+                .font(.callout)
+                .foregroundStyle(.primary.opacity(0.75))
+                Text(verbatim: asked.call.question)
+                    .font(.title3.weight(.semibold))
+                    .lineLimit(3)
+                    .multilineTextAlignment(.leading)
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(shape)
+        }
+        .buttonStyle(.plain)
+        .glassEffect(.regular.interactive(), in: shape)
+        .background { shape.fill(Color.call).padding(6).blur(radius: 22).opacity(isHovered ? 0.5 : 0.32) }
+        .onHover { isHovered = $0 }
+        .animation(.smooth(duration: 0.2), value: isHovered)
     }
 }
 
@@ -377,7 +421,7 @@ extension PageCard {
 struct AgentLine: View {
     @State private var copied = false
 
-    static let line = String(localized: "When something is ready for me to try, run `yonda call --help`, then call me and wait.")
+    static let line = String(localized: "When you need me and I am not here, run `yonda call --help`, then call me and wait.")
 
     var body: some View {
         Button {

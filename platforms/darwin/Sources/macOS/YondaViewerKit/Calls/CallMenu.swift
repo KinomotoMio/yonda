@@ -1,7 +1,7 @@
 import SwiftUI
 import YondaCore
 
-/// The calls in the menu bar item's menu.
+/// The menu bar item's menu: who waits for the person, and below that what agents did.
 public struct CallMenu: View {
     private let calls: Calls
 
@@ -13,18 +13,41 @@ public struct CallMenu: View {
         if calls.waiting.isEmpty {
             Text(calls.problem.map { "Calls cannot be read: \($0)" } ?? "No calls waiting")
         } else {
-            Section("Waiting for You") {
-                ForEach(calls.waiting) { asked in
+            Section("Waiting for You") { ForEach(calls.waiting) { call($0, detail: $0.caller ?? $0.project) } }
+        }
+        if !calls.later.isEmpty {
+            Section("Later") {
+                ForEach(calls.later) { asked in call(asked, detail: asked.later.map(Self.time) ?? asked.project) }
+            }
+        }
+        if !calls.told.isEmpty || !calls.news.all.isEmpty {
+            Section("From Your Agents") {
+                ForEach(calls.told) { call($0, detail: $0.caller ?? $0.project) }
+                ForEach(calls.news.all.prefix(6)) { item in
                     Button {
-                        calls.wanted = asked.place
+                        Task { await calls.follow(item) }
                     } label: {
-                        Text(asked.call.question)
-                        Text(asked.caller ?? asked.project)
+                        Text(verbatim: item.title)
+                        Text(verbatim: item.status)
                     }
                 }
+                if calls.news.all.count > 6 { Button("All \(calls.news.all.count)…", action: calls.showHome) }
             }
         }
         if let reason = calls.unannounced { Text(reason) }
+    }
+
+    private func call(_ asked: Asked, detail: String) -> some View {
+        Button {
+            calls.wanted = asked.place
+        } label: {
+            Text(verbatim: asked.call.question)
+            Text(verbatim: detail)
+        }
+    }
+
+    static func time(_ date: Date) -> String {
+        date.formatted(Calendar.current.isDateInToday(date) ? .dateTime.hour().minute() : .dateTime.weekday().hour().minute())
     }
 }
 
@@ -33,10 +56,13 @@ public struct CallMenu: View {
 /// notification.
 public struct CallMenuLabel: View {
     private let calls: Calls
+    private let windowID: String
     @Environment(\.openWindow) private var openWindow
 
-    public init(calls: Calls) {
+    /// `windowID` is the main window's.
+    public init(calls: Calls, windowID: String) {
         self.calls = calls
+        self.windowID = windowID
     }
 
     public var body: some View {
@@ -48,7 +74,11 @@ public struct CallMenuLabel: View {
         .onChange(of: calls.wanted, initial: true) { _, place in
             guard let place else { return }
             calls.wanted = nil
-            openWindow(id: CallWindow.id, value: place)
+            openWindow(id: CallWindow.id(for: place), value: place)
+            NSApp.activate()
+        }
+        .onChange(of: calls.mainOpens) {
+            openWindow(id: windowID)
             NSApp.activate()
         }
     }

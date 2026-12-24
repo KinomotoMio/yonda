@@ -5,9 +5,9 @@ import YondaSupport
 
 /// A window for each page the person was called to: the page, running, and under it the
 /// question and their answer. When the agent asks again about the same page, the question
-/// changes in the window that is already open.
+/// changes in the window that is already open. A call without a page has a small window.
 public struct CallWindow: Scene {
-    static let id = "call"
+    private static let (page, ask) = ("call", "ask")
     private let calls: Calls
 
     public init(calls: Calls) {
@@ -15,7 +15,7 @@ public struct CallWindow: Scene {
     }
 
     public var body: some Scene {
-        WindowGroup("Call", id: Self.id, for: CallPlace.self) { $place in
+        WindowGroup("Call", id: Self.page, for: CallPlace.self) { $place in
             if let place { CallView(place: place, calls: calls) }
         }
         // The page has the top too, with its own bar on it.
@@ -24,6 +24,21 @@ public struct CallWindow: Scene {
         .defaultLaunchBehavior(.suppressed)
         .restorationBehavior(.disabled)
         .commandsRemoved()
+
+        WindowGroup("Call", id: Self.ask, for: CallPlace.self) { $place in
+            if let place { AskView(place: place, calls: calls) }
+        }
+        .windowStyle(.hiddenTitleBar)
+        .windowResizability(.contentSize)
+        .windowBackgroundDragBehavior(.enabled)
+        .defaultPosition(UnitPoint(x: 0.5, y: 0.3))
+        .defaultLaunchBehavior(.suppressed)
+        .restorationBehavior(.disabled)
+        .commandsRemoved()
+    }
+
+    static func id(for place: CallPlace) -> String {
+        if case .page = place.about { page } else { ask }
     }
 }
 
@@ -48,10 +63,9 @@ struct CallView: View {
         PageArea(page: page, title: title, subtitle: subtitle, address: asked?.address, absence: absence, coveredBelow: coveredBelow) {
         } actions: {
             BarGroup {
-                Button("Set Aside") { setAside() }
+                NotNowMenu(calls: calls, asked: asked) { dismiss() }
+                    .menuStyle(.button)
                     .padding(.horizontal, 8)
-                    .disabled(asked?.state != .waiting)
-                    .help("Tell the agent you have no answer. To answer later, close the window.")
             }
         }
         .overlay(alignment: .bottom) {
@@ -81,7 +95,10 @@ struct CallView: View {
         page.scrolls ? replyHeight : page.isCramped ? LivePage.smallReply.height : 0
     }
 
-    private var title: String { asked?.project ?? "localhost:\(place.port)" }
+    private var port: UInt16 {
+        if case .page(let port) = place.about { port } else { 0 }
+    }
+    private var title: String { asked?.project ?? "localhost:\(port)" }
 
     /// The part of the site, and whose it is when that is not plain.
     private var subtitle: String {
@@ -106,22 +123,12 @@ struct CallView: View {
         }
     }
 
-    private func setAside() {
-        guard let asked else { return }
-        let answer = Answer(
-            at: UInt64(Date().timeIntervalSince1970), verdict: .setAside, words: nil, seen: nil, pointed: nil, picture: nil)
-        Task {
-            try? await calls.answer(asked, with: answer, picture: nil)
-            dismiss()
-        }
-    }
-
     private func attend(_ here: Bool) {
         if here { calls.attended = place } else if calls.attended == place { calls.attended = nil }
     }
 
     private var absence: PageAbsence? {
-        let port = place.host.map { String(localized: "\(String(place.port)) of \($0)") } ?? String(place.port)
+        let port = place.host.map { String(localized: "\(String(port)) of \($0)") } ?? String(port)
         switch standing {
         case .same: return nil
         case .gone:
@@ -195,6 +202,11 @@ private struct Reply: View {
         }
         .onChange(of: page.pointed) { _, pointed in
             if pointed != nil { writing = true }
+        }
+        .task(id: calls.unsent[asked.id]) {
+            guard let unsent = calls.unsent[asked.id] else { return }
+            problem = unsent
+            if words.isEmpty { words = calls.drafts[asked.place] ?? "" }
         }
     }
 
@@ -381,7 +393,7 @@ private struct Reply: View {
         }
     }
 
-    private var agent: String { asked.call.caller?.agent ?? String(localized: "The agent") }
+    private var agent: String { asked.agent }
 
     private func send(_ verdict: Verdict) {
         sending = true

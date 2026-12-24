@@ -333,7 +333,7 @@ connection carries latency-sensitive traffic once it is established.
 | Input and client feedback about frame processing | a stream of the direct connection or SSH | Must arrive in order without queuing behind video. | works (macOS) |
 | Other programs and agents using Yonda | the `yonda` command | `yonda host ports`, `yonda strategies`, `yonda call`, `yonda calls` and `yonda doctor` print JSON with `--json`. | CLI only |
 | An agent that needs the person, and their answer | files the agent's machine keeps for a week, under `~/.yonda/calls`; from another machine, `yonda host watch` tells of them and `yonda host answer` takes the answer | Neither has to be there while the other is. | works, on one machine or two |
-| That an agent stopped, or asks or waits for a permission in its conversation | a file for each conversation under `~/.yonda/notices`, for half a day at most; to another machine, `yonda host watch` tells of them | It is told late or not at all without harm, and only the latest matters. | kept and passed on; the app does not show them yet |
+| That an agent stopped, or asks or waits for a permission in its conversation | a file for each conversation under `~/.yonda/notices`, for half a day at most; to another machine, `yonda host watch` tells of them | It is told late or not at all without harm, and only the latest matters. | works, on one machine or two |
 | What an open app says of itself: whether it shares windows, what macOS allows it | a file for each process under `~/.yonda/running`, written about once a minute, or every few seconds while something is not allowed, and removed when the app quits | Only the app can ask macOS about itself, and it listens on no socket while nothing is shared. | written by the full app, read by `yonda doctor` |
 | Numeric stream records | a separate SSH connection, even during a stream | Fetch a complete record for [analysis and pacing replay](streaming.md#finding-out-why-a-stream-behaves-as-it-does). | works (command only) |
 | The clipboard | the way input goes, both text and pictures up to 12 MB | It has to be there before the keys that paste it. It is sent when the person pastes, and comes back when they copy in the window; [what a program there copies by itself does not](../crates/core/yonda-host/src/share/copying.rs). | works (macOS) |
@@ -413,7 +413,7 @@ without an answer, the person has gone on some other way.
    half second for an answer. If it is ended first, `yonda calls <number> --wait` goes on.
 4. The [app](../platforms/darwin/Sources/macOS/YondaViewerKit/Calls/Calls.swift) looks at
    the same files once a second. It notifies the person, unless they are working in the
-   window for that page already.
+   window for that page already. What needs no page can be answered in the notification.
 5. The [window](../platforms/darwin/Sources/macOS/YondaViewerKit/Calls/CallWindow.swift)
    shows the running page in a web view, with the question and the answer under it. If
    the port has stopped, or serves another project by now, it says so in place of the page.
@@ -430,7 +430,11 @@ person is to be told of it again: after an hour, unless they say how long. What 
 only told keeps no agent from stopping; if they have something to say to it, the agent hears
 that when it next stops.
 
-The app does not show calls without a page yet, nor what else a call brings beside its page.
+A call without a page has a [small window](../platforms/darwin/Sources/macOS/YondaViewerKit/Calls/AskView.swift)
+of its own, known by the number of the call; one that replaced it appears in the same window.
+Closing it answers nothing, except that a call that only tells something has then been seen.
+In the window of a page the app does not show the answers, places and versions a call brings
+yet. A host too old to know *not now* is not told of it; this Mac then remembers.
 
 The person may be at another machine. While it is connected, the `yonda host watch` that
 tells it of the ports here tells it of the calls too: those that wait, the latest about
@@ -479,6 +483,14 @@ the core decides from the application in front and whether they are away.
 On this machine an app reads the same files. To another one the `yonda host watch` that
 tells of ports and calls tells of these, in a message of its own that version 0.2.0 skips.
 They are as private as that connection: the agent's last words are in them.
+
+[`AgentNews`](../platforms/darwin/Sources/macOS/YondaViewerKit/Agents/AgentNews.swift) decides
+what of it a person hears in the app: each notice once, also over a restart; what comes within
+three seconds as one; nothing of a muted project, nor of an agent whose application is in front
+of them. For another machine that is the application whose window of it they are in; in the
+picture of a whole display it is not known. A notice whose application they have been in for
+three seconds is taken back. Following one brings that application to the front here, or opens
+its window from the other machine, the one with the project in its title if there are several.
 
 ## Settings
 

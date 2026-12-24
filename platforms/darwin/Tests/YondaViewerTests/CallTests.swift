@@ -25,6 +25,10 @@ private final class State {
         try write(text, as: "call.json", of: number)
     }
 
+    func ask(_ number: UInt32, _ more: String = "") throws {
+        try write(#"{"number":\#(number),"at":1800000000,"question":"Keep it?"\#(more)}"#, as: "call.json", of: number)
+    }
+
     func write(_ text: String, as name: String, of number: UInt32) throws {
         let place = directory.appending(path: "calls/\(number)")
         try FileManager.default.createDirectory(at: place, withIntermediateDirectories: true)
@@ -96,6 +100,86 @@ struct CallTests {
         #expect(calls.current(at: CallPlace(port: 3000)) == nil)
     }
 
+    @Test func aCallWithoutAPageHasAPlaceOfItsOwnAndLeadsToTheOneThatReplacedIt() async throws {
+        let calls = calls
+        try state.ask(1)
+        try state.ask(2)
+        try state.call(3)
+        await calls.look()
+        #expect(notices.announced.sorted() == ["/1", "/2", "/3"])
+        #expect(Set(calls.waiting.map(\.place)) == [CallPlace(number: 1), CallPlace(number: 2), CallPlace(port: 5173)])
+        #expect(calls.waiting.first { $0.call.number == 1 }?.project == "The agent")
+
+        try state.write(#"{"reason":"replaced","by":4}"#, as: "closed.json", of: 1)
+        await calls.look()
+        #expect(calls.current(at: CallPlace(number: 1))?.state == .replaced(by: 4), "the other is not there yet")
+        try state.ask(4)
+        await calls.look()
+        #expect(calls.current(at: CallPlace(number: 1))?.call.number == 4)
+        #expect(calls.current(at: CallPlace(number: 2))?.call.number == 2)
+        #expect(calls.current(at: CallPlace(host: "studio", number: 2)) == nil)
+    }
+
+    @Test func notNowIsQuietUntilThenAndThenHeardAgain() async throws {
+        var now = Date()
+        let calls = Calls(desk: CallDesk.open(directory: state.directory.path), notices: notices, now: { now })
+        try state.ask(1)
+        await calls.look()
+        try await calls.putOff(#require(calls.waiting.first), for: 60)
+        #expect(notices.takenBack == ["/1"])
+        #expect(calls.waiting.isEmpty && calls.later.map(\.id) == ["/1"])
+        #expect(calls.current(at: CallPlace(number: 1))?.state == .waiting, "it can be answered before then")
+        now += 30
+        await calls.look()
+        #expect(notices.announced == ["/1"])
+        now += 31
+        await calls.look()
+        await calls.look()
+        #expect(notices.announced == ["/1", "/1"])
+        #expect(calls.waiting.count == 1 && calls.later.isEmpty)
+    }
+
+    @Test func aHeadsUpDoesNotNeedThePerson() async throws {
+        let calls = calls
+        try state.ask(1, #","wants":"nothing""#)
+        await calls.look()
+        #expect(notices.announced == ["/1"])
+        #expect(calls.waiting.isEmpty && calls.told.map(\.id) == ["/1"])
+        await calls.hand(.noted, to: "/1", at: CallPlace(number: 1))
+        #expect(calls.told.isEmpty)
+    }
+
+    @Test func whatIsSaidWithoutAPageReachesTheAgent() async throws {
+        func left(_ number: UInt32) throws -> NSDictionary {
+            try #require(JSONSerialization.jsonObject(with: state.read("answer.json", of: number)) as? NSDictionary)
+        }
+        let calls = calls
+        try state.ask(1, #","options":["Keep it","Delete it"]"#)
+        try state.ask(2, #","wants":"hands""#)
+        try state.ask(3)
+        await calls.look()
+        await calls.hand(.chose("Delete it", " but not today "), to: "/1", at: CallPlace(number: 1))
+        #expect(try left(1)["chosen"] as? String == "Delete it" && left(1)["words"] as? String == "but not today")
+        await calls.hand(.cannot(), to: "/2", at: CallPlace(number: 2))
+        #expect(try left(2)["cannot"] as? Bool == true)
+        #expect(calls.unsent.isEmpty && calls.wanted == nil)
+
+        // A yes says nothing here. What could not be sent is shown, with the words.
+        await calls.hand(.done("Fine by me"), to: "/3", at: CallPlace(number: 3))
+        #expect(calls.unsent["/3"] != nil && calls.wanted == CallPlace(number: 3))
+        #expect(calls.drafts[CallPlace(number: 3)] == "Fine by me")
+        #expect(calls.waiting.map(\.id) == ["/3"])
+    }
+
+    @Test func inTheMorningIsTheNextNineOClock() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try #require(TimeZone(identifier: "Asia/Shanghai"))
+        func at(_ hour: Int) throws -> Date { try #require(calendar.date(from: DateComponents(year: 2027, month: 1, day: 5, hour: hour))) }
+        #expect(try Later.morning.seconds(from: at(22), in: calendar) == 11 * 3600)
+        #expect(try Later.morning.seconds(from: at(4), in: calendar) == 5 * 3600)
+        #expect(Later.hour.seconds() == 3600)
+    }
+
     @Test func theAnswerIsLeftForTheAgentWithItsPicture() async throws {
         let calls = calls
         try state.call(1)
@@ -120,15 +204,23 @@ private final class Center: NoticeCenter {
     var allows = true
     var takes = true
     private(set) var taken: [String] = []
+    private(set) var contents: [UNNotificationContent] = []
+    private(set) var kinds: Set<UNNotificationCategory> = []
+    private(set) var removed: [String] = []
+    var delivered: [String] = []
 
     func requestAuthorization(options: UNAuthorizationOptions) async throws -> Bool { allows }
     func authorizationStatus() async -> UNAuthorizationStatus { allows ? .authorized : .denied }
     func add(_ request: UNNotificationRequest) async throws {
         guard takes else { throw CocoaError(.featureUnsupported) }
         taken.append(request.identifier)
+        contents.append(request.content)
     }
     func removePendingNotificationRequests(withIdentifiers identifiers: [String]) {}
-    func removeDeliveredNotifications(withIdentifiers identifiers: [String]) {}
+    func removeDeliveredNotifications(withIdentifiers identifiers: [String]) { removed += identifiers }
+    func deliveredIdentifiers() async -> [String] { delivered }
+    func setNotificationCategories(_ categories: Set<UNNotificationCategory>) { kinds = categories }
+    func notificationCategories() async -> Set<UNNotificationCategory> { kinds }
 }
 
 @MainActor
@@ -157,6 +249,46 @@ struct SystemNoticesTests {
         #expect(try await outcome(4, through: center) == .notAllowed)
         #expect(center.taken == ["/1", "/3"])
         #expect(try await outcome(5, through: nil) == .notAllowed)
+    }
+
+    @Test func aCallIsAnsweredInItsNotificationAsFarAsNoPageIsNeeded() async throws {
+        let state = State()
+        let calls = Calls(desk: CallDesk.open(directory: state.directory.path))
+        let system = SystemNotices(calls: calls, center: center)
+        try state.ask(1, #","options":["Keep it","Delete it"],"about":"It is from 2024.""#)
+        try state.ask(2, #","wants":"hands""#)
+        try state.ask(3, #","wants":"nothing""#)
+        try state.call(4)
+        try state.ask(5)
+        await calls.look()
+        for asked in calls.all { system.announce(asked) }
+        for _ in 0..<200 where center.taken.count < 5 { try await Task.sleep(for: .milliseconds(10)) }
+        func acts(_ id: String) -> [String] { center.kinds.first { $0.identifier == id }?.actions.map(\.identifier) ?? [] }
+        #expect(acts("/1") == ["option 0", "option 1", "write", "later"])
+        #expect(acts("/2") == ["done", "cannot", "later"])
+        #expect(acts("/3") == ["noted", "write"])
+        #expect(acts("/4") == ["write", "later"], "whether a page is good is seen in the page")
+        let first = try #require(center.contents.first { $0.categoryIdentifier == "/1" })
+        #expect(first.body == "Keep it?\nIt is from 2024.")
+
+        func follow(_ id: String, _ action: String, _ typed: String? = nil) async throws {
+            let content = try #require(center.contents.first { $0.categoryIdentifier == id })
+            await system.followed(try #require(SystemNotices.About(content.userInfo)), by: action, typed: typed)
+        }
+        try await follow("/1", "option 1")
+        #expect(try String(decoding: state.read("answer.json", of: 1), as: UTF8.self).contains("Delete it"))
+        try await follow("/2", "cannot", "No cable")
+        #expect(try String(decoding: state.read("answer.json", of: 2), as: UTF8.self).contains("No cable"))
+        try await follow("/3", "noted")
+        try await follow("/5", "later")
+        #expect(calls.waiting.map(\.id) == ["/4"] && calls.told.isEmpty && calls.later.map(\.id) == ["/5"])
+        #expect(calls.wanted == nil)
+        try await follow("/4", UNNotificationDefaultActionIdentifier)
+        #expect(calls.wanted == CallPlace(port: 5173))
+        try await follow("/5", UNNotificationDefaultActionIdentifier)
+        #expect(calls.wanted == CallPlace(number: 5))
+        system.takeBack(["/1"])
+        #expect(center.removed == ["/1"])
     }
 
     @Test func aRefusalDoesNotOutliveTheMissingPermission() {

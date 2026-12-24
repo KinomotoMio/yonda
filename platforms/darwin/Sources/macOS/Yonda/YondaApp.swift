@@ -52,6 +52,9 @@ struct YondaApp: App {
                 Tab("Viewing", systemImage: "play.display") {
                     ViewingSettings()
                 }
+                Tab("Notifications", systemImage: "bell") {
+                    NewsSettings(calls: delegate.calls)
+                }
                 Tab("Sharing", systemImage: "rectangle.on.rectangle") {
                     SharingSettings(sharing: delegate.sharing)
                 }
@@ -67,7 +70,7 @@ struct YondaApp: App {
                 NSApp.terminate(nil)
             }
         } label: {
-            CallMenuLabel(calls: delegate.calls)
+            CallMenuLabel(calls: delegate.calls, windowID: windowID)
         }
     }
 }

@@ -67,6 +67,7 @@ public struct ViewerView<Accessory: View>: View {
             }
             // The person followed something here, in place of what they left open.
             .onChange(of: session.seeks) { shownHere = nil }
+            .onChange(of: calls?.homeVisits) { if !isHome { leave() } }
             // The connection stays: an agent there may call at any time.
             .onDisappear(perform: session.closeWindow)
     }
