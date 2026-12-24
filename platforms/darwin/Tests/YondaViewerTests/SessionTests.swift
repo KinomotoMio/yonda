@@ -344,8 +344,10 @@ func flush(_ listener: Listener) async {
         #expect(session.problem == "something else")
         listener.locked(isLocked: true)
         await flush(listener)
+        #expect(session.problem == session.lockedNote)
         session.disconnect()
         #expect(!session.isLocked)
+        #expect(session.problem == nil, "nothing is known of it any more")
     }
 
     /// Coming back to a window that was shown, nobody passes the list where it is said.

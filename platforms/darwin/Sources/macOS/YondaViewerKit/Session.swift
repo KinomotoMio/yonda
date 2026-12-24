@@ -55,6 +55,8 @@ public final class Session {
     public internal(set) var windows: [WindowInfo] = []
     /// Whether the other Mac's screen is locked, as far as it says.
     private(set) var isLocked = false
+    /// The notice that says so, while there may be one: the name in it may change.
+    @ObservationIgnored private var lockNotice: String?
     var lockedNote: String { String(localized: "\(hostLabel) is locked. Its windows can be used once it is unlocked.") }
     /// The window being shown, and the one asked for but not yet shown.
     public var openWindow: UInt32? { viewer.openWindow }
@@ -345,12 +347,19 @@ public final class Session {
     func locked(_ isLocked: Bool) {
         guard isLocked != self.isLocked else { return }
         self.isLocked = isLocked
-        if isLocked { noteLocked() } else if notice == lockedNote { problem = nil }
+        if isLocked { noteLocked() } else { takeBackLocked() }
+    }
+
+    private func takeBackLocked() {
+        if lockNotice != nil, notice == lockNotice { notice = nil }
+        lockNotice = nil
     }
 
     /// For somebody who does not have the list of windows before them, where it says so.
     private func noteLocked() {
-        if isLocked, selection != nil { problem = lockedNote }
+        guard isLocked, selection != nil else { return }
+        lockNotice = lockedNote
+        problem = lockNotice
     }
 
     private func releaseConnection() {
@@ -364,6 +373,7 @@ public final class Session {
         windowsHostname = nil
         clipboard.forget()
         isLocked = false
+        takeBackLocked()
         lot += 1
         bringing = nil
         undelivered = nil
