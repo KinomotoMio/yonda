@@ -34,6 +34,8 @@ import YondaSupport
         let window = PageDownloadTests.Window(contentRect: CGRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.titled], backing: .buffered, defer: true)
         window.isReleasedWhenClosed = false
         window.contentView = page.view
+        #expect(await asked(page, .microphone) == .deny, "the person is in another window")
+        window.isInUse = true
         #expect(await asked(page, .microphone) == .prompt)
         #expect(await asked(page, .cameraAndMicrophone) == .deny)
         window.isThere = false
@@ -170,7 +172,7 @@ import YondaSupport
         window.isReleasedWhenClosed = false
         window.contentView = page.view
         page.records(true)
-        #expect(page.stops == 1)
+        #expect(page.stops == 1, "it may go on also where the person is in another window")
         window.close()
     }
 }

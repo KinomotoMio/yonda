@@ -77,6 +77,9 @@ final class FileServer: Sendable {
     final class Window: NSWindow {
         var isThere = true
         override var isVisible: Bool { isThere }
+        /// The person is in it, if a test says so.
+        var isInUse: Bool?
+        override var isKeyWindow: Bool { isInUse ?? super.isKeyWindow }
     }
 
     private final class Outside { var opened: [URL] = [] }
