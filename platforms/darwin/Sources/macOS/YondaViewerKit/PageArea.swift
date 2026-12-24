@@ -21,7 +21,7 @@ struct PageArea<Back: View, Actions: View>: View {
 
     var body: some View {
         ZStack {
-            WebArea(front: page.view, all: among.map(\.view), below: coveredBelow)
+            WebArea(front: page.view, all: among.map(\.view), below: coveredBelow, isReplaced: isAbsent)
                 .opacity(isAbsent ? 0 : 1)
             if let absence {
                 ContentUnavailableView {
@@ -48,6 +48,8 @@ struct PageArea<Back: View, Actions: View>: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // It runs on, and there is nothing to be seen of it that says so.
+        .onChange(of: isAbsent) { if isAbsent { page.stopRecording() } }
         .overlay(alignment: .top) {
             DownloadNote(downloads: page.downloads)
                 .padding(.top, 2 * PageBar<Back, Actions>.margin + PageBar<Back, Actions>.height)
@@ -75,6 +77,7 @@ private struct WebArea: NSViewRepresentable {
     let front: PointableWebView
     let all: [PointableWebView]
     let below: CGFloat
+    let isReplaced: Bool
 
     /// Those behind are covered and not hidden: hidden, a page would stop drawing itself, and
     /// be a moment late when it is turned to.
@@ -103,6 +106,8 @@ private struct WebArea: NSViewRepresentable {
     func makeNSView(context: Context) -> Pile { Pile() }
     func updateNSView(_ pile: Pile, context: Context) {
         pile.show(front, among: all)
+        // Behind another it is not in front in any case.
+        for view in all + [front] { view.isReplaced = isReplaced }
         for view in all + [front] { view.covered = NSEdgeInsets(top: 0, left: 0, bottom: below, right: 0) }
     }
 }

@@ -250,7 +250,9 @@ offers to save it. Nothing is saved because an agent named the address.
 A page runs on the client, so the microphone it asks for is the one the person speaks
 into. Only the page in front may ask, WebKit and macOS put the question, and
 `LivePage.stopRecording` ends it when the person leaves the page, turns to another
-version, answers the call or closes the window. The camera is refused.
+version, answers the call or closes the window, and when something is said in the page's
+place, such as that it has stopped. In a window that is minimized or hidden it goes on, as
+in a browser, and macOS shows that it does. The camera is refused.
 
 When a window channel ends, [the client](../crates/core/yonda-client/src/window.rs)
 sends the observer an optional `ConnectionFailure`. A local disconnect has

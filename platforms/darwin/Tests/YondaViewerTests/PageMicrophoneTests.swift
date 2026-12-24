@@ -102,6 +102,36 @@ import YondaSupport
         window.close()
     }
 
+    /// What served it is gone, and the page runs on under the words that say so.
+    @Test func aPageWithSomethingSaidInItsPlaceStopsAndMayDoNothing() async throws {
+        let page = Told()
+        page.view.web.loadHTMLString("<p>here</p>", baseURL: nil)
+        func area(_ absence: PageAbsence?) -> AnyView {
+            AnyView(PageArea(page: page, title: "shop", address: nil, absence: absence) {} actions: {})
+        }
+        let window = PageDownloadTests.Window(
+            contentRect: CGRect(x: 0, y: 0, width: 800, height: 500), styleMask: [.titled, .closable, .resizable, .fullSizeContentView],
+            backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let host = NSHostingView(rootView: area(nil))
+        window.contentView = host
+        func until(_ done: () -> Bool) async throws {
+            for _ in 0..<200 where !done() { try await Task.sleep(for: .milliseconds(20)) }
+            #expect(done())
+        }
+        try await until { page.view.isInFront }
+        #expect(page.stops == 0)
+        host.rootView = area(PageAbsence(title: "This Page Has Stopped", symbol: "moon.zzz", reason: ""))
+        try await until { page.stops == 1 && !page.view.isInFront }
+        // A page that was allowed to once may begin again without asking.
+        page.records(true)
+        #expect(page.stops == 2)
+        host.rootView = area(nil)
+        try await until { page.view.isInFront }
+        #expect(page.stops == 2)
+        window.close()
+    }
+
     @Test func aCallThatIsOverOrTurnedToAnotherVersionStopsThePage() async throws {
         let pages = CallPages { Told() }
         func stops() -> [Int] { pages.all.map { ($0 as? Told)?.stops ?? -1 } }

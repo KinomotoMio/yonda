@@ -130,6 +130,7 @@ you to grant permissions again. If you have a development certificate, you can
    the way back, **Reload** and **Open in Browser**, which takes it to where you are signed
    in. A file that the page exports is saved in this Mac's Downloads folder, and the page stays.
    A page may use this Mac's microphone when you allow it, and stops recording when you leave it.
+   Minimizing the window or hiding Yonda does not stop it.
    If its port is in use on this Mac, Yonda picks another one. The host
    needs the `yonda` command for this, and neither sharing nor any permission.
    To show a page, Yonda loads it once out of sight, signed in to nothing, and again
