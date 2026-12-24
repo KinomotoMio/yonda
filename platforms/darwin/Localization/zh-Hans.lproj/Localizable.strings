@@ -152,6 +152,7 @@
 "Copying %lld files to %@" = "正在把 %1$lld 个文件拷贝到 %2$@";
 "%@ is on %@. Press ⌘V to paste it." = "%1$@ 已在 %2$@ 上，按 ⌘V 粘贴。";
 "%lld files are on %@. Press ⌘V to paste them." = "%1$lld 个文件已在 %2$@ 上，按 ⌘V 粘贴。";
+"Something is still being copied to %@. Paste again once it is there." = "还有文件正在拷贝到 %@，完成后请再粘贴一次。";
 "Folders cannot be copied yet. Choose files." = "还不能拷贝文件夹，请选择文件。";
 "That is too large to drop here. Use yonda drop in a terminal." = "文件太大，不能拖到这里。请在终端里用 yonda drop。";
 "Stream Statistics" = "画面数据";

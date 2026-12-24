@@ -96,6 +96,8 @@ public final class Session {
     }
     /// Which lot of files is the present one.
     @ObservationIgnored private var lot = 0
+    /// The state of the pasteboard those are from, if they were not dropped.
+    @ObservationIgnored private var lotState: Int?
     /// Goes up whenever the person types or clicks in the window.
     @ObservationIgnored private var deeds = 0
     /// Files that arrived while no window was there to give them to.
@@ -521,6 +523,8 @@ public final class Session {
         }
     }
 
+    private var busyNote: String { String(localized: "Something is still being copied to \(hostLabel). Paste again once it is there.") }
+
     private var canBring: Bool { openWindow != nil && opening == nil && bringing?.isThere != false }
 
     /// Copies files to the other Mac and pastes them where its cursor is. `state` is that of the
@@ -528,9 +532,12 @@ public final class Session {
     /// person may have gone on by then: a paste in the middle of what they are typing would
     /// only do harm, so then it is theirs to do.
     func bring(files: [URL], pasting state: Int? = nil) {
+        // Pressing again for what is on its way is impatience. For something else it is lost.
+        if bringing?.isThere == false, let state, state != lotState { problem = busyNote }
         guard canBring, let window = openWindow else { return }
         if let refusal = Bringing.refusal(of: files) { return problem = refusal }
         lot += 1
+        lotState = state
         let (lot, deeds) = (lot, deeds)
         let (host, sshArgs, copyFiles) = (host, sshArgs, copyFiles)
         bringing = Bringing(files)
@@ -539,6 +546,7 @@ public final class Session {
             DispatchQueue.main.async { [weak self] in
                 guard let self, lot == self.lot, let brought = bringing else { return }
                 bringing = nil
+                if notice == busyNote { notice = nil }
                 switch result {
                 case .failure(let error): problem = message(of: error)
                 case .success(let paths):

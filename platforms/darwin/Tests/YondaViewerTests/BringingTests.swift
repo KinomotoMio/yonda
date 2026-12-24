@@ -145,6 +145,22 @@ import YondaSupport
         #expect(session.bringing == nil)
     }
 
+    @Test func otherFilesPastedMeanwhileAreRefusedWithAWord() async throws {
+        copyHere([try file("a")])
+        press(9, "v")
+        press(9, "v")
+        #expect(session.problem == nil)
+        copyHere([try file("b")])
+        #expect(press(9, "v"))
+        #expect(session.problem == "Something is still being copied to studio. Paste again once it is there.")
+        try await arrive()
+        #expect(session.problem == nil, "it is there")
+        #expect(input == [clipboard("/there/a")] + pasted)
+        press(9, "v")
+        try await arrive()
+        #expect(input.suffix(3) == ([clipboard("/there/b")] + pasted)[...])
+    }
+
     @Test func nothingIsPastedIntoTheMiddleOfTyping() async throws {
         session.bring(files: [try file("a.png")])
         session.video.send?(.key(usage: 4, down: true, modifiers: 0))
