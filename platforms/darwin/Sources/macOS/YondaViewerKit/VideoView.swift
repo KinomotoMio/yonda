@@ -23,6 +23,11 @@ final class VideoView: NSView {
     private var pressed: Set<UInt8> = []
     /// Keys the host was told went down, which are the ones it is told come up.
     private var keysDown: Set<UInt16> = []
+    /// The same for modifier keys, left and right apart.
+    private var modifiersDown: Set<UInt16> = []
+    /// Where the host was last told the pointer is.
+    private var lastPosition = (x: 0.0, y: 0.0)
+    private var resignWatch: NSObjectProtocol?
     let composition = Composition()
     /// The key an input method is being offered, and whether it had no use for it.
     var offered: NSEvent?
@@ -38,6 +43,34 @@ final class VideoView: NSView {
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
+
+    deinit { if let resignWatch { NotificationCenter.default.removeObserver(resignWatch) } }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        guard newWindow !== window else { return }
+        letGo()
+        if let resignWatch { NotificationCenter.default.removeObserver(resignWatch) }
+        resignWatch = newWindow.map { window in
+            NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification, object: window, queue: nil) {
+                [weak self] _ in self?.letGo()
+            }
+        }
+    }
+
+    /// Has everything come up that the host was told is down. From here on this view does not
+    /// hear of it: after ⌘Tab, Command comes up in another app.
+    private func letGo() {
+        let (x, y) = lastPosition
+        for button in pressed.sorted() { send?(.pointerUp(x: x, y: y, button: button)) }
+        for code in keysDown.sorted() + modifiersDown.sorted() {
+            guard let usage = usageForMacKey(keyCode: code) else { continue }
+            send?(.key(usage: usage, down: false, modifiers: 0))
+        }
+        pressed = []
+        keysDown = []
+        modifiersDown = []
+    }
 
     func show(_ picture: CVPixelBuffer?) {
         // Holding on to the picture keeps the decoder from reusing its memory while it is shown.
@@ -116,6 +149,7 @@ final class VideoView: NSView {
 
     private func pointer(_ event: NSEvent, _ make: (Double, Double) -> InputEvent) {
         guard let position = position(of: event) else { return }
+        lastPosition = position
         send?(make(position.x, position.y))
     }
 
@@ -175,6 +209,11 @@ final class VideoView: NSView {
 
     override func keyDown(with event: NSEvent) {
         if Self.isComposing, compose(event) { return }
+        press(event)
+    }
+
+    /// A key that goes to the host as it is.
+    func press(_ event: NSEvent) {
         keysDown.insert(event.keyCode)
         key(event, down: true)
     }
@@ -185,11 +224,13 @@ final class VideoView: NSView {
 
     override func resignFirstResponder() -> Bool {
         stopComposing()
+        letGo()
         return super.resignFirstResponder()
     }
 
     override func flagsChanged(with event: NSEvent) {
-        // The event names the modifier key that changed; whether it went down is in the flags.
+        // The event names the modifier key that changed. The flags say whether one of its kind
+        // is down, which with both Shifts held is no answer to whether this one is.
         let flag: NSEvent.ModifierFlags? =
             switch event.keyCode {
             case 0x38, 0x3C: .shift
@@ -200,7 +241,15 @@ final class VideoView: NSView {
             default: nil
             }
         guard let flag else { return }
-        key(event, down: event.modifierFlags.contains(flag))
+        let isOn = event.modifierFlags.contains(flag)
+        if flag == .capsLock {
+            key(event, down: isOn)
+        } else if modifiersDown.remove(event.keyCode) != nil {
+            key(event, down: false)
+        } else if isOn {
+            modifiersDown.insert(event.keyCode)
+            key(event, down: true)
+        }
     }
 
     /// Command shortcuts are offered to every view before anything else. While this view has
