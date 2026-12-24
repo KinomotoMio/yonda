@@ -54,7 +54,7 @@ On this machine:
   yonda report <host>           Fetch the record of the latest stream the host sent, to any
                                  client, also while it runs: numbers only, a file to attach
                                  to an issue. Saved here and summed up
-      --back <n>                 The stream n before the latest (up to 2)
+      --back <n>                 The stream n before the latest
       --output <file>            Where to save it (default yonda-record-<date>-<time>.jsonl)
       --every <seconds>          How long a row of the summary covers (default 10)
 

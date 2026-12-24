@@ -154,8 +154,9 @@ to exchange a controller, but each one here stands behind one of ours, which kee
 record of the path and can put another in its place. That is the way to set two strategies
 beside each other: the same path and the same person at work, a few minutes of each, and
 more than one turn of each, because a path changes by the minute. A stream whose rate the
-person watching chose (*Custom*) keeps it. The host keeps the records of its last three
-streams, so save a stretch before choosing for the third time after it. The choice lasts
+person watching chose (*Custom*) keeps it. The host keeps the records of the
+streams that run and of the last three before them, so save a stretch before choosing for the
+fourth time after it. The choice lasts
 until the host is started again.
 
 A pacer can also ask for a probe: a few datagrams that carry nothing, sent faster than the
@@ -214,7 +215,8 @@ the record while the stream is still open or shortly after closing it.
 
 ### The record
 
-The host keeps the three most recent records in memory. Each holds up to
+The host keeps the records of the streams that run, of which there is one for
+each open window, and of the last three that ended, in memory. Each holds up to
 100,000 events, so the time covered depends on the event rate. A strategy
 change starts a new record. Restarting the host clears all records.
 
@@ -226,7 +228,7 @@ yonda report <host>
 
 The command retrieves the most recent record across all clients. It writes
 `yonda-record-<date>-<time>.jsonl` and prints a summary in ten-second intervals.
-Use `--back 1` or `--back 2` to select an earlier record. On the host itself,
+Use `--back 1`, `--back 2` and so on to select an earlier record. On the host itself,
 `yonda host report` retrieves records without SSH.
 
 Records omit screen contents, window titles, host names and network addresses.

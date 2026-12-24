@@ -887,7 +887,7 @@ capture still needs a manual check with permission to record the screen.
   feedback. A new viewer needs a complete first keyframe. There is no
   retransmission of individual pieces. Spare pieces that make up for lost ones are sent
   only with a repair strategy chosen for it (`ltr:spare=0.5`).
-- **Session state.** Restarting the host disconnects viewers, clears the three
+- **Session state.** Restarting the host disconnects viewers, clears the
   in-memory stream records and discards runtime strategy changes. Viewers
   must reconnect manually.
 - **Calls.** Pages are http ones, and calls are answered in the full app. The web view is WebKit: it has none of the browser's sign-ins, and a page may look

@@ -13,8 +13,8 @@ use yonda_protocol::record::{About, Event, Line, write};
 
 /// The most lines kept of one stream: a quarter of an hour of a busy one. Older ones go.
 const MOST_LINES: usize = 100_000;
-/// How many streams' records are kept: the one running and the ones before it.
-const MOST_STREAMS: usize = 3;
+/// How many records are kept of streams that are over, beside those that are running.
+const MOST_OVER: usize = 3;
 
 /// The record of one stream.
 pub struct Record {
@@ -90,7 +90,8 @@ impl Record {
     }
 }
 
-/// The records of the last few streams a host sent, whoever they were sent to.
+/// The records of the streams a host sends and of the last few before them, whoever they were
+/// sent to.
 #[derive(Default)]
 pub struct Records {
     streams: Mutex<VecDeque<Arc<Record>>>,
@@ -101,9 +102,18 @@ impl Records {
     pub fn begin(&self, about: About, began: Instant) -> Arc<Record> {
         let record = Arc::new(Record::new(about, began));
         let mut streams = self.streams.lock().unwrap();
-        if streams.len() >= MOST_STREAMS {
-            streams.pop_front();
-        }
+        // Whoever sends a stream holds on to its record.
+        let is_over = |record: &Arc<Record>| Arc::strong_count(record) == 1;
+        let mut spare = streams
+            .iter()
+            .filter(|record| is_over(record))
+            .count()
+            .saturating_sub(MOST_OVER);
+        streams.retain(|record| {
+            let goes = spare > 0 && is_over(record);
+            spare -= usize::from(goes);
+            !goes
+        });
         streams.push_back(Arc::clone(&record));
         record
     }
@@ -198,12 +208,31 @@ mod tests {
         let records = Records::default();
         assert_eq!(records.text(0), None);
         let now = Instant::now();
-        for stream in 0..MOST_STREAMS + 1 {
+        for stream in 0..MOST_OVER + 2 {
             records.begin(about(&format!("fixed:rate={stream}")), now);
         }
         let pacing = |back| read(&records.text(back).unwrap()).unwrap().0.pacing;
-        assert_eq!(pacing(0), format!("fixed:rate={MOST_STREAMS}"));
-        assert_eq!(pacing(MOST_STREAMS - 1), "fixed:rate=1");
-        assert_eq!(records.text(MOST_STREAMS), None);
+        assert_eq!(pacing(0), format!("fixed:rate={}", MOST_OVER + 1));
+        assert_eq!(pacing(MOST_OVER), "fixed:rate=1");
+        assert_eq!(records.text(MOST_OVER + 1), None);
+    }
+
+    /// Several windows are open at once, and one that is opened and closed beside them pushes
+    /// out none of theirs.
+    #[test]
+    fn a_stream_that_is_running_keeps_its_record() {
+        let records = Records::default();
+        let now = Instant::now();
+        let running: Vec<_> = (0..4).map(|_| records.begin(about("steps"), now)).collect();
+        for stream in 0..MOST_OVER + 5 {
+            records.begin(about(&format!("fixed:rate={stream}")), now);
+        }
+        let kept: Vec<_> = (0..).map_while(|back| records.text(back)).collect();
+        let is_running = |text: &&String| read(text).unwrap().0.pacing == "steps";
+        assert_eq!(kept.iter().filter(is_running).count(), running.len());
+        assert_eq!(kept.len(), running.len() + MOST_OVER + 1);
+        drop(running);
+        records.begin(about("gcc"), now);
+        assert_eq!((0..).map_while(|back| records.text(back)).count(), MOST_OVER + 1);
     }
 }
