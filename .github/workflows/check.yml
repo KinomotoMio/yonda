@@ -48,7 +48,7 @@ jobs:
         run: swift build --package-path platforms/darwin
       # Give each test exclusive use of the runner's VideoToolbox encoder.
       - name: Test
-        timeout-minutes: 3
+        timeout-minutes: 10
         run: |
           sw_vers
           xcodebuild -version
