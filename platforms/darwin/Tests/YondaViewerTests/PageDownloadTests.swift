@@ -172,15 +172,19 @@ final class FileServer: Sendable {
         for _ in 0..<4 {
             let downloads = downloads()
             let (page, window) = try await open(downloads)
+            // Of several at the same moment WebKit of macOS 26 takes the last.
+            let between = if #available(macOS 27, *) { 0 } else { 100 }
             _ = try await page.view.web.evaluateJavaScript(
                 """
-                for (const name of ["Q.csv", "q.csv", "Straße.csv", "STRASSE.csv"]) {
+                const names = ["Q.csv", "q.csv", "Straße.csv", "STRASSE.csv"]
+                const save = name => {
                     const link = document.createElement("a")
                     link.download = name
                     link.href = URL.createObjectURL(new Blob([name]))
                     document.body.append(link)
                     link.click()
                 }
+                names.forEach((name, index) => \(between) ? setTimeout(save, \(between) * index, name) : save(name))
                 0
                 """)
             try await until { downloads.count == 4 && files.count == 4 }
@@ -275,7 +279,7 @@ final class FileServer: Sendable {
     /// The page it was opened over is still in the view, and is not the one to try again.
     @Test func whatDidNotOpenIsWhatIsTriedAgain() async throws {
         let (page, window) = try await open(downloads())
-        let nowhere = try #require(URL(string: "http://127.0.0.1:1/"))
+        let nowhere = Nowhere.address
         page.open(nowhere)
         try await until { page.problem != nil }
         page.reload()

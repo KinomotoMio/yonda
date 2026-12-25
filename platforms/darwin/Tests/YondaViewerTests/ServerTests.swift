@@ -388,7 +388,7 @@ private func until(_ done: () -> Bool) async throws {
         try await look()
         #expect(shown.standing == .same && page.hasPage)
         // It was tried again meanwhile.
-        page.view.web.load(URLRequest(url: URL(string: "http://127.0.0.1:1/")!))
+        page.view.web.load(URLRequest(url: Nowhere.address))
         try await until { page.problem != nil }
 
         let asked = try #require(calls.waiting.first)

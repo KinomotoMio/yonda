@@ -277,7 +277,7 @@ import YondaSupport
         try await until { outage.isMissed }
         #expect(shown.front == key && page.view.isInFront)
         // The person follows a link of the page, which leads nowhere now.
-        page.view.web.load(URLRequest(url: URL(string: "http://127.0.0.1:1/")!))
+        page.view.web.load(URLRequest(url: Nowhere.address))
         try await until { page.problem != nil }
         try await Task.sleep(for: .milliseconds(100))
         #expect(page.view.isInFront, "the page is there all the same")
