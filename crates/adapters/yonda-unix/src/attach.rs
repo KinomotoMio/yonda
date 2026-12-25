@@ -291,8 +291,12 @@ mod tests {
         stopper.stop();
         running.join().unwrap();
         let _ = std::fs::remove_dir_all(&directory);
+        // macOS 26 passes over the second flag, and knows of no other way.
+        let kept = crate::inherited::keep_from_programs(std::fs::File::open("/dev/null").unwrap());
+        let known = unsafe { libc::fcntl(std::os::fd::AsRawFd::as_raw_fd(&kept), libc::F_GETFD) };
+        assert_eq!(known & libc::FD_CLOEXEC, libc::FD_CLOEXEC);
         // Its own, and for the client one to read, one to write and one to end it by.
-        assert_eq!(flags, [libc::FD_CLOEXEC | crate::inherited::FD_CLOFORK; 4]);
+        assert_eq!(flags, [known; 4]);
     }
 
     #[test]

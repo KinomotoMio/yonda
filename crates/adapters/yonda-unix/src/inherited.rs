@@ -11,6 +11,9 @@ use std::os::fd::AsRawFd;
 ///
 /// It goes for this descriptor alone, and one cloned from it needs it for itself. To be done
 /// at once: a program started between the opening and this still has a copy.
+///
+/// macOS 26 does not know `FD_CLOFORK` and passes over it. There it is only the way Yonda itself
+/// lists ports now that does not bring this about.
 pub(crate) fn keep_from_programs<T: AsRawFd>(open: T) -> T {
     #[cfg(target_os = "macos")]
     {

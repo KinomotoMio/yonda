@@ -424,8 +424,9 @@ mod tests {
         }
         let all = SystemProcesses::default().all();
         let shell = all.iter().find(|process| process.pid == tree.group()).unwrap();
-        // macOS says so of its own programs, which is not that it has none.
-        assert_eq!(shell.conversation, Conversation::Hidden);
+        // macOS says so of its own programs, which is not that it has none. Where its protection
+        // of them is off, as on GitHub's machines, they are read like any other.
+        assert!(shell.conversation == Conversation::Hidden || shell.conversation == of_codex);
         assert_eq!(tree.stop(&server, false), Came::Closed);
         assert_eq!(tree.stop(&server, false), Came::Gone);
     }
