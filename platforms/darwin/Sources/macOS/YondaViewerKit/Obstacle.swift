@@ -82,7 +82,7 @@ struct Obstacle: Equatable {
     var instructions: String? {
         switch cause {
         case .needsAnswer:
-            String(localized: "Set up an SSH key for \(name) that works without a password. This command in Terminal then gets in without asking anything:")
+            String(localized: "Run this in Terminal on this Mac. It asks for your password on \(name) once, and then lets this Mac in with its SSH key. If it finds no key, run ssh-keygen first.")
         case .hostKey:
             String(localized: "Connect once in Terminal and compare the key that is shown with the one of \(name). If it is the same, answer yes:")
         case .hostKeyChanged:
@@ -95,10 +95,12 @@ struct Obstacle: Equatable {
         cause == .hostKeyChanged ? String(localized: "If the Mac was not reinstalled, do not go on.") : nil
     }
 
-    var command: String { "ssh \(Self.quoted(address))" }
+    /// The one for Terminal on this Mac.
+    var command: String { cause == .needsAnswer ? "ssh-copy-id \(Self.quoted(address))" : ssh }
+    private var ssh: String { "ssh \(Self.quoted(address))" }
 
     /// Run on this Mac, it does over there what the README says to do there.
-    var installCommand: String { "\(command) 'curl -fsSL https://yonda.dev/install | bash -s -- --app'" }
+    var installCommand: String { "\(ssh) 'curl -fsSL https://yonda.dev/install | bash -s -- --app'" }
 
     /// One word to a shell, whatever is in it.
     static func quoted(_ word: String) -> String {

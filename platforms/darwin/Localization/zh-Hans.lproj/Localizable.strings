@@ -152,7 +152,7 @@
 "Copy" = "拷贝";
 "Copy Install Command" = "拷贝安装命令";
 "Run it in Terminal on this Mac. It installs Yonda on %@." = "在这台 Mac 的“终端”里运行，会把 Yonda 安装到 %@ 上。";
-"Set up an SSH key for %@ that works without a password. This command in Terminal then gets in without asking anything:" = "请为 %@ 设置一把不用输入密码的 SSH 密钥。设好以后，在“终端”里运行这条命令就能直接登录：";
+"Run this in Terminal on this Mac. It asks for your password on %@ once, and then lets this Mac in with its SSH key. If it finds no key, run ssh-keygen first." = "请在这台 Mac 的“终端”里运行这条命令。它会问一次你在 %@ 上的密码，之后这台 Mac 就能用 SSH 密钥登录。如果提示没有密钥，请先运行 ssh-keygen。";
 "Connect once in Terminal and compare the key that is shown with the one of %@. If it is the same, answer yes:" = "请在“终端”里连接一次，核对显示的密钥是不是 %@ 的。一致的话，回答 yes：";
 "The key of %@ is not the one it had before. This command in Terminal says more:" = "%@ 的密钥和以前不一样了。在“终端”里运行这条命令可以看到详情：";
 "If the Mac was not reinstalled, do not go on." = "如果那台 Mac 没有重装过系统，请不要继续。";

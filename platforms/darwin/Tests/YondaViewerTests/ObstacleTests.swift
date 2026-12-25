@@ -40,9 +40,12 @@ import YondaSupport
     }
 
     @Test func whatIsCopiedIsOneCommandWhateverTheNameIs() {
-        #expect(obstacle(.needsAnswer, name: "ann@10.0.0.9").command == "ssh ann@10.0.0.9")
-        #expect(obstacle(.needsAnswer, name: "a b; rm x").command == "ssh 'a b; rm x'")
-        #expect(obstacle(.needsAnswer, name: "it's").command == #"ssh 'it'\''s'"#)
+        #expect(obstacle(.hostKey, name: "ann@10.0.0.9").command == "ssh ann@10.0.0.9")
+        #expect(obstacle(.hostKey, name: "a b; rm x").command == "ssh 'a b; rm x'")
+        #expect(obstacle(.hostKey, name: "it's").command == #"ssh 'it'\''s'"#)
+        // The other only tells whether it works, and asks for the password that is in the way.
+        #expect(obstacle(.needsAnswer, name: "ann@10.0.0.9").command == "ssh-copy-id ann@10.0.0.9")
+        #expect(obstacle(.needsAnswer, name: "a b; rm x").command == "ssh-copy-id 'a b; rm x'")
         #expect(obstacle(.notInstalled).installCommand == "ssh studio 'curl -fsSL https://yonda.dev/install | bash -s -- --app'")
     }
 
