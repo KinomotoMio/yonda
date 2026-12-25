@@ -71,7 +71,7 @@ struct ViewerView<Accessory: View>: View {
             }
             // The connection stays: an agent there may call at any time.
             .onDisappear {
-                if let page = shown.front { shown.pages.page(of: page).stopRecording() }
+                shown.mainClosed()
                 window.closeWindow()
             }
     }

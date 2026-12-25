@@ -314,6 +314,16 @@ class LivePage: NSObject {
     /// The person has turned away from it, and it runs on. It is not to hear them any more.
     func stopRecording() { view.web.setMicrophoneCaptureState(.none, completionHandler: nil) }
 
+    /// Whether what it plays is held back. A page that is in no window would be heard with nothing
+    /// there to stop it. What it played waits where it was, and does not go on by itself.
+    @ObservationIgnored var isSilent = false {
+        didSet {
+            guard isSilent != oldValue else { return }
+            if isSilent { view.web.pauseAllMediaPlayback(completionHandler: nil) }
+            view.web.setAllMediaPlaybackSuspended(isSilent, completionHandler: nil)
+        }
+    }
+
     /// A page that was allowed to once may begin again without asking.
     func records(_ now: Bool) {
         if now, !view.isInFront { stopRecording() }

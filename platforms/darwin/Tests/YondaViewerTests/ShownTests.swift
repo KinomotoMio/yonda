@@ -309,6 +309,56 @@ import YondaSupport
         }
     }
 
+    /// What it plays holds only zeros, so there is nothing to hear.
+    @Test func aPageIsNotHeardOnceItsWindowIsClosed() async throws {
+        let (one, _, servers, pages) = try await twoServers()
+        let (session, shown, key) = (one.session, one.shown, PageKey(servers[0], on: "studio"))
+        defer { withExtendedLifetime(pages) { session.disconnect() } }
+        let page = shown.pages.page(of: key)
+        func ask(_ script: String) async throws -> Bool? { try await page.view.web.evaluateJavaScript(script) as? Bool }
+        func isPlaying(_ expected: Bool, at place: SourceLocation = #_sourceLocation) async throws {
+            for _ in 0..<200 where try await ask("!sound.paused") != expected { try await Task.sleep(for: .milliseconds(20)) }
+            #expect(try await ask("!sound.paused") == expected, sourceLocation: place)
+        }
+        let begin = "sound.play().catch(() => {}); true"
+
+        session.show(server: 5173)
+        let first = window(ViewerView(session: session, shown: shown) { EmptyView() })
+        try await until { page.view.window === first && page.arrivals == 1 }
+        _ = try await ask("""
+            const file = new DataView(new ArrayBuffer(44 + 480000)), text = (at, words) => [...words].forEach((one, i) => file.setUint8(at + i, one.charCodeAt()))
+            text(0, 'RIFF'); file.setUint32(4, 36 + 480000, true); text(8, 'WAVEfmt '); file.setUint32(16, 16, true); file.setUint16(20, 1, true)
+            file.setUint16(22, 1, true); file.setUint32(24, 8000, true); file.setUint32(28, 16000, true); file.setUint16(32, 2, true)
+            file.setUint16(34, 16, true); text(36, 'data'); file.setUint32(40, 480000, true)
+            window.sound = new Audio(URL.createObjectURL(new Blob([file], { type: 'audio/wav' }))); \(begin)
+            """)
+        try await isPlaying(true)
+        // It goes on in a window of its own.
+        shown.turnOut(key)
+        let second = window(apart(key, shown))
+        try await until { page.view.window === second }
+        try await Task.sleep(for: .milliseconds(300))
+        try await isPlaying(true)
+
+        close(second)
+        try await until { shown.apart.isEmpty }
+        try await isPlaying(false)
+        // A page may have a clock of its own that begins the next piece.
+        _ = try await ask(begin)
+        try await Task.sleep(for: .milliseconds(300))
+        try await isPlaying(false)
+
+        // It is there again as it was left, and plays when it is asked to.
+        session.show(server: 5173)
+        try await until { page.view.window === first }
+        #expect(!page.isSilent && page.arrivals == 1)
+        _ = try await ask("sound.pause(); \(begin)")
+        try await isPlaying(true)
+        close(first)
+        try await until { page.isSilent }
+        try await isPlaying(false)
+    }
+
     @Test func leavingAMacClosesTheWindowsOfItsPagesOnly() async throws {
         let (one, _, servers, pages) = try await twoServers()
         let shown = one.shown, own = PageKey(host: nil, port: 3000, folder: "/a/own"), theirs = PageKey(servers[0], on: "studio")

@@ -125,8 +125,17 @@ package final class Shown {
     func closed(_ key: PageKey) {
         guard apart.contains(key) else { return }
         keep(key)
+        pages.page(of: key).isSilent = true
         apart.remove(key)
         tidy()
+    }
+
+    /// The main window was closed. What is in it is there again when it is opened.
+    func mainClosed() {
+        guard let front else { return }
+        let page = pages.page(of: front)
+        page.stopRecording()
+        page.isSilent = true
     }
 
     /// The window the person is in, or was in last. What Yonda has to say or to ask is there,

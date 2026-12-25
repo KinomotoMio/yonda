@@ -31,6 +31,7 @@ struct ServerPage: View {
                 if !entries.entries.isEmpty { BarGroup { MoreMenu { entries } } }
             }
         }
+            .onAppear { page.isSilent = false }
             .onDisappear(perform: page.stopRecording)
             .task(id: Opened(address: server?.address, isStopping: isStopping)) {
                 // It was let go of, and is not to come back before it is known what came of it.
