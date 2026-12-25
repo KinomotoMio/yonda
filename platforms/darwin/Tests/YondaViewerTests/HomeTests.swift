@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import Network
+import SwiftUI
 import Testing
 import YondaCore
 import YondaSupport
@@ -112,6 +113,15 @@ private final class SmallServer: Sendable {
         #expect(words(0) == "studio cannot be reached. Trying again…" && words(29.9) == words(0))
         #expect(words(30) == "studio has been out of reach since \(CallMenu.time(since)). Still trying…")
         #expect(Session.unreachedWords("studio", since: nil, now: since) == words(0))
+    }
+
+    /// Beside the button that ends it, in the narrowest window.
+    @Test func whatIsSaidOfALongAddressIsNotCutOff() {
+        func height(_ words: String) -> CGFloat {
+            NSHostingController(rootView: UnderWayLine(words: Text(verbatim: words), height: 44)).sizeThatFits(in: CGSize(width: 506, height: 1000)).height
+        }
+        #expect(height("studio does not answer. Trying again…") == 44)
+        #expect(height("anna@build-machine-berlin.example.com has been out of reach since 15:23. Still trying…") > 50)
     }
 
     @Test func aProjectIsNamedWithoutItsBranch() {

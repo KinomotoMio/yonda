@@ -192,15 +192,9 @@ struct HostLine: View {
     }
 
     private func underWay(_ words: Text) -> some View {
-        HStack(spacing: 10) {
-            ProgressView().controlSize(.small)
-            words.lineLimit(1)
-        }
-        .font(.title3)
-        .padding(.horizontal, 18)
-        .frame(height: Self.height)
-        .glassEffect(.regular, in: .capsule)
-        .glassEffectID("line", in: glass)
+        UnderWayLine(words: words, height: Self.height)
+            .glassEffect(.regular, in: .rect(cornerRadius: Self.height / 2))
+            .glassEffectID("line", in: glass)
     }
 
     private func piece(_ id: String, action: @escaping () -> Void, @ViewBuilder label: () -> some View) -> some View {
@@ -225,5 +219,23 @@ struct HostLine: View {
             .buttonStyle(.plain)
             .glassEffect(.regular.interactive(), in: .circle)
             .glassEffectID(id, in: glass)
+    }
+}
+
+/// How the connection is coming along. The address of a Mac may be long, and what matters is said
+/// after it, so there is a second line for that.
+struct UnderWayLine: View {
+    let words: Text
+    let height: CGFloat
+
+    var body: some View {
+        HStack(spacing: 10) {
+            ProgressView().controlSize(.small)
+            words.lineLimit(2).fixedSize(horizontal: false, vertical: true)
+        }
+        .font(.title3)
+        .padding(.horizontal, 18)
+        .padding(.vertical, 9)
+        .frame(minHeight: height)
     }
 }
