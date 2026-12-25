@@ -110,7 +110,7 @@ private final class SmallServer: Sendable {
         let since = Date(timeIntervalSince1970: 1_800_000_000)
         func words(_ minutes: Double) -> String { Session.unreachedWords("studio", since: since, now: since + minutes * 60) }
         #expect(words(0) == "studio cannot be reached. Trying again…" && words(29.9) == words(0))
-        #expect(words(30) == "studio cannot be reached since \(CallMenu.time(since)).")
+        #expect(words(30) == "studio has been out of reach since \(CallMenu.time(since)). Still trying…")
         #expect(Session.unreachedWords("studio", since: nil, now: since) == words(0))
     }
 

@@ -156,7 +156,7 @@
 "The key of %@ is not the one it had before. This command in Terminal says more:" = "%@ 的密钥和以前不一样了。在“终端”里运行这条命令可以看到详情：";
 "If the Mac was not reinstalled, do not go on." = "如果那台 Mac 没有重装过系统，请不要继续。";
 "%@ cannot be reached. Trying again…" = "连不上 %@，正在重试…";
-"%@ cannot be reached since %@." = "从 %2$@ 起连不上 %1$@。";
+"%@ has been out of reach since %@. Still trying…" = "从 %2$@ 起连不上 %1$@，仍在重试…";
 "Stop Connecting" = "停止连接";
 "Disconnect" = "断开连接";
 "Disconnect from %@" = "断开与 %@ 的连接";

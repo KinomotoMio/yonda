@@ -29,11 +29,11 @@ extension Session {
     var unreachedWords: String { Self.unreachedWords(hostLabel, since: servers.outage.since, now: .now) }
 
     /// It is tried again for as long as it takes. After a while the person wants to know how long
-    /// that has been, and not that it goes on.
+    /// that has been too.
     static func unreachedWords(_ host: String, since: Date?, now: Date) -> String {
         guard let since, now.timeIntervalSince(since) >= 30 * 60 else {
             return String(localized: "\(host) cannot be reached. Trying again…")
         }
-        return String(localized: "\(host) cannot be reached since \(CallMenu.time(since)).")
+        return String(localized: "\(host) has been out of reach since \(CallMenu.time(since)). Still trying…")
     }
 }
