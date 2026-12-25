@@ -289,7 +289,9 @@ A page can have a window of its own (`PageWindow`), and is in one window at a ti
 goes home before the same web view is put into the new one, with what was written in it. What the
 person is asked, and what came of it, is in the window they used last. The window says when its
 page has stopped or its port serves another project, and shows it again once it is back. Closing
-it keeps the page as leaving it does. Leaving a Mac closes the windows of its pages, and none are
+it keeps the page as leaving it does, but what it plays is paused, and nothing in it plays until it
+is in a window again. The same goes for the main window, with which also goes what was still to be
+opened in it. Leaving a Mac closes the windows of its pages, and none are
 opened again at the next start.
 
 A window or display of the host can have one too (`RemoteWindows`). Each runs a `yonda host attach`
