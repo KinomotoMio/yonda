@@ -147,17 +147,17 @@ struct CallView: View {
         if let away, away.words != nil || page.problem != nil, !page.hasPage || pages.standing != .same, !page.isFile {
             return .unreached(place.host ?? "")
         }
-        let port = place.host.map { String(localized: "\(String(port)) of \($0)") } ?? String(port)
+        let served = place.host.map { String(localized: "\(String(port)) of \($0)") } ?? String(port)
         switch pages.standing {
         case .same: return nil
         case .gone:
             return .init(
                 title: "This Page Has Stopped", symbol: "moon.zzz",
-                reason: "Nothing is served on port \(port) any more. It appears here as soon as it is back.")
+                reason: "Nothing is served on port \(served) any more. It appears here as soon as it is back.")
         case .another(let project):
             return .init(
                 title: "Another Project Is Here Now", symbol: "arrow.triangle.swap",
-                reason: "Port \(port) now serves \(project ?? String(localized: "something else")). You were called about \(shown?.project ?? String(localized: "another page")).")
+                reason: "Port \(served) now serves \(project ?? String(localized: "something else")). You were called about \(shown?.project ?? String(localized: "another page")).")
         }
     }
 }
