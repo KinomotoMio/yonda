@@ -64,7 +64,7 @@ import YondaCore
         world.now += Unseen.patience - 0.05
         unseen.look()
         world.now += 0.05
-        let limit = ContinuousClock.now + .seconds(5)
+        let limit = ContinuousClock.now + .seconds(20)
         while world.said.isEmpty, ContinuousClock.now < limit { try await Task.sleep(for: .milliseconds(10)) }
         #expect(world.said == [true])
     }

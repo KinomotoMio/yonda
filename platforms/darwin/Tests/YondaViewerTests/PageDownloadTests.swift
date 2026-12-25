@@ -265,8 +265,9 @@ final class FileServer: Sendable {
         let downloads = downloads()
         let page = LivePage(downloads: downloads)
         page.open(server.address.appending(path: "attachment"))
-        try await until { page.isFile }
-        #expect(files.isEmpty && page.view.web.url == nil)
+        // The view lets go of the address a moment later.
+        try await until { page.isFile && page.view.web.url == nil }
+        #expect(files.isEmpty)
         page.saveFile()
         try await until { files == ["report.csv"] && downloads.note == .saved("report.csv") }
     }

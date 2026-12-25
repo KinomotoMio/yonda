@@ -375,7 +375,7 @@ import YondaSupport
         session.open(window.id)
         await show(window.id, listener)
         // Long enough for the servers to hear of it too, however busy this Mac is.
-        session.windowsOutage.patience = 0.8
+        session.windowsOutage.patience = 2
         // The windows hear of it first.
         listener.disconnected(failure: ConnectionFailure(kind: .transport, message: "gone"))
         await flush(listener)

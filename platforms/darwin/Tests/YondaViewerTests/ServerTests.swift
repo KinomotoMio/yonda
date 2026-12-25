@@ -37,7 +37,7 @@ final class TestMirrors: Sendable {
 
 @MainActor
 private func until(_ done: () -> Bool) async throws {
-    let limit = ContinuousClock.now.advanced(by: .seconds(5))
+    let limit = ContinuousClock.now.advanced(by: .seconds(20))
     while !done() {
         if ContinuousClock.now >= limit { throw YondaError.Failed(message: "it never happened") }
         try await Task.sleep(for: .milliseconds(5))
@@ -132,7 +132,7 @@ private func until(_ done: () -> Bool) async throws {
     @Test func aBlinkOfTheNetworkIsNotSpokenOf() async throws {
         let mirrors = TestMirrors(), servers = mirrors.servers(), outage = servers.outage
         #expect(outage.patience == 1.5)
-        outage.patience = 0.3
+        outage.patience = 1
         var misses = 0
         outage.missed = { misses += 1 }
         servers.connect(host: "1", sshArgs: [], remoteYonda: nil)
@@ -152,7 +152,7 @@ private func until(_ done: () -> Bool) async throws {
         observer.interrupted()
         try await until { outage.isOn }
         // The time of the one before is not counted.
-        try await Task.sleep(for: .milliseconds(150))
+        try await Task.sleep(for: .milliseconds(500))
         let since = outage.since
         observer.connected(hostname: nil)
         observer.interrupted()

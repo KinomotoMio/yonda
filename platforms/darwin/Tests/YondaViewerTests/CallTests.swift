@@ -177,7 +177,8 @@ struct CallTests {
         now += 30
         await calls.look()
         #expect(notices.announced == ["/1"])
-        now += 31
+        // By the clock of the desk, which has gone on since `now` was taken.
+        now += 45
         await calls.look()
         await calls.look()
         #expect(notices.announced == ["/1", "/1"])

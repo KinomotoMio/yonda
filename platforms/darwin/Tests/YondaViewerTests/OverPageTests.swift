@@ -79,9 +79,10 @@ import YondaSupport
         try await until { downloads.note == .saved("report.csv") }
 
         try await until { lines(in: window).count == 3 }
-        // They slide into their places, which takes longer on a busy Mac.
+        // They slide into their places, and on a busy Mac may stand still on the way there.
+        func areApart(_ lines: [CGRect]) -> Bool { zip(lines, lines.dropFirst()).allSatisfy { $0.minY >= $1.maxY } }
         var lines: [CGRect] = [], looks = 0
-        while looks < 40, lines.isEmpty || lines != self.lines(in: window) {
+        while looks < 40, lines.isEmpty || lines != self.lines(in: window) || !areApart(lines) {
             lines = self.lines(in: window)
             looks += 1
             try await Task.sleep(for: .milliseconds(500))
