@@ -122,7 +122,7 @@ import YondaSupport
         await show(4, listener)
         let (other, _, _) = try await turnedOut(notes)
         #expect(session.turnOut(mail) == nil && host.all.count == 1)
-        #expect(session.problem == "Two windows are open. Close one to open another.")
+        #expect(session.problem == "Two windows of studio are open. Close one to open another.")
         // The one in the main window gives way to another, and may move out.
         session.open(6)
         #expect(one.recorded.opened == [4, 6])
@@ -134,7 +134,7 @@ import YondaSupport
         await flush(listener)
         #expect(session.first.selection == nil && session.others.count == 2 && session.problem == nil)
         session.open(4)
-        #expect(session.problem == "Two windows are open. Close one to open another." && one.recorded.opened == [4, 6])
+        #expect(session.problem == "Two windows of studio are open. Close one to open another." && one.recorded.opened == [4, 6])
         session.end(other)
         #expect(session.problem == nil, "it is not true any more")
         session.open(4)

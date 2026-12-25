@@ -86,6 +86,8 @@ public final class Session {
     private(set) var isLocked = false
     /// The notice that says so, while there may be one: the name in it may change.
     @ObservationIgnored private var lockNotice: String?
+    /// The same for the one that no more windows can be open.
+    @ObservationIgnored private var fullNotice: String?
     var lockedNote: String { String(localized: "\(hostLabel) is locked. Its windows can be used once it is unlocked.") }
     /// What the person chose, here and for every other Mac.
     private(set) var playsSound: Bool
@@ -336,7 +338,7 @@ public final class Session {
         guard !windowsOutage.isOn else { return }
         if let other = apart(window) { return bringsForward(other) }
         // One that is shown gives way to it.
-        if first.selection == nil, !first.isLost, isFull() { return problem = Self.fullNote }
+        if first.selection == nil, !first.isLost, isFull() { return problem = fullNote }
         if first.open(window) { shownServer = nil }
     }
 
@@ -352,12 +354,18 @@ public final class Session {
         let inMain = first.isLost || first.selection.map { $0 != left } ?? false
         return others.count(where: \.isWanted) + (inMain ? 1 : 0) >= Int(mostWindows())
     }
-    private static var fullNote: String { String(localized: "Two windows are open. Close one to open another.") }
+    /// Pages in windows of their own do not count, so it says whose windows it means.
+    private var fullNote: String {
+        let note = String(localized: "Two windows of \(hostLabel) are open. Close one to open another.")
+        fullNotice = note
+        return note
+    }
 
     /// It is true until one is closed.
     private func takeBackFull() {
-        guard !isFull() else { return }
-        for window in all where window.notice == Self.fullNote { window.isFullNoLonger() }
+        guard let fullNotice, !isFull() else { return }
+        for window in all where window.notice == fullNotice { window.isFullNoLonger() }
+        self.fullNotice = nil
     }
 
     /// Gives a window there one of its own, for which one is to be opened here, or finds the one
@@ -366,7 +374,7 @@ public final class Session {
         guard !windowsOutage.isOn else { return nil }
         if let other = apart(window.id), case .window(let place) = other.place { return place }
         guard !isFull(without: window.id) else {
-            problem = Self.fullNote
+            problem = fullNote
             return nil
         }
         // The main window lets go of it first.
@@ -390,7 +398,7 @@ public final class Session {
             other.start()
             tune()
         } else {
-            other.isFull(Self.fullNote)
+            other.isFull(fullNote)
         }
     }
 
