@@ -63,7 +63,7 @@ struct Obstacle: Equatable {
         case .alreadyConnected: String(localized: "Another program on this Mac already holds the connection to \(name), such as yonda up in Terminal. End it first.")
         case .notSharing: String(localized: "\(name) is not sharing its windows. Its pages still work.")
         case .noControl: String(localized: "Yonda on \(name) may not click or type yet. Allow it there, under Accessibility.")
-        case .noScreen: String(localized: "Yonda on \(name) may not see its screen yet. Allow it there, under Screen Recording.")
+        case .noScreen: String(localized: "Yonda on \(name) may not see its screen yet. Allow Screen & System Audio Recording there, then reopen it.")
         case .other: String(localized: "\(name) could not be reached.")
         }
     }

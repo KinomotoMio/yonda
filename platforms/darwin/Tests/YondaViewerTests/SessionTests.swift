@@ -225,7 +225,7 @@ func flush(_ listener: Listener) async {
         // This is why it is not opened.
         listener.failed(message: "Yonda is not allowed to see this Mac's screen yet.", code: "noScreen")
         await flush(listener)
-        #expect(session.problem == "Yonda on studio may not see its screen yet. Allow it there, under Screen Recording.")
+        #expect(session.problem == "Yonda on studio may not see its screen yet. Allow Screen & System Audio Recording there, then reopen it.")
         #expect(session.first.opening == nil)
         session.disconnect()
     }

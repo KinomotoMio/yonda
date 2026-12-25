@@ -26,6 +26,17 @@ import YondaSupport
         #expect(Set(all.map(\.words)).count == all.count - 1)
     }
 
+    /// As the settings there call it, which is also how Yonda's own say it.
+    @Test func aPermissionIsCalledWhatItIsCalledThere() throws {
+        let package = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let chinese = try #require(NSDictionary(contentsOf: package.appending(path: "Localization/zh-Hans.lproj/Localizable.strings")) as? [String: String])
+        for (cause, name) in [(Obstacle.Cause.noScreen, "Screen & System Audio Recording"), (.noControl, "Accessibility")] {
+            let words = obstacle(cause, name: "%@").words
+            #expect(words.contains(name))
+            #expect(chinese[words]?.contains(try #require(chinese[name])) == true)
+        }
+    }
+
     @Test func whatIsOfferedFitsTheCause() {
         for (cause, remedy): (Obstacle.Cause, Obstacle.Remedy) in [
             (.noSuchName, .rename), (.unreachable, .tryAgain), (.refused, .tryAgain), (.wayBlocked, .tryAgain), (.needsAnswer, .showHow),

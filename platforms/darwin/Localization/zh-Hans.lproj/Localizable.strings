@@ -145,7 +145,7 @@
 "Another program on this Mac already holds the connection to %@, such as yonda up in Terminal. End it first." = "这台 Mac 上已经有别的程序连着 %@，比如“终端”里的 yonda up。请先结束它。";
 "%@ is not sharing its windows. Its pages still work." = "%@ 没有共享窗口，页面仍然可以用。";
 "Yonda on %@ may not click or type yet. Allow it there, under Accessibility." = "%@ 上的 Yonda 还不能点按和输入，请在那边的“辅助功能”里允许。";
-"Yonda on %@ may not see its screen yet. Allow it there, under Screen Recording." = "%@ 上的 Yonda 还不能看到屏幕，请在那边的“屏幕录制”里允许。";
+"Yonda on %@ may not see its screen yet. Allow Screen & System Audio Recording there, then reopen it." = "%@ 上的 Yonda 还不能看到屏幕，请在那边允许“录屏与系统录音”，然后重新打开它。";
 "%@ could not be reached." = "连不上 %@。";
 "Details" = "详细信息";
 "Show How" = "怎么做";
