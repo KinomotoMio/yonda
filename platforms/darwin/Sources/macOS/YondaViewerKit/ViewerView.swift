@@ -72,7 +72,7 @@ struct ViewerView<Accessory: View>: View {
             // The connection stays: an agent there may call at any time.
             .onDisappear {
                 shown.mainClosed()
-                window.closeWindow()
+                session.mainClosed()
             }
     }
 

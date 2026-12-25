@@ -479,6 +479,12 @@ public final class Session {
         forgetInterrupted()
     }
 
+    /// The main window was closed. A window that is still to be shown would be sent to nobody.
+    func mainClosed() {
+        turnedToPageHere()
+        first.closeWindow()
+    }
+
     /// The person has gone on to something else, and what was lost is not to come back.
     func forgetInterrupted() {
         interrupted = nil

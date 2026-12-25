@@ -90,6 +90,9 @@ final class RemoteWindow {
     /// This Mac's window that it is in, if it is one of its own.
     @ObservationIgnored weak var nsWindow: NSWindow?
 
+    /// The person has left it, though the other Mac has not said yet that its picture has ended.
+    @ObservationIgnored private var isLeft = false
+
     /// The window that was closed there from here, whose picture ends with it.
     @ObservationIgnored var closedThere: UInt32?
 
@@ -256,7 +259,7 @@ final class RemoteWindow {
     func disconnected(failure: ConnectionFailure?) {
         let wasConnected = phase == .connected
         if isFirst {
-            let window = selection == nil && !isLost ? nil : shownWindowInfo
+            let window = isLeft || selection == nil && !isLost ? nil : shownWindowInfo
             session.windowsLost(showing: window, failed: failure != nil, wasConnected: wasConnected)
             if failure != nil, let window, session.windowsOutage.isOn { (lost, isLost) = (window, true) } else { letGoOfLost() }
         }
@@ -284,7 +287,7 @@ final class RemoteWindow {
         lot += 1
         bringing = nil
         undelivered = nil
-        closedThere = nil
+        (closedThere, isLeft) = (nil, false)
         // Nobody is there any more to be told what comes up.
         if isLost { video.letGo() } else { clearPicture() }
     }
@@ -314,6 +317,7 @@ final class RemoteWindow {
         viewer = next
         problem = nil
         told = []
+        isLeft = false
         if lost?.id != window { letGoOfLost() }
         session.tune()
         return true
@@ -576,6 +580,7 @@ final class RemoteWindow {
             guard selection != nil else { return session.tune() }
         }
         viewer = nextViewerState(state: viewer, event: .stopOpening)
+        isLeft = true
         try? connection?.closeWindow()
         session.tune()
     }

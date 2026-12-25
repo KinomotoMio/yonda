@@ -447,6 +447,48 @@ import YondaSupport
         }
     }
 
+    /// The other Mac would send it, and nobody would see it.
+    @Test(arguments: ["given up", "sought", "leaving"]) func nothingIsOpenedForAMainWindowThatWasClosed(before: String) async throws {
+        let main = PageDownloadTests.Window(
+            contentRect: CGRect(x: -20000, y: -20000, width: 900, height: 560), styleMask: [.titled, .closable, .resizable, .fullSizeContentView],
+            backing: .buffered, defer: false)
+        main.isReleasedWhenClosed = false
+        main.contentView = NSHostingView(rootView: AnyView(ViewerView(session: session, shown: shown) { EmptyView() }))
+        session.windowsOutage.patience = 0.05
+        session.servers.connect(host: "studio", sshArgs: [], remoteYonda: nil)
+        let observer = try await mirrors.latest(1).observer, (_, listener) = try await connected()
+        host.refuses.withLock { $0 = true }
+        observer.connected(hostname: "studio")
+        try await until { session.servers.state == .connected }
+        session.open(4)
+        await show(4, listener)
+        try await until { session.first.video.window === main }
+        func lose() async throws {
+            listener.disconnected(failure: ConnectionFailure(kind: .transport, message: "gone"))
+            await flush(listener)
+        }
+        // Yonda there was quit, and the main window went home and said so.
+        if before == "given up" {
+            try await lose()
+            try await until { session.windowsProblem != nil && !session.first.isInUse }
+        }
+        if before == "sought" { session.seek(.init(name: "Notes")) }
+        (main.contentView as? NSHostingView<AnyView>)?.rootView = AnyView(EmptyView())
+        main.close()
+        try await until { shown.inUse == .main && session.first.video.window == nil }
+        try await Task.sleep(for: .milliseconds(100))
+        // The connection may be dead by then, so that nothing comes of closing the picture.
+        if before == "leaving" { try await lose() }
+
+        let (connection, next) = before == "sought" ? (nil, listener) : try await connected()
+        if before == "sought" {
+            next.windows(windows: list)
+            await flush(next)
+        }
+        #expect(connection?.recorded.opened.isEmpty ?? true)
+        #expect(session.first.opening == nil && !session.first.isLost)
+    }
+
     /// The other Mac is there, and its Yonda was quit.
     @Test func aPictureThatWillNotComeBackMakesRoomForWhy() async throws {
         let observer = try await lost(editor)
