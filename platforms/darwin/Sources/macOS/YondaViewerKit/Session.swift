@@ -354,6 +354,12 @@ public final class Session {
     }
     private static var fullNote: String { String(localized: "Two windows are open. Close one to open another.") }
 
+    /// It is true until one is closed.
+    private func takeBackFull() {
+        guard !isFull() else { return }
+        for window in all where window.notice == Self.fullNote { window.isFullNoLonger() }
+    }
+
     /// Gives a window there one of its own, for which one is to be opened here, or finds the one
     /// it has. Nil if there are too many already, which is said.
     func turnOut(_ window: WindowInfo) -> WindowPlace? {
@@ -384,7 +390,7 @@ public final class Session {
             other.start()
             tune()
         } else {
-            other.problem = Self.fullNote
+            other.isFull(Self.fullNote)
         }
     }
 
@@ -417,6 +423,7 @@ public final class Session {
         for window in all {
             window.isHeard = open.first { $0.0 === window }.map { heard.contains($0.1.window.id) } ?? true
         }
+        takeBackFull()
     }
 
     // MARK: What is asked for elsewhere

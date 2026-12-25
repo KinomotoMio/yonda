@@ -136,8 +136,41 @@ import YondaSupport
         session.open(4)
         #expect(session.problem == "Two windows are open. Close one to open another." && one.recorded.opened == [4, 6])
         session.end(other)
+        #expect(session.problem == nil, "it is not true any more")
         session.open(4)
         #expect(one.recorded.opened == [4, 6, 4] && session.problem == nil)
+    }
+
+    @Test func thatThereAreTooManyIsSaidForAsLongAsItIsSo() async throws {
+        let (_, listener) = try await connected()
+        session.open(4)
+        await show(4, listener)
+        let (other, _, its) = try await turnedOut(notes)
+        #expect(session.turnOut(mail) == nil && session.problem != nil)
+        session.first.closeWindow()
+        listener.closed(reason: "closed")
+        await flush(listener)
+        #expect(session.problem == nil)
+
+        // The same in a window that has no picture, where it was said why.
+        its.closed(reason: "no display")
+        await flush(its)
+        listener.windows(windows: list)
+        await flush(listener)
+        let why = RemoteWindow.Standing.failed("The window’s stream ended: no display")
+        #expect(other.standing == why)
+        let (third, _, _) = try await turnedOut(mail)
+        session.open(4)
+        await show(4, listener)
+        session.tryAgain(other)
+        session.tryAgain(other)
+        #expect(other.standing != why && other.problem?.isEmpty == false && other.phase == .idle)
+        session.end(third)
+        #expect(other.standing == why)
+        // Something else that is said stays.
+        session.problem = "something else"
+        session.first.closeWindow()
+        #expect(session.problem == "something else")
     }
 
     @Test func aHostThatTakesNoMoreConnectionsLeavesTheOthers() async throws {

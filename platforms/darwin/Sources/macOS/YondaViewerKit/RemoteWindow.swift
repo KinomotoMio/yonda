@@ -28,6 +28,8 @@ final class RemoteWindow {
             notice = newValue
         }
     }
+    /// What was said before it was said that too many are open.
+    @ObservationIgnored private var saidBefore: String?
     /// Said in place of what the connection says of itself.
     private var reason: String?
     var phase: ConnectionPhase { viewer.phase }
@@ -426,6 +428,13 @@ final class RemoteWindow {
         (isLost, isGone, ended, tries) = (false, false, nil, 0)
         begin()
     }
+
+    /// There is no room for it at present, or there is again.
+    func isFull(_ words: String) {
+        if problem != words { saidBefore = problem }
+        problem = words
+    }
+    func isFullNoLonger() { (problem, saidBefore) = (saidBefore, nil) }
 
     private func begin() {
         if let listener = beginConnection() { connect(listener) }
