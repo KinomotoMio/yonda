@@ -135,6 +135,24 @@ import YondaSupport
         #expect(shown.pages.page(of: key) !== page && shown.front == nil && shown.server(of: key) == nil)
     }
 
+    /// Its scripts would go on asking the same address, which is another project's now.
+    @Test func theFormerProjectsPageGoesOnceAnotherIsInItsPlace() async throws {
+        let one = there(), (session, shown) = (one.session, one.shown)
+        let shop = Self.server("/a/shop"), blog = Self.server("/a/blog", project: "blog")
+        let observer = try await connect(session, one.mirrors, to: "studio", 1)
+        observer.serving(servers: [shop])
+        try await until { session.servers.running == [shop] }
+        session.show(server: 5173)
+        weak var page = shown.pages.page(of: PageKey(shop, on: "studio"))
+        observer.serving(servers: [])
+        try await until { session.servers.running == [] }
+        #expect(page != nil, "it is looked at, and may come back")
+        observer.serving(servers: [blog])
+        try await until { shown.front == PageKey(blog, on: "studio") }
+        try await until { page == nil }
+        session.disconnect()
+    }
+
     @Test func aPhotographThatComesTooLateIsNotKept() async throws {
         let key = PageKey(host: nil, port: 1), place = Stills.Place(page: key, address: URL(string: "http://localhost:1")!)
         var taking: CheckedContinuation<Void, Never>?

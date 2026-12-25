@@ -210,8 +210,8 @@ package final class Shown {
         if let front, apart.contains(front) { leave() }
         let gone = (listed[host] ?? []).subtracting(now)
         listed[host] = now
-        guard !gone.isEmpty else { return }
-        stills.drop(where: gone.contains)
+        if !gone.isEmpty { stills.drop(where: gone.contains) }
+        // Also without that: one that has gone before may have been in the main window until now.
         tidy()
     }
 
