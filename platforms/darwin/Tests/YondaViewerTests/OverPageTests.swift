@@ -81,14 +81,14 @@ import YondaSupport
         try await until { lines(in: window).count == 3 }
         // They slide into their places, and on a busy Mac may stand still on the way there.
         func areApart(_ lines: [CGRect]) -> Bool { zip(lines, lines.dropFirst()).allSatisfy { $0.minY >= $1.maxY } }
-        var lines: [CGRect] = [], looks = 0
-        while looks < 40, lines.isEmpty || lines != self.lines(in: window) || !areApart(lines) {
-            lines = self.lines(in: window)
+        var found: [CGRect] = [], looks = 0
+        while looks < 40, found.isEmpty || found != lines(in: window) || !areApart(found) {
+            found = lines(in: window)
             looks += 1
             try await Task.sleep(for: .milliseconds(500))
         }
-        #expect(lines.count == 3)
-        for (upper, lower) in zip(lines, lines.dropFirst()) { #expect(upper.minY >= lower.maxY, "\(lines)") }
+        #expect(found.count == 3)
+        for (upper, lower) in zip(found, found.dropFirst()) { #expect(upper.minY >= lower.maxY, "\(found)") }
         window.close()
     }
 

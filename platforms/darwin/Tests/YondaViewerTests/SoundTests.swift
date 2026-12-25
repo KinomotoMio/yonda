@@ -177,11 +177,12 @@ private func step(_ samples: [Float]) -> Float {
         let ring = SoundRing()
         var (left, right) = ([Float](repeating: 9, count: 1000), [Float](repeating: 9, count: 1000))
         for round in 0..<40 {
-            ring.write((0..<1000).flatMap { [Float(round * 1000 + $0), -Float(round * 1000 + $0)] })
+            let sent: [Float] = (0..<1000).map { Float(round * 1000 + $0) }
+            ring.write(sent.flatMap { [$0, -$0] })
             #expect(ring.count == 1000)
             ring.read(&left, &right, frames: 1000, at: 1)
-            #expect(left == (0..<1000).map { Float(round * 1000 + $0) })
-            #expect(right == left.map { -$0 })
+            #expect(left == sent)
+            #expect(right == sent.map { -$0 })
         }
         ring.write([Float](repeating: 1, count: 2 * (SoundRing.capacity + 500)))
         #expect(ring.count == SoundRing.capacity)
