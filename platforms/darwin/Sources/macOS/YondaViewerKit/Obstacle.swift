@@ -130,7 +130,7 @@ extension Session {
         return ofServers.cause == .other ? ofWindows ?? ofServers : ofServers
     }
 
-    /// Why it was not reached so far, while it is tried again by itself.
+    /// Why it was not reached the last time, while it is tried again by itself.
     var unreached: Obstacle? { servers.state == .connecting ? servers.unreached.map(obstacle(_:)) : nil }
 
     /// While it is connected to, at first or once more.
@@ -142,8 +142,13 @@ extension Session {
         }
     }
 
-    /// What there is to say beside that, because a person can do something about it.
-    var unreachedNote: Obstacle? { unreached.flatMap { [.refused, .wayBlocked].contains($0.cause) ? $0 : nil } }
+    /// What there is to say beside that, because a person can do something about it. Of a Mac that was
+    /// connected only what does not pass by itself: one that starts again refuses for a moment too.
+    var unreachedNote: Obstacle? {
+        let lasting: [Obstacle.Cause] = [.needsAnswer, .hostKey, .hostKeyChanged, .notInstalled]
+        let said = servers.outage.isOn ? lasting : lasting + [.refused, .wayBlocked]
+        return unreached.flatMap { said.contains($0.cause) ? $0 : nil }
+    }
 }
 
 /// The sentence with what can be done about it, in a row, and under it what was said by whoever found

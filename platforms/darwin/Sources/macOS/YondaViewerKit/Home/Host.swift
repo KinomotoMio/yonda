@@ -108,7 +108,7 @@ struct HostLine: View {
     var body: some View {
         GlassEffectContainer(spacing: 10) {
             VStack(spacing: 10) {
-                if !session.servers.outage.isMissed { inTheWay }
+                inTheWay
                 HStack(spacing: 10) {
                     if session.servers.outage.isMissed { unreached } else if isConnecting { connecting } else if isWriting { writing } else { resting }
                 }
@@ -130,7 +130,9 @@ struct HostLine: View {
     private var failed: Obstacle? { isConnecting ? nil : session.obstacle }
 
     @ViewBuilder private var inTheWay: some View {
-        if let obstacle = failed {
+        if session.servers.outage.isMissed {
+            if let obstacle = session.unreachedNote { note { ObstacleRow(obstacle: obstacle) } }
+        } else if let obstacle = failed {
             note { ObstacleRow(obstacle: obstacle, tryAgain: session.connect) }
         } else if let obstacle = session.unreachedNote {
             note { ObstacleRow(obstacle: obstacle) }

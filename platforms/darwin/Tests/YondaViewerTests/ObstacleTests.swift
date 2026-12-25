@@ -124,4 +124,32 @@ import YondaSupport
         #expect(session.unreached == nil)
         session.disconnect()
     }
+
+    @Test func aKeyThatChangesLaterIsSaidWhileItIsTriedAgain() async throws {
+        let (session, listener, observer) = try await session(TestMirrors())
+        listener.disconnected(failure: ConnectionFailure(kind: .refused, message: "not sharing", code: "notSharing"))
+        observer.connected(hostname: "studio")
+        observer.serving(servers: [])
+        try await until { session.servers.running != nil }
+        session.servers.outage.patience = 0
+        observer.interrupted()
+        try await until { session.servers.outage.isMissed }
+        #expect(session.unreachedNote == nil)
+        // A Mac that starts again does that for a while.
+        observer.unreached(problem: ServerFailure(trouble: .refused, said: "Connection refused"))
+        try await until { session.unreached?.cause == .refused }
+        #expect(session.unreachedNote == nil)
+        for (trouble, cause) in [(Trouble.hostKeyChanged, Obstacle.Cause.hostKeyChanged), (.needsAnswer, .needsAnswer), (.notInstalled, .notInstalled)] {
+            observer.unreached(problem: ServerFailure(trouble: trouble, said: "said"))
+            try await until { session.unreachedNote?.cause == cause }
+        }
+        #expect(session.servers.outage.isOn && session.phase == .connecting, "it goes on")
+        // On the way home the address may be nobody's, and then it is that Mac's again.
+        observer.unreached(problem: ServerFailure(trouble: .unreachable, said: "Operation timed out"))
+        try await until { session.unreachedNote == nil }
+        observer.connected(hostname: "studio")
+        try await until { session.phase == .connected }
+        #expect(session.unreached == nil)
+        session.disconnect()
+    }
 }

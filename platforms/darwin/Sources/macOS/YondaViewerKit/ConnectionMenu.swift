@@ -13,7 +13,7 @@ public struct ConnectionMenu: View {
 
     public var body: some View {
         if session.servers.outage.isMissed {
-            Text(verbatim: session.unreachedWords)
+            Text(verbatim: session.unreachedNote?.words ?? session.unreachedWords)
             disconnect
         } else {
             connection

@@ -79,7 +79,7 @@ pub trait ServerObserver: Send + Sync {
     fn noticing(&self, notices: Vec<Notice>);
     /// The connection was lost and is being made again. Nothing is mirrored meanwhile.
     fn interrupted(&self);
-    /// It was not reached yet and is tried again after a while.
+    /// An attempt to reach it failed, at first or after an interruption. It is tried again.
     fn unreached(&self, problem: ServerFailure);
     /// It is over. `problem` says why, unless this side stopped it.
     fn ended(&self, problem: Option<ServerFailure>);
@@ -97,17 +97,17 @@ pub struct ServerFailure {
 impl ServerFailure {
     fn of(failure: &yonda_unix::system_ssh::Failure, host: &str) -> Self {
         use yonda_unix::system_ssh::Failure;
-        let (trouble, said) = match failure {
-            Failure::ConnectFailed { trouble, said, .. } => (*trouble, said.clone()),
+        let trouble = failure.trouble();
+        let said = match failure {
             // There is no more to say.
             Failure::HostNotInstalled => {
                 return ServerFailure {
-                    trouble: Trouble::NotInstalled,
+                    trouble,
                     said: String::new(),
                 };
             }
-            Failure::AlreadyRunning => (Trouble::AlreadyConnected, String::new()),
-            _ => (Trouble::Other, String::new()),
+            Failure::ConnectFailed { said, .. } => said.clone(),
+            _ => String::new(),
         };
         ServerFailure {
             trouble,

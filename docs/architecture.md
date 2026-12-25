@@ -345,7 +345,9 @@ of `ssh`. For the app a host that does not answer is given up on after ten secon
 person's own ssh settings name a time (`ssh -G` says so); the command line waits as `ssh` does.
 A host that was reached before is tried again meanwhile, after 2, 5 and 10 seconds and then every
 30, as long as what stands in the way may pass by itself. An unknown name counts as that too: without
-a network no name is known. A key, a password or a missing helper is for a person to see to.
+a network no name is known. A key, a password or a missing helper is for a person to see to. After a
+connection was lost the host is tried again whatever stands in the way, since at another place its
+address may be that of another machine for a while. What a person has to see to is said meanwhile.
 No sentence for a person is made in Rust, except by the command line for its own: the app's, with what
 it offers to do, are in [Obstacle](../platforms/darwin/Sources/macOS/YondaViewerKit/Obstacle.swift).
 It never runs a command for the person nor switches the check of a key off.

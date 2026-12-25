@@ -57,6 +57,16 @@ pub enum Failure {
 }
 
 impl Failure {
+    /// What stood in the way of a connection.
+    pub fn trouble(&self) -> Trouble {
+        match self {
+            Failure::ConnectFailed { trouble, .. } => *trouble,
+            Failure::HostNotInstalled => Trouble::NotInstalled,
+            Failure::AlreadyRunning => Trouble::AlreadyConnected,
+            Failure::StateDirectory(_) | Failure::SshUnavailable(_) | Failure::Stopped => Trouble::Other,
+        }
+    }
+
     /// What to tell the person who asked for `host`.
     pub fn message(&self, host: &str) -> String {
         match self {
@@ -265,25 +275,22 @@ impl SystemSshMirror {
                 return Err(Failure::Stopped);
             }
             if !ever_connected {
-                let failure = first_failure(status, &last);
-                let Failure::ConnectFailed { trouble, said, .. } = &failure else {
-                    return Err(failure);
-                };
-                if !self.options.keeps_trying || !trouble.may_pass() {
+                let failure = failure(status, &last);
+                if !self.options.keeps_trying || !failure.trouble().may_pass() {
                     return Err(failure);
                 }
                 failures += 1;
                 let after = wait_after(failures);
-                on_event(MirrorEvent::Unreached {
-                    trouble: *trouble,
-                    said: said.clone(),
-                    after,
-                });
+                on_event(unreached(&failure, after));
                 self.pause(after);
                 continue;
             }
             if connected {
                 session.connection_lost().into_iter().for_each(&mut on_event);
+            } else {
+                // It is tried again whatever it is: at another place the address may be that of
+                // another machine, until this one is back. A person may have to see to it, though.
+                on_event(unreached(&failure(status, &last), delay));
             }
             on_event(MirrorEvent::Reconnecting { after: delay });
             self.pause(delay);
@@ -295,8 +302,20 @@ impl SystemSshMirror {
 /// How many of ssh's lines are kept to judge by. Telling of a changed key takes it a dozen.
 const MOST_LINES: usize = 40;
 
-/// Why there never was a connection, from how ssh ended and what it wrote before.
-fn first_failure(status: i32, last: &[String]) -> Failure {
+fn unreached(failure: &Failure, after: Duration) -> MirrorEvent {
+    let said = match failure {
+        Failure::ConnectFailed { said, .. } => said.clone(),
+        _ => String::new(),
+    };
+    MirrorEvent::Unreached {
+        trouble: failure.trouble(),
+        said,
+        after,
+    }
+}
+
+/// Why there was no connection, from how ssh ended and what it wrote before.
+fn failure(status: i32, last: &[String]) -> Failure {
     if status == 127 {
         return Failure::HostNotInstalled;
     }
@@ -489,20 +508,43 @@ mod tests {
         let way = lines(
             "a banner\nanother\nssh: connect to host way port 22: No route to host\nConnection closed by UNKNOWN port 65535",
         );
-        let failure = first_failure(255, &way);
-        let Failure::ConnectFailed { status, trouble, said } = &failure else {
-            panic!("{failure:?}");
+        let failed = failure(255, &way);
+        let Failure::ConnectFailed { status, trouble, said } = &failed else {
+            panic!("{failed:?}");
         };
         assert_eq!((*status, *trouble), (255, Trouble::WayBlocked));
         assert_eq!(said, &way[1..].join("\n"));
         // A command line says what it always did.
         assert_eq!(
-            failure.message("studio"),
+            failed.message("studio"),
             "could not connect to studio (ssh exited with status 255)"
         );
-        assert_eq!(first_failure(127, &[]), Failure::HostNotInstalled);
-        let silent = first_failure(1, &[]);
+        assert_eq!(failure(127, &[]), Failure::HostNotInstalled);
+        let silent = failure(1, &[]);
         assert!(matches!(silent, Failure::ConnectFailed { trouble: Trouble::Other, said, .. } if said.is_empty()));
+    }
+
+    #[test]
+    fn what_a_person_has_to_see_to_is_said_also_after_a_connection() {
+        let after = Duration::from_secs(4);
+        let said = "Host key for studio has changed.\nHost key verification failed.";
+        let changed = format!("WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!\nx\ny\n{said}");
+        let lines: Vec<_> = changed.lines().map(str::to_string).collect();
+        let MirrorEvent::Unreached {
+            trouble, said: told, ..
+        } = unreached(&failure(255, &lines), after)
+        else {
+            panic!("another event");
+        };
+        assert_eq!((trouble, told), (Trouble::HostKeyChanged, format!("y\n{said}")));
+        assert_eq!(
+            unreached(&failure(127, &[]), after),
+            MirrorEvent::Unreached {
+                trouble: Trouble::NotInstalled,
+                said: String::new(),
+                after
+            }
+        );
     }
 
     #[test]

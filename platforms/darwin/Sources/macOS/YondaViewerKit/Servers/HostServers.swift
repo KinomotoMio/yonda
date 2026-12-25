@@ -17,7 +17,7 @@ public final class HostServers {
     }
 
     private(set) var state = State.off
-    /// Why the host was not reached so far, while it is tried again.
+    /// Why the last attempt to reach the host failed, while it is tried again.
     private(set) var unreached: ServerFailure?
     private(set) var hostname: String?
     /// Nil until the host has said what is running, which may be nothing. While it cannot be

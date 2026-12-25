@@ -67,7 +67,8 @@ pub enum MirrorEvent {
     Reconnecting {
         after: Duration,
     },
-    /// The host was not reached yet, and is tried again. Not said of one that was connected.
+    /// An attempt to reach the host failed, and it is tried again: the first ones, or those after
+    /// a connection was lost.
     Unreached {
         trouble: Trouble,
         /// What the transport said last. May be empty.
