@@ -457,6 +457,8 @@ import YondaSupport
         let session = Session(arguments: Arguments(["--host", "studio"]))
         func said(_ title: String, _ kind: WindowKind = .window) -> [String?] {
             let window = WindowInfo(id: 4, title: title, app: "Notes", width: 64, height: 48, kind: kind)
+            // The name of a display is all there is to tell it from the other one.
+            #expect(session.shortTitle(of: window) == title)
             return [session.title(of: window), session.subtitle(of: window), window.appBeside]
         }
         #expect(said("Shopping") == ["Shopping", "Notes on studio", "Notes"])

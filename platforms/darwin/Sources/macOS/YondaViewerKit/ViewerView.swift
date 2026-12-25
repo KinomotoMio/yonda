@@ -120,7 +120,9 @@ struct ViewerView<Accessory: View>: View {
 
         ToolbarSpacer(.fixed, placement: .navigation)
 
-        ToolbarItem(placement: .navigation) { WindowTitle(title: title, subtitle: width < 700 ? "" : subtitle, most: width < 700 ? 150 : 420) }
+        ToolbarItem(placement: .navigation) {
+            if width < 700 { WindowTitle(title: window.shownWindowInfo.map(session.shortTitle(of:)) ?? title, most: 150) } else { WindowTitle(title: title, subtitle: subtitle) }
+        }
             .hidden(!isPicture && !isGone)
 
         ToolbarSpacer(.flexible)

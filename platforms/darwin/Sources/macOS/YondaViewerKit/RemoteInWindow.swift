@@ -97,7 +97,9 @@ struct RemoteInWindow: View {
     private var subtitle: String { window?.subject.map { session.subtitle(of: $0) } ?? "" }
 
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
-        ToolbarItem(placement: .navigation) { WindowTitle(title: title, subtitle: width < 700 ? "" : subtitle, most: width < 700 ? 150 : 420) }
+        ToolbarItem(placement: .navigation) {
+            if width < 700 { WindowTitle(title: window?.subject.map(session.shortTitle(of:)) ?? title, most: 150) } else { WindowTitle(title: title, subtitle: subtitle) }
+        }
 
         ToolbarSpacer(.flexible)
 
@@ -137,6 +139,8 @@ extension WindowInfo {
 extension Session {
     /// The whole screen is that Mac; which of its displays it is comes second.
     func title(of window: WindowInfo) -> String { window.kind == .display ? hostLabel : window.title }
+    /// Where there is no room for the subtitle. Two displays of one Mac would have the same name.
+    func shortTitle(of window: WindowInfo) -> String { window.title }
     func subtitle(of window: WindowInfo) -> String {
         if window.kind == .display { return window.title }
         return window.appBeside.map { String(localized: "\($0) on \(hostLabel)") } ?? hostLabel
