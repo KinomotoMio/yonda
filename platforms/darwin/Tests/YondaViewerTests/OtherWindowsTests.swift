@@ -234,6 +234,27 @@ import YondaSupport
         #expect(session.others.isEmpty && other.notice == nil && session.first.openWindow == 6 && session.problem == nil)
     }
 
+    @Test func aSecondCopyThatRunsOnDoesNotVanishLater() async throws {
+        let second = Self.window(7, "Editor")
+        let (_, listener) = try await connected(list + [second])
+        let (other, _, its) = try await turnedOut(second)
+        session.managing.lag = 0.05
+        session.managing.askToQuit(editor)
+        session.managing.confirm(try #require(session.managing.question))
+        listener.acted(window: 4, what: "quit", came: .done, message: nil)
+        await flush(listener)
+        try await until { session.managing.act(on: second) == nil }
+        #expect(other.closedThere == 7, "its picture may be about to end with it")
+        let left = [display, notes, mail, second]
+        listener.windows(windows: left)
+        await flush(listener)
+        its.closed(reason: "no display")
+        await flush(its)
+        listener.windows(windows: left)
+        await flush(listener)
+        #expect(session.others.count == 1 && other.standing == .failed("The window’s stream ended: no display"))
+    }
+
     @Test func whatIsAskedThereIsInViewOnlyInTheWindowThatIsUsed() async throws {
         let (_, listener) = try await connected()
         session.open(4)

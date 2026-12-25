@@ -216,6 +216,7 @@ public final class Session {
         self.windows = windows
         (listing, hasList) = (listing + 1, true)
         managing.listed(windows)
+        for window in all { window.isStillThere(among: windows) }
         for other in others { other.see(windows) }
         if let sought {
             self.sought = nil

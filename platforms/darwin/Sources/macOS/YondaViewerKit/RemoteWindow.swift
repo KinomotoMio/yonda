@@ -379,6 +379,12 @@ final class RemoteWindow {
         session.refresh()
     }
 
+    /// A second copy of an application runs on after the first has quit. What ends the picture of its
+    /// window later is nothing that was asked for.
+    func isStillThere(among windows: [WindowInfo]) {
+        if let now = windows.first(where: { $0.id == closedThere }), session.managing.act(on: now) == nil { closedThere = nil }
+    }
+
     private func clearPicture() {
         pictureSize = nil
         pictureEdge = nil
