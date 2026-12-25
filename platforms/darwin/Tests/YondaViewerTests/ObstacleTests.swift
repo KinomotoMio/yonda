@@ -29,7 +29,7 @@ import YondaSupport
     @Test func whatIsOfferedFitsTheCause() {
         for (cause, remedy): (Obstacle.Cause, Obstacle.Remedy) in [
             (.noSuchName, .rename), (.unreachable, .tryAgain), (.refused, .tryAgain), (.wayBlocked, .tryAgain), (.needsAnswer, .showHow),
-            (.hostKey, .showHow), (.hostKeyChanged, .showHow), (.notInstalled, .install), (.alreadyConnected, .tryAgain), (.notSharing, .tryAgain),
+            (.hostKey, .showHow), (.hostKeyChanged, .showHow), (.notInstalled, .showHow), (.alreadyConnected, .tryAgain), (.notSharing, .tryAgain),
             (.noControl, .none), (.noScreen, .none), (.other, .tryAgain),
         ] {
             #expect(obstacle(cause).remedy == remedy)
@@ -46,7 +46,7 @@ import YondaSupport
         // The other only tells whether it works, and asks for the password that is in the way.
         #expect(obstacle(.needsAnswer, name: "ann@10.0.0.9").command == "ssh-copy-id ann@10.0.0.9")
         #expect(obstacle(.needsAnswer, name: "a b; rm x").command == "ssh-copy-id 'a b; rm x'")
-        #expect(obstacle(.notInstalled).installCommand == "ssh studio 'curl -fsSL https://yonda.dev/install | bash -s -- --app'")
+        #expect(obstacle(.notInstalled).command == "ssh studio 'curl -fsSL https://yonda.dev/install | bash -s -- --app'")
     }
 
     /// A row in the narrowest window, in which nothing may be cut off.

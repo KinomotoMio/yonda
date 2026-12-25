@@ -14,7 +14,7 @@ struct Obstacle: Equatable {
     enum Remedy {
         /// The line to write the name in is open, with the name.
         case rename
-        case tryAgain, showHow, install
+        case tryAgain, showHow
         /// It can only be done on the other Mac.
         case none
     }
@@ -72,8 +72,7 @@ struct Obstacle: Equatable {
         switch cause {
         case .noSuchName: .rename
         case .unreachable, .refused, .wayBlocked, .alreadyConnected, .notSharing, .other: .tryAgain
-        case .needsAnswer, .hostKey, .hostKeyChanged: .showHow
-        case .notInstalled: .install
+        case .needsAnswer, .hostKey, .hostKeyChanged, .notInstalled: .showHow
         case .noControl, .noScreen: .none
         }
     }
@@ -87,6 +86,8 @@ struct Obstacle: Equatable {
             String(localized: "Connect once in Terminal and compare the key that is shown with the one of \(name). If it is the same, answer yes:")
         case .hostKeyChanged:
             String(localized: "The key of \(name) is not the one it had before. This command in Terminal says more:")
+        case .notInstalled:
+            String(localized: "Run this in Terminal on this Mac. It installs Yonda on \(name):")
         default: nil
         }
     }
@@ -96,11 +97,15 @@ struct Obstacle: Equatable {
     }
 
     /// The one for Terminal on this Mac.
-    var command: String { cause == .needsAnswer ? "ssh-copy-id \(Self.quoted(address))" : ssh }
-    private var ssh: String { "ssh \(Self.quoted(address))" }
-
-    /// Run on this Mac, it does over there what the README says to do there.
-    var installCommand: String { "\(ssh) 'curl -fsSL https://yonda.dev/install | bash -s -- --app'" }
+    var command: String {
+        let address = Self.quoted(address)
+        return switch cause {
+        case .needsAnswer: "ssh-copy-id \(address)"
+        // It does over there what the README says to do there.
+        case .notInstalled: "ssh \(address) 'curl -fsSL https://yonda.dev/install | bash -s -- --app'"
+        default: "ssh \(address)"
+        }
+    }
 
     /// One word to a shell, whatever is in it.
     static func quoted(_ word: String) -> String {
@@ -197,9 +202,6 @@ struct ObstacleRow: View {
         case .showHow:
             Button("Show How") { showsHow = true }
                 .popover(isPresented: $showsHow, arrowEdge: .top) { HowTo(obstacle: obstacle) }
-        case .install:
-            CopyButton(title: "Copy Install Command", text: obstacle.installCommand)
-                .help("Run it in Terminal on this Mac. It installs Yonda on \(obstacle.name).")
         case .rename, .none: EmptyView()
         }
     }
