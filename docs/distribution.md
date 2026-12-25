@@ -2,7 +2,7 @@
 
 ## Source release
 
-The [v0.2.0 release](https://yonda.dev/releases) includes a source archive
+The [v0.3.0 release](https://yonda.dev/releases) includes a source archive
 and four ad hoc signed packages for Apple silicon on macOS 26 or later.
 The source supports all four [build targets](../README.md#install).
 Use the attached source ZIP to verify the checksum in `SHA256SUMS`.
@@ -38,7 +38,7 @@ identity to keep personal signing credentials out of the archives.
 ```bash
 YONDA_SIGN_IDENTITY=- make release
 ./Scripts/prepare-installer.sh <landing page directory>
-./Scripts/test-installer.sh build/release/0.2.0-macos-arm64
+./Scripts/test-installer.sh build/release/0.3.0-macos-arm64
 ```
 
 Use the current version in the last command. The preparation script archives
