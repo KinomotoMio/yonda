@@ -282,7 +282,9 @@ fn the_bits_of_sound_are_taken_from_the_pictures_and_given_back() {
     while playing.elapsed() < Duration::from_millis(1500) {
         sink.sound(packet(number), 0.5);
         number += 1;
-        std::thread::sleep(Duration::from_millis(20));
+        // Until its time and not for a time: a busy machine sleeps longer, and would send less.
+        let due = playing + Duration::from_millis(20) * u32::from(number);
+        std::thread::sleep(due.saturating_duration_since(Instant::now()));
     }
     // About 50 packets a second of 240 bytes and 60 of headers.
     let without = encoded_at();
