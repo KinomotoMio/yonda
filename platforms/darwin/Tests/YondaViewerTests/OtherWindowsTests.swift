@@ -711,7 +711,9 @@ import YondaSupport
         let (one, _) = try await connected()
         let before = one.recorded.lists
         let keeping = (0..<3).map { _ in Task { await session.keepListed() } }
-        try await Task.sleep(for: .seconds(5.5))
+        // On a busy Mac that may be late. Three that ask would do so at about the same time.
+        for _ in 0..<1500 where one.recorded.lists == before { try await Task.sleep(for: .milliseconds(10)) }
+        try await Task.sleep(for: .milliseconds(500))
         #expect(one.recorded.lists == before + 1)
         // The one that did it is closed.
         keeping[0].cancel()

@@ -143,7 +143,7 @@ import YondaSupport
         observer.serving(servers: [shop])
         try await until { session.servers.running == [shop] }
         session.show(server: 5173)
-        weak var page = shown.pages.page(of: PageKey(shop, on: "studio"))
+        weak let page = shown.pages.page(of: PageKey(shop, on: "studio"))
         observer.serving(servers: [])
         try await until { session.servers.running == [] }
         #expect(page != nil, "it is looked at, and may come back")

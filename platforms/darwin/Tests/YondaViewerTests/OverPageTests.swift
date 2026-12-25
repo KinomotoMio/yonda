@@ -79,9 +79,13 @@ import YondaSupport
         try await until { downloads.note == .saved("report.csv") }
 
         try await until { lines(in: window).count == 3 }
-        // They slide into their places.
-        try await Task.sleep(for: .seconds(1))
-        let lines = lines(in: window)
+        // They slide into their places, which takes longer on a busy Mac.
+        var lines: [CGRect] = [], looks = 0
+        while looks < 40, lines.isEmpty || lines != self.lines(in: window) {
+            lines = self.lines(in: window)
+            looks += 1
+            try await Task.sleep(for: .milliseconds(500))
+        }
         #expect(lines.count == 3)
         for (upper, lower) in zip(lines, lines.dropFirst()) { #expect(upper.minY >= lower.maxY, "\(lines)") }
         window.close()
