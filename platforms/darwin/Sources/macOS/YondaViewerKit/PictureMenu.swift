@@ -21,8 +21,8 @@ struct PicturePickers: View {
     }
 }
 
-/// The same within reach while the picture is looked at: what a choice does is seen at once.
-/// Below it is what can be done with the window that is shown.
+/// What can be done with the window that is shown, and below that how its picture is sent: what a
+/// choice does is seen at once.
 struct PictureMenu: View {
     let session: Session
     let window: RemoteWindow
@@ -37,11 +37,11 @@ struct PictureMenu: View {
 
     var body: some View {
         Menu("More Actions", systemImage: "ellipsis") {
-            PicturePickers().pickerStyle(.inline)
             if let entries, !entries.entries.isEmpty {
-                Divider()
                 entries
+                Divider()
             }
+            PicturePickers()
         }
         .menuIndicator(.hidden)
         .help("How the picture is sent, and what can be done with the window")

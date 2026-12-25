@@ -93,18 +93,30 @@ struct ViewerCommands: Commands {
     let session: Session
     let shown: Shown
     @AppStorage("showStreamStats") private var showStats = false
+    @Environment(\.openWindow) private var openWindow
 
     /// What the window that is used shows of the other Mac.
     private var window: RemoteWindow? { shown.remote(in: shown.inUse) }
 
     var body: some Commands {
         CommandMenu("Connection") {
+            Button("Open in New Window", action: turnOut).disabled(shown.movable == nil)
             Button("Stop Viewing Window") { if let window { session.stopViewing(window) } }
                 .disabled(window.map { $0.subject == nil && $0.openWindow == nil && !$0.isLost } ?? true)
             Toggle("Keep Stream Statistics in the Toolbar", isOn: $showStats)
             Divider()
             Button("Disconnect", action: { session.disconnect() })
                 .disabled(session.phase == .idle)
+        }
+    }
+
+    private func turnOut() {
+        switch shown.movable {
+        case .page(let page):
+            shown.turnOut(page)
+            openWindow(id: PageWindow.id, value: page)
+        case .window(let window): if let place = session.turnOut(window) { openWindow(id: RemoteWindows.id, value: place) }
+        case nil: break
         }
     }
 }

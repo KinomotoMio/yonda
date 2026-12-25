@@ -663,6 +663,27 @@ import YondaSupport
         #expect(other.bringing == nil && one.recorded.input == [.text(text: "a")])
     }
 
+    /// What the menu bar offers to open in a new window.
+    @Test func whatIsInTheMainWindowCanMoveOut() async throws {
+        let (_, listener) = try await connected()
+        #expect(shown.movable == nil)
+        session.open(4)
+        #expect(shown.movable == nil, "it is not there yet")
+        await show(4, listener)
+        #expect(shown.movable == .window(editor))
+        let (other, _, _) = try await turnedOut(notes)
+        shown.use(other.place)
+        #expect(shown.movable == nil, "it has one")
+        shown.use(.main)
+        #expect(shown.movable == .window(editor))
+        session.managing.close(editor)
+        #expect(shown.movable == nil)
+
+        // A page is only there while something serves it.
+        shown.show(here: 5173)
+        #expect(shown.front != nil && shown.movable == nil)
+    }
+
     // MARK: Being led to one
 
     @Test func anAgentsWindowComesForwardWhereItIsOpen() async throws {

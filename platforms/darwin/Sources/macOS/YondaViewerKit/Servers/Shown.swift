@@ -121,6 +121,19 @@ package final class Shown {
         apart.contains(key) || modifiers.contains(.command)
     }
 
+    enum Movable: Equatable {
+        case page(PageKey)
+        case window(WindowInfo)
+    }
+
+    /// What the person has before them in the main window and could have in one of its own.
+    var movable: Movable? {
+        guard inUse == .main else { return nil }
+        if let front { return server(of: front).map { !managing(front).isStopping($0) } ?? false ? .page(front) : nil }
+        guard !session.first.isLost, let window = session.first.openWindowInfo, session.managing.act(on: window) == nil else { return nil }
+        return .window(window)
+    }
+
     /// Its window was closed. The page is kept, as after leaving it.
     func closed(_ key: PageKey) {
         guard apart.contains(key) else { return }

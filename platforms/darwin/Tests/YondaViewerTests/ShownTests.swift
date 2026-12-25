@@ -228,7 +228,7 @@ import YondaSupport
         try await until { page.view.window === first && page.arrivals == 1 }
         _ = try await page.view.web.evaluateJavaScript("window.words = 'half a form'; 0")
 
-        #expect(!shown.opensApart(key, with: []) && shown.opensApart(key, with: .command))
+        #expect(!shown.opensApart(key, with: []) && shown.opensApart(key, with: .command) && shown.movable == .page(key))
         shown.turnOut(key)
         #expect(shown.front == nil, "the main window goes home first")
         #expect(shown.opensApart(key, with: []), "a click brings its window forward")
