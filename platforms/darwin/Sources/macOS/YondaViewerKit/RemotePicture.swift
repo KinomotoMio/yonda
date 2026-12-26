@@ -73,7 +73,7 @@ struct RemotePicture: View {
         return CGSize(width: picture.width * scale, height: picture.height * scale)
     }
 
-    private struct Shaped: ViewModifier {
+    struct Shaped: ViewModifier {
         let size: CGSize
 
         func body(content: Content) -> some View {

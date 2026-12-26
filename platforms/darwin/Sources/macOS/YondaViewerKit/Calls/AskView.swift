@@ -9,7 +9,6 @@ struct AskView: View {
     let place: CallPlace
     let calls: Calls
     @State private var words = ""
-    @State private var frozen: FrozenWindow?
     @State private var problem: String?
     @State private var isSending = false
     /// The call as it was last known. The other Mac may be out of reach by now.
@@ -49,7 +48,6 @@ struct AskView: View {
         .overlay(alignment: .top) { heading }
         .frostedWindow()
         .navigationTitle(asked?.project ?? "Yonda")
-        .windowReply($frozen, calls: calls, words: words, sent: sent)
         .animation(.smooth(duration: 0.25), value: asked?.state)
         .animation(.smooth(duration: 0.25), value: said.isEmpty)
         .animation(.smooth(duration: 0.25), value: problem)
@@ -122,7 +120,7 @@ struct AskView: View {
                     if let window = asked.call.window {
                         HStack(spacing: 10) {
                             choice(Text("Open \(window)"), icon: Applications.icon(of: window, for: asked), id: "window") { open(asked) }
-                            WindowReplyButton(calls: calls, asked: asked, frame: $frozen)
+                            WindowReplyButton(calls: calls, asked: asked, words: words, sent: sent)
                                 .id(asked.id)
                         }
                     }

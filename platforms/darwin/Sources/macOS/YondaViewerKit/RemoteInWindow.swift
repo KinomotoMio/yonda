@@ -41,7 +41,6 @@ struct RemoteInWindow: View {
     var close: (() -> Void)?
     /// What was in a window goes on hearing of changes after it was closed.
     @State private var isOpen = false
-    @State private var frozen: FrozenWindow?
     @State private var width: CGFloat = 900
     @AppStorage("showTextBar") private var showTextBar = false
     @Environment(\.dismiss) private var dismiss
@@ -61,7 +60,6 @@ struct RemoteInWindow: View {
         .toolbar(removing: .title)
         .nothingBehindToolbar()
         .toolbar { toolbar }
-        .windowReply($frozen, calls: calls)
         .background { WindowAppearance(isDark: hasPicture ? window?.pictureEdge?.isDark : nil) }
         .noLineBelowToolbar(isNeeded: !hasPicture)
         .background { WindowFinder { window?.nsWindow = $0 } }
@@ -112,7 +110,7 @@ struct RemoteInWindow: View {
             .sharedBackgroundVisibility(.hidden)
             .hidden(window?.standing != .returning)
 
-        if let window { PictureTools(session: session, window: window, calls: calls, frozen: $frozen) }
+        if let window { PictureTools(session: session, window: window, calls: calls) }
     }
 
     /// The window that a new one is put beside, as the system counts from the top left.
@@ -157,7 +155,6 @@ struct PictureTools: ToolbarContent {
     let session: Session
     let window: RemoteWindow
     var calls: Calls?
-    @Binding var frozen: FrozenWindow?
     /// Moves it into a window of its own. Nil where it is in one.
     var turnOut: ((WindowInfo) -> Void)?
     @AppStorage("showTextBar") private var showTextBar = false
@@ -174,7 +171,7 @@ struct PictureTools: ToolbarContent {
 
         ToolbarItemGroup {
             if window.openWindow != nil {
-                if let calls { WindowReplyButton(calls: calls, window: window, frame: $frozen) }
+                if let calls { WindowReplyButton(calls: calls, window: window) }
                 PictureMenu(session: session, window: window, turnOut: turnOut)
                 if window.sound != .unknown { SoundButton(session: session, window: window) }
                 Toggle("Text Bar", systemImage: "keyboard", isOn: $showTextBar)

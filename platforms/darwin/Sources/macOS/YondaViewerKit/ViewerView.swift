@@ -14,7 +14,6 @@ struct ViewerView<Accessory: View>: View {
     private let accessory: Accessory
     @AppStorage("showTextBar") private var showTextBar = false
     @State private var width: CGFloat = 1180
-    @State private var frozen: FrozenWindow?
     @Environment(\.openWindow) private var openWindow
 
     /// `accessory` sits in the toolbar while nothing is shown.
@@ -51,7 +50,6 @@ struct ViewerView<Accessory: View>: View {
             .toolbar(removing: .title)
             .nothingBehindToolbar()
             .toolbar { toolbar }
-            .windowReply($frozen, calls: calls)
             .noLineBelowToolbar(isNeeded: isGone)
             // A page has the top of the window to itself, with its own bar on it.
             .background { WindowAppearance(isDark: isPicture ? window.pictureEdge?.isDark : nil) }
@@ -133,7 +131,7 @@ struct ViewerView<Accessory: View>: View {
             .sharedBackgroundVisibility(.hidden)
             .hidden(!isPicture || !window.isLost)
 
-        PictureTools(session: session, window: window, calls: calls, frozen: $frozen, turnOut: turnOut(_:))
+        PictureTools(session: session, window: window, calls: calls, turnOut: turnOut(_:))
 
         ToolbarSpacer(.fixed)
 

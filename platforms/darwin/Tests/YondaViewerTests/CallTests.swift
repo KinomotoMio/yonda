@@ -276,6 +276,27 @@ struct CallTests {
         #expect(throws: (any Error).self) { try state.read("picture.png", of: 1) }
     }
 
+    @Test func aPreviewIsReusedOnlyForItsOriginalQuestionAndClosingItDoesNotAnswer() async throws {
+        let calls = calls
+        try state.ask(1, #","window":"Player""#)
+        try state.ask(2, #","window":"Player""#)
+        await calls.look()
+        let first = try #require(calls.current(at: CallPlace(number: 1)))
+        let other = try #require(calls.current(at: CallPlace(number: 2)))
+        let frame = try FrozenWindow(asked: first, title: "Take", image: windowTestImage(), destination: nil)
+        calls.previews[frame.id] = WindowPreview(frame: frame, words: "keep", sent: nil)
+        #expect(calls.preview(for: first) == frame.id)
+        #expect(calls.preview(for: other) == nil)
+        try state.write(#"{"reason":"replaced","by":2}"#, as: "closed.json", of: 1)
+        await calls.look()
+        #expect(calls.preview(for: first) == nil)
+        #expect(calls.preview(for: other) == nil)
+        calls.previews[frame.id] = nil
+        #expect(calls.previews.isEmpty)
+        #expect(throws: (any Error).self) { try state.read("picture.png", of: 1) }
+        #expect(throws: (any Error).self) { try state.read("answer.json", of: 2) }
+    }
+
     @Test func aPictureDoesNotFollowAReplacementAndCanOnlyAnswerAWindowQuestion() async throws {
         let calls = calls
         try state.ask(1, #","window":"Player","wants":"hands""#)

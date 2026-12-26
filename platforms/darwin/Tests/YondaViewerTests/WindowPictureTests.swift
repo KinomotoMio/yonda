@@ -39,12 +39,19 @@ struct WindowPictureTests {
         #expect(frame.mark(from: .zero, to: .zero, in: .zero) == nil)
     }
 
-    @Test @MainActor func theSheetFitsTheWholeImageAndTakesTheFirstClick() throws {
+    @Test func theBarAndTheReplyFollowOppositeEdgesOfTheSamePicture() throws {
+        let image = try windowTestImage()
+        #expect(PictureEdge(still: image, atBottom: false)?.isDark == true)
+        #expect(PictureEdge(still: image, atBottom: true)?.isDark == false)
+    }
+
+    @Test @MainActor func thePreviewFitsTheWholeImageAndTakesTheFirstClick() throws {
         let still = try frozen()
         let desk = CallDesk.open(directory: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString).path)
         let host = NSHostingView(rootView: WindowReplyView(calls: Calls(desk: desk), frame: still, words: ""))
         let window = NSWindow(contentRect: CGRect(origin: .zero, size: host.fittingSize), styleMask: .titled, backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
+        defer { window.close() }
         window.contentView = host
         host.layoutSubtreeIfNeeded()
         func marker(in view: NSView) -> WindowMarker.Marker? {
@@ -66,6 +73,52 @@ struct WindowPictureTests {
         view.mouseDragged(with: try event(.leftMouseDragged, 20, 14))
         view.mouseUp(with: try event(.leftMouseUp, 20, 14))
         #expect(view.content?.mark == PictureMark(x: 20, y: 14, width: 120, height: 66))
+    }
+
+    @Test @MainActor func theGlassBarWithdrawsAndTheReplyDoesNotCoverTheLastRow() async throws {
+        let small = try frozen()
+        let context = try #require(CGContext(
+            data: nil, width: 1200, height: 600, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.draw(small.image, in: CGRect(x: 0, y: 0, width: 1200, height: 600))
+        let still = FrozenWindow(asked: small.asked, title: small.title, image: try #require(context.makeImage()), destination: nil)
+        let desk = CallDesk.open(directory: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString).path)
+        let host = NSHostingView(rootView: WindowReplyView(calls: Calls(desk: desk), frame: still, words: ""))
+        let window = NSWindow(
+            contentRect: CGRect(x: 0, y: 0, width: 620, height: 590),
+            styleMask: [.titled, .closable, .resizable, .miniaturizable, .fullSizeContentView], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.titlebarAppearsTransparent = true
+        window.titleVisibility = .hidden
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        func views(in view: NSView) -> [NSView] { [view] + view.subviews.flatMap(views(in:)) }
+        let marker = try #require(views(in: host).compactMap { $0 as? WindowMarker.Marker }.first)
+        let native = try #require(window.standardWindowButton(.closeButton))
+        for _ in 0..<80 {
+            if native.isHidden && abs(marker.convert(marker.bounds, to: nil).maxY - window.frame.height) < 1 { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(native.isHidden)
+        #expect(views(in: host).compactMap { $0 as? NSButton }.count == 3)
+        let picture = marker.convert(marker.bounds, to: nil)
+        #expect(abs(picture.width - window.frame.width) < 1)
+        #expect(abs(picture.maxY - window.frame.height) < 1)
+        #expect(picture.minY > AnswerParts.height)
+        func hit(_ x: CGFloat, _ y: CGFloat) -> NSView? {
+            window.contentView?.superview?.hitTest(CGPoint(x: x, y: y))
+        }
+        #expect(hit(picture.midX, picture.minY + 1) === marker)
+        let down = try #require(NSEvent.mouseEvent(
+            with: .leftMouseDown, location: CGPoint(x: picture.midX, y: picture.minY + 0.1), modifierFlags: [], timestamp: 0,
+            windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+        marker.mouseDown(with: down)
+        #expect(marker.content?.mark?.y == 599)
+        for _ in 0..<80 where window.isMovable { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(!window.isMovable)
+        for _ in 0..<40 where hit(30, picture.maxY - 22) !== marker { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(hit(30, picture.maxY - 22) === marker)
     }
 
     @Test func thePngContainsTheMarkWithoutCoveringTheTargetOrFlippingThePicture() throws {

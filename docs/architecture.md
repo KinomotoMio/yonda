@@ -740,7 +740,11 @@ The full app supplies [local windows](../platforms/darwin/Sources/macOS/YondaHos
 to the viewer. ScreenCaptureKit captures only the chosen window, after checking its owner again.
 For a remote window, the viewer takes its last decoded frame at stream resolution. It waits for
 the new window's first frame after a switch and excludes whole displays. The [preview](../platforms/darwin/Sources/macOS/YondaViewerKit/Calls/WindowReplyView.swift)
-receives the gesture. It keeps a single still in memory until the person sends or cancels.
+receives the gesture in its own window. It borrows the viewer's picture sizing and the page's
+glass bar and reply controls. The top bar withdraws and the bottom edge of the picture
+continues behind the reply, leaving the last row in reach. Asking to point again brings
+back the same preview for that call. Only a random ID goes to the window system. The
+viewer keeps the still in memory until the person sends or closes the window.
 
 The [reply](../platforms/darwin/Sources/macOS/YondaViewerKit/Calls/WindowPicture.swift) belongs to
 the original call number and machine. A replacement question cannot inherit it. The same mark

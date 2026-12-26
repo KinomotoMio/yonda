@@ -170,6 +170,9 @@ public final class Calls {
     @ObservationIgnored private(set) weak var session: Session?
     /// Only the full app composes local capture with the viewer.
     @ObservationIgnored package var localWindows: (@MainActor (String) async throws -> [WindowSource])?
+    /// A preview outlives its source toolbar if the stream goes away. Only an opaque
+    /// identifier is given to the window system, never the captured pixels.
+    var previews: [UUID: WindowPreview] = [:]
     @ObservationIgnored private var here: [Asked] = []
     @ObservationIgnored private var elsewhere: [Asked] = []
     @ObservationIgnored private var notices: (any CallNotices)?

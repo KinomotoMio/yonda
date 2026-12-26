@@ -13,6 +13,8 @@ struct ShapedWindow: NSViewRepresentable {
         var size: CGSize
         /// The height of what is under the picture.
         var below: CGFloat
+        /// A bar that floats over the picture needs no space above it.
+        var underTitleBar = false
     }
 
     let shape: Shape?
@@ -108,7 +110,8 @@ final class ShapingView: NSView {
     }
 
     private var toolbar: CGFloat {
-        window.map { $0.frame.height - $0.contentLayoutRect.height } ?? 0
+        if shape?.underTitleBar == true { return 0 }
+        return window.map { $0.frame.height - $0.contentLayoutRect.height } ?? 0
     }
 
     private func room(of frame: NSRect, under shape: ShapedWindow.Shape) -> CGSize {

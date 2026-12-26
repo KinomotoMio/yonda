@@ -8,6 +8,7 @@ import YondaSupport
 /// changes in the window that is already open. A call without a page has a small window.
 public struct CallWindow: Scene {
     private static let (page, ask) = ("call", "ask")
+    static let preview = "window-reply"
     private let calls: Calls
 
     public init(calls: Calls) {
@@ -32,6 +33,18 @@ public struct CallWindow: Scene {
         .windowResizability(.contentSize)
         .windowBackgroundDragBehavior(.enabled)
         .defaultPosition(UnitPoint(x: 0.5, y: 0.3))
+        .defaultLaunchBehavior(.suppressed)
+        .restorationBehavior(.disabled)
+        .commandsRemoved()
+
+        WindowGroup("Window picture", id: Self.preview, for: UUID.self) { $id in
+            if let id, let preview = calls.previews[id] {
+                WindowReplyView(calls: calls, frame: preview.frame, words: preview.words, sent: preview.sent)
+                    .onDisappear { calls.previews[id] = nil }
+            }
+        }
+        .windowStyle(.hiddenTitleBar)
+        .defaultSize(width: 1100, height: 780)
         .defaultLaunchBehavior(.suppressed)
         .restorationBehavior(.disabled)
         .commandsRemoved()

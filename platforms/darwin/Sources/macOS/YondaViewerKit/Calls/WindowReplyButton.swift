@@ -7,7 +7,9 @@ struct WindowReplyButton: View {
     let calls: Calls
     var window: RemoteWindow?
     var asked: Asked?
-    @Binding var frame: FrozenWindow?
+    var words: String?
+    var sent: (() async -> Void)?
+    @Environment(\.openWindow) private var openWindow
     @State private var working = false
     @State private var sources: [WindowSource] = []
     @State private var problem: String?
@@ -69,6 +71,7 @@ struct WindowReplyButton: View {
     }
 
     private func choose(_ question: Asked) {
+        if resume(question) { return }
         working = true
         Task.immediate {
             defer { working = false }
@@ -88,6 +91,7 @@ struct WindowReplyButton: View {
     }
 
     private func freeze(_ question: Asked, in window: RemoteWindow) {
+        if resume(question) { return }
         guard let source = calls.source(for: question, in: window) else {
             problem = String(localized: "That window is no longer available.")
             return
@@ -104,14 +108,24 @@ struct WindowReplyButton: View {
         }
     }
 
+    /// A second click brings back the person's work, even when it came from another
+    /// entry point. Closing that window lets them take a fresh picture.
+    private func resume(_ question: Asked) -> Bool {
+        guard let id = calls.preview(for: question) else { return false }
+        openWindow(id: CallWindow.preview, value: id)
+        return true
+    }
+
     private func capture(_ source: WindowSource, for question: Asked) async throws {
         let destination = question.host == nil ? nil : calls.session?.host
         let image = try await source.take()
         let still = FrozenWindow(asked: question, title: source.title, image: image, destination: destination)
-        if calls.canAnswer(still) {
-            frame = still
-        } else {
+        guard calls.canAnswer(still) else {
             problem = String(localized: "This question is no longer available. The picture was not sent.")
+            return
         }
+        if resume(question) { return }
+        calls.previews[still.id] = WindowPreview(frame: still, words: words ?? calls.drafts[question.place] ?? "", sent: sent)
+        openWindow(id: CallWindow.preview, value: still.id)
     }
 }

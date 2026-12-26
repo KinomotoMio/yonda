@@ -1,8 +1,8 @@
 import AppKit
 import SwiftUI
 
-/// The uppermost row of the other Mac's screen or window, drawn on upwards behind the toolbar,
-/// which nothing of the picture is to be under.
+/// A row of the picture, extended behind the toolbar above a stream or the reply
+/// below a still. Nothing in the picture has to lie under these controls.
 ///
 /// A row and not a reflection: a picture that begins with a narrow band would have the band
 /// again above it, and the toolbar across both.
@@ -12,6 +12,14 @@ struct PictureEdge {
     let isDark: Bool
     /// The colours it ends in, on the left and on the right.
     let ends: [CGColor]
+
+    /// Only read a few rows. A captured window may have transparent corners.
+    init?(still: CGImage, atBottom: Bool) {
+        let height = min(still.height, 6)
+        let area = CGRect(x: 0, y: atBottom ? still.height - height : 0, width: still.width, height: height)
+        guard let strip = still.cropping(to: area) else { return nil }
+        self.init(of: strip, reach: max(1, still.width / 800), corners: min(56, still.width / 12))
+    }
 
     /// `picture` is the uppermost few rows. Every column takes its middle colour, and then the
     /// middle one of the columns within `reach` of it: that leaves out hairlines both ways and
