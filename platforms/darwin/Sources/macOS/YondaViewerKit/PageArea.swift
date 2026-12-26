@@ -82,7 +82,10 @@ struct PageArea<Back: View, Actions: View>: View {
         }
         .ignoresSafeArea()
         .modifier(
-            PageBar(title: title, subtitle: subtitle, page: page, stays: isAbsent) {
+            PageBar(
+                title: title, subtitle: subtitle, isDarkAbove: page.isDarkAbove, arrivals: page.arrivals,
+                uses: page.uses, look: { Task { await page.look() } }, stays: isAbsent
+            ) {
                 back
             } actions: {
                 BarGroup { PageButtons(page: page, address: address, isReached: away?.words == nil) }

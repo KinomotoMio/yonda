@@ -1,8 +1,8 @@
 import AppKit
 import SwiftUI
 
-/// The top of a window that is all page: the window's own buttons, what the page is, and what
-/// can be done with it, on glass over the page.
+/// The top of a window that is all page or picture: the window's own buttons, its
+/// title and actions, on glass over the content.
 ///
 /// The page begins at the window's upper edge, and what it has there must be in reach. So the
 /// glass is seen when the page appears, and withdraws. It comes back while the pointer rests at
@@ -14,7 +14,10 @@ import SwiftUI
 struct PageBar<Back: View, Actions: View>: ViewModifier {
     let title: String
     let subtitle: String
-    let page: LivePage
+    let isDarkAbove: Bool?
+    var arrivals = 0
+    var uses = 0
+    var look: () -> Void = {}
     /// There is no page to see that it could be in the way of.
     let stays: Bool
     @ViewBuilder let back: Back
@@ -35,7 +38,7 @@ struct PageBar<Back: View, Actions: View>: ViewModifier {
 
     /// Glass has to go with what is under it, whatever the system is.
     private var scheme: ColorScheme {
-        guard !stays, let isDark = page.isDarkAbove else { return systemScheme }
+        guard !stays, let isDark = isDarkAbove else { return systemScheme }
         return isDark ? .dark : .light
     }
 
@@ -63,11 +66,11 @@ struct PageBar<Back: View, Actions: View>: ViewModifier {
             }
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
             .onAppear {
-                presence.comes = { Task { await page.look() } }
+                presence.comes = look
                 presence.appear()
             }
-            .onChange(of: page.arrivals) { presence.appear() }
-            .onChange(of: page.uses) { presence.withdraw() }
+            .onChange(of: arrivals) { presence.appear() }
+            .onChange(of: uses) { presence.withdraw() }
     }
 
     private var bar: some View {
