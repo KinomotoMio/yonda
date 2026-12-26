@@ -162,18 +162,7 @@ struct ReplyView: View {
     // MARK: The question
 
     private var question: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            if let caller = asked.caller {
-                Text(caller)
-                    .font(.callout)
-                    .foregroundStyle(.primary.opacity(0.75))
-                    .lineLimit(1)
-                    .padding(.bottom, -3)
-            }
-            Text(call.question)
-                .font(.title3.weight(.semibold))
-                .textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
+        QuestionBubble(asked: asked, glass: glass) {
             if let about = call.about { background(about) }
             if asked.state == .waiting { trouble }
             if let problem {
@@ -182,10 +171,6 @@ struct ReplyView: View {
                     .foregroundStyle(.secondary)
             }
         }
-        .padding(.horizontal, 18)
-        .padding(.vertical, 12)
-        .glassEffect(.regular, in: .rect(cornerRadius: 22))
-        .glassEffectID("question", in: glass)
     }
 
     /// Two lines of it, not to hide the page. The rest is a click away.
@@ -399,25 +384,9 @@ struct ReplyView: View {
             .disabled(standing != .same)
             .help("Point at a part of the page (⇧⌘P)")
 
-            HStack(spacing: 8) {
+            AnswerField(words: $words, writing: $writing, prompt: prompt, hasPoint: page.pointed != nil, glass: glass, submit: submit) {
                 pointed
-                TextField("Answer", text: $words, prompt: Text(prompt).foregroundStyle(.primary.opacity(0.6)), axis: .vertical)
-                    .textFieldStyle(.plain)
-                    .labelsHidden()
-                    .accessibilityLabel("Answer")
-                    .font(.title3)
-                    .lineLimit(1...4)
-                    .focused($writing)
-                    .onSubmit(submit)
             }
-            .padding(.leading, page.pointed == nil ? 18 : 6)
-            .padding(.trailing, 18)
-            .padding(.vertical, 6)
-            .frame(minHeight: Self.height)
-            .contentShape(.rect)
-            .onTapGesture { writing = true }
-            .glassEffect(.regular, in: .rect(cornerRadius: Self.height / 2))
-            .glassEffectID("line", in: glass)
 
             // Return never approves: only a button does.
             if walk.isAtEnd {
@@ -465,26 +434,9 @@ struct ReplyView: View {
     /// What is pointed at becomes a word in the sentence.
     @ViewBuilder private var pointed: some View {
         if let pointed = page.pointed {
-            Button(action: page.forget) {
-                HStack(spacing: 5) {
-                    Text(pointed.text ?? pointed.element)
-                        .lineLimit(1)
-                        .frame(maxWidth: 200)
-                        .fixedSize()
-                    Image(systemName: "xmark")
-                        .font(.system(size: 9, weight: .bold))
-                        .opacity(0.7)
-                }
-                .font(.title3.weight(.medium))
-                .foregroundStyle(.white)
-                .padding(.horizontal, 12)
-                .frame(height: 32)
-                .background(Color.callFill, in: .capsule)
-            }
-            .buttonStyle(.plain)
-            .transition(.scale(0.6, anchor: .leading).combined(with: .opacity))
-            .help("Stop pointing at this")
-            .accessibilityLabel("Stop pointing at \(pointed.text ?? pointed.element)")
+            AnswerPoint(title: Text(pointed.text ?? pointed.element), forget: page.forget)
+                .help("Stop pointing at this")
+                .accessibilityLabel("Stop pointing at \(pointed.text ?? pointed.element)")
         }
     }
 

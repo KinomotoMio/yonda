@@ -6,6 +6,95 @@ enum AnswerParts {
     static let height: CGFloat = 44
 }
 
+/// Who called and what they asked. Details such as a page's context or a sending
+/// error belong to the same piece of glass.
+struct QuestionBubble<Details: View>: View {
+    let asked: Asked
+    let glass: Namespace.ID
+    @ViewBuilder let details: Details
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if let caller = asked.caller {
+                Text(caller)
+                    .font(.callout)
+                    .foregroundStyle(.primary.opacity(0.75))
+                    .lineLimit(1)
+                    .padding(.bottom, -3)
+            }
+            Text(asked.call.question)
+                .font(.title3.weight(.semibold))
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+            details
+        }
+        .padding(.horizontal, 18)
+        .padding(.vertical, 12)
+        .glassEffect(.regular, in: .rect(cornerRadius: 22))
+        .glassEffectID("question", in: glass)
+    }
+}
+
+/// A place in the page or picture sits beside what the person says about it.
+struct AnswerField<Point: View>: View {
+    @Binding var words: String
+    @FocusState.Binding var writing: Bool
+    let prompt: LocalizedStringKey
+    let hasPoint: Bool
+    let glass: Namespace.ID
+    var submit: () -> Void = {}
+    @ViewBuilder let point: Point
+
+    var body: some View {
+        HStack(spacing: 8) {
+            point
+            TextField("Answer", text: $words, prompt: Text(prompt).foregroundStyle(.primary.opacity(0.6)), axis: .vertical)
+                .textFieldStyle(.plain)
+                .labelsHidden()
+                .accessibilityLabel("Answer")
+                .font(.title3)
+                .lineLimit(1...4)
+                .focused($writing)
+                .onSubmit(submit)
+        }
+        .padding(.leading, hasPoint ? 6 : 18)
+        .padding(.trailing, 18)
+        .padding(.vertical, 6)
+        .frame(minHeight: AnswerParts.height)
+        .contentShape(.rect)
+        .onTapGesture { writing = true }
+        .glassEffect(.regular, in: .rect(cornerRadius: AnswerParts.height / 2))
+        .glassEffectID("line", in: glass)
+    }
+}
+
+/// One click takes the reference out of the answer, keeping the words.
+struct AnswerPoint: View {
+    let title: Text
+    let forget: () -> Void
+
+    var body: some View {
+        Button(action: forget) {
+            HStack(spacing: 5) {
+                title
+                    .lineLimit(1)
+                    .frame(maxWidth: 200)
+                    .fixedSize()
+                Image(systemName: "xmark")
+                    .font(.system(size: 9, weight: .bold))
+                    .opacity(0.7)
+            }
+            .font(.title3.weight(.medium))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 12)
+            .frame(height: 32)
+            .background(Color.callFill, in: .capsule)
+        }
+        .buttonStyle(.plain)
+        .transition(.scale(0.6, anchor: .leading).combined(with: .opacity))
+    }
+}
+
 /// As high as what is in it, and no higher than `most`: then it scrolls.
 struct Fitting<Content: View>: View {
     let most: CGFloat
