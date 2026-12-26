@@ -13,6 +13,7 @@
 //! as a value ([`HostSettings`], a home directory, a host name). The platform crates under
 //! `crates/adapters` implement and supply them; see `docs/architecture.md`.
 
+pub mod attention;
 pub mod away;
 pub mod calls;
 pub mod connection;

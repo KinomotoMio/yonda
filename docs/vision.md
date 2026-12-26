@@ -45,8 +45,9 @@ ask, what the answer changes and whether another question would help.
   something without them, whether or not there is anything to look at. A page, a choice or
   a place in the page is something it may bring along. One thing is asked at a time. What the
   person says goes back to the agent in a form it can act on, “not now” is an answer they can
-  give, and silence is never taken for a yes. An agent is reminded that it can call only while
-  they are connected from another device: whoever sits still is not taken to have left.
+  give, and silence is never taken for a yes. By default an agent gets a reminder to call
+  while the person is connected remotely, even while a window is streaming. They can also
+  choose reminders on a single Mac or turn them off. Alerts follow the device in use.
 - **Keep the work running.** Leaving a view should leave the build, the
   conversation and the application running. If the target has changed,
   say so before showing a different result.

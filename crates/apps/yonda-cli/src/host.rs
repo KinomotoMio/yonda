@@ -69,7 +69,11 @@ pub fn run_watch(include_all: bool, interval: Duration) -> ! {
     }
     // A closed connection shows up as a failed write, which ends the process. (Rust programs
     // start with SIGPIPE ignored, so the write fails instead of killing us mid-line.)
-    watcher.run(|message| {
+    #[cfg(unix)]
+    let route = yonda_unix::attention::notify_viewer;
+    #[cfg(not(unix))]
+    let route = || None;
+    watcher.run_routed(route, |message| {
         let mut out = std::io::stdout().lock();
         out.write_all(message.encoded_line().as_bytes())
             .and_then(|()| out.flush())

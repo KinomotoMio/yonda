@@ -22,8 +22,8 @@ yonda hook — for the hooks of a coding agent: Claude Code and Codex.
 
   When a session starts, the agent is told in a few sentences that `yonda call` is there.
   When it is about to stop, it is reminded once that it can call you if there is something
-  only you can settle. That is only while you are connected to this machine from another device
-  with Yonda, and have no window of this one open there. And only if no call from it or its
+  only you can settle. In Notifications, choose always, only while connected from another device
+  (the default), or never. Even then, a reminder comes only if no call from it or its
   project is waiting for you, and you set none aside in the last hour. An agent that runs by
   itself, or that another one started, is not reminded.
   When it stops with a call of its own waiting, and nothing would wake it once you answer, the
@@ -61,8 +61,8 @@ const INTRODUCTION: &str = "\
 `yonda call \"<what you need>\"` reaches the person on the device they are at, and prints what they answer. It is for what \
 only they can settle: a decision, something only they know, something their hands have to do, how a thing you made looks \
 or feels. It can bring a page you serve, a choice, or versions to compare. While they are with you, ask in the \
-conversation. Being done is no reason to call: they are told that you stopped. You are reminded of this if you are about \
-to stop while they are connected from another device. `yonda call --help` says how.";
+conversation. Being done is no reason to call: they are told that you stopped. The person can choose when to remind you \
+to call before you stop. `yonda call --help` says how.";
 
 /// What an agent that is about to stop hears of the calls it made.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -94,6 +94,12 @@ enum Telling {
     PostAgain(What),
 }
 
+#[derive(Default)]
+struct Invitation {
+    remote: bool,
+    servers: Vec<ListeningPort>,
+}
+
 /// What the hook replies to the event an agent handed it, if anything, and what the person is
 /// told. `heard` finds what came of the calls made in the conversation it is given, and may
 /// take as long as the person does if it is told to wait. `may_call` finds, for an agent
@@ -102,7 +108,7 @@ enum Telling {
 fn react(
     event: &Value,
     heard: impl FnOnce(&str, bool) -> Heard,
-    may_call: impl FnOnce(&str, Option<&str>) -> Option<Vec<ListeningPort>>,
+    may_call: impl FnOnce(&str, Option<&str>) -> Option<Invitation>,
 ) -> (Option<Value>, Telling) {
     let text = |name: &str| event.get(name).and_then(Value::as_str);
     let go_on = |reason: String| Some(json!({ "decision": "block", "reason": reason }));
@@ -126,13 +132,13 @@ fn react(
                 Heard::Nothing => {}
             }
             let is_told = event.get("stop_hook_active").and_then(Value::as_bool).unwrap_or(false);
-            let servers = match text("cwd") {
+            let invitation = match text("cwd") {
                 Some(directory) if !is_told => may_call(directory, text("session_id")),
                 _ => None,
             };
             let stopped = news::stopped(event);
-            match servers {
-                Some(servers) => (go_on(reminder(&servers, is_woken)), Telling::Hold(stopped)),
+            match invitation {
+                Some(context) => (go_on(reminder(&context, is_woken)), Telling::Hold(stopped)),
                 None if is_told => (None, Telling::PostAgain(stopped)),
                 None => (None, Telling::Post(stopped)),
             }
@@ -157,8 +163,14 @@ fn is_waiting_for_others(event: &Value) -> bool {
     })
 }
 
-fn reminder(servers: &[ListeningPort], is_woken: bool) -> String {
-    let pages: Vec<_> = servers
+fn reminder(context: &Invitation, is_woken: bool) -> String {
+    let where_to = if context.remote {
+        "The person is connected from another device."
+    } else {
+        "The person has enabled calls on this Mac."
+    };
+    let pages: Vec<_> = context
+        .servers
         .iter()
         .map(|server| format!("`--page http://localhost:{}`", server.port))
         .collect();
@@ -175,7 +187,7 @@ fn reminder(servers: &[ListeningPort], is_woken: bool) -> String {
         (" --no-wait", ", and stop: the answer is brought to you")
     };
     format!(
-        "The person is connected from another device. If something remains that only they can settle, call them with one \
+        "{where_to} If something remains that only they can settle, call them with one \
          question: `yonda call \"<what you need>\" --task \"<what you were asked to do>\"{no_wait}`{page}{then}. \
          Otherwise stop, without repeating yourself."
     )
@@ -312,7 +324,7 @@ fn heard(session: &str, waits: bool) -> Heard {
 }
 
 #[cfg(unix)]
-fn may_call(directory: &str, session: Option<&str>) -> Option<Vec<ListeningPort>> {
+fn may_call(directory: &str, session: Option<&str>) -> Option<Invitation> {
     use std::time::UNIX_EPOCH;
 
     use yonda_host::away::may_be_called;
@@ -323,9 +335,8 @@ fn may_call(directory: &str, session: Option<&str>) -> Option<Vec<ListeningPort>
     if session.is_some_and(|session| is_unattended(|name| std::env::var(name).ok(), session)) {
         return None;
     }
-    let presence = presence::here();
-    // The rest takes a moment, and most of the time nobody is connected.
-    if !presence.is_away() {
+    let presence = presence::here().with_reminders(yonda_unix::attention::preferences().reminders);
+    if !presence.allows_reminder() {
         return None;
     }
     let kept = calls::here().kept().ok()?;
@@ -333,7 +344,10 @@ fn may_call(directory: &str, session: Option<&str>) -> Option<Vec<ListeningPort>
     let known_as = ports::known_as(directory);
     may_be_called(known_as.as_deref(), session, presence, &kept, now).then(|| {
         let project = ports::project(directory);
-        project.map(|project| pages(&project)).unwrap_or_default()
+        Invitation {
+            remote: presence.is_away(),
+            servers: project.map(|project| pages(&project)).unwrap_or_default(),
+        }
     })
 }
 
@@ -361,7 +375,7 @@ fn heard(_: &str, _: bool) -> Heard {
 #[cfg(not(unix))]
 fn tell(_: &Value, _: Telling) {}
 #[cfg(not(unix))]
-fn may_call(_: &str, _: Option<&str>) -> Option<Vec<ListeningPort>> {
+fn may_call(_: &str, _: Option<&str>) -> Option<Invitation> {
     None
 }
 
@@ -371,32 +385,35 @@ mod tests {
 
     use super::*;
 
-    fn shop(_: &str, _: Option<&str>) -> Option<Vec<ListeningPort>> {
-        Some(vec![ListeningPort {
-            port: 5173,
-            connect_host: "127.0.0.1".to_string(),
-            pid: 1,
-            process: "node".to_string(),
-            cwd: None,
-            project: Some("shop".to_string()),
-            worktree: false,
-            started: None,
-            agent: None,
-        }])
+    fn shop(_: &str, _: Option<&str>) -> Option<Invitation> {
+        Some(Invitation {
+            remote: true,
+            servers: vec![ListeningPort {
+                port: 5173,
+                connect_host: "127.0.0.1".to_string(),
+                pid: 1,
+                process: "node".to_string(),
+                cwd: None,
+                project: Some("shop".to_string()),
+                worktree: false,
+                started: None,
+                agent: None,
+            }],
+        })
     }
 
     fn nothing(_: &str, _: bool) -> Heard {
         Heard::Nothing
     }
 
-    fn nobody_away(_: &str, _: Option<&str>) -> Option<Vec<ListeningPort>> {
+    fn nobody_away(_: &str, _: Option<&str>) -> Option<Invitation> {
         None
     }
 
     fn reply(
         event: &Value,
         heard: impl FnOnce(&str, bool) -> Heard,
-        may_call: impl FnOnce(&str, Option<&str>) -> Option<Vec<ListeningPort>>,
+        may_call: impl FnOnce(&str, Option<&str>) -> Option<Invitation>,
     ) -> Option<Value> {
         react(event, heard, may_call).0
     }
@@ -422,7 +439,7 @@ mod tests {
 
     #[test]
     fn an_agent_about_to_stop_is_reminded_with_or_without_a_page_to_show() {
-        let reason = |servers: Option<Vec<ListeningPort>>| {
+        let reason = |servers: Option<Invitation>| {
             let reply = reply(&stop(json!({})), nothing, |_, session| {
                 assert_eq!(session, Some("a-1"));
                 servers
@@ -435,7 +452,7 @@ mod tests {
                 .unwrap()
                 .contains("--page http://localhost:5173`")
         );
-        let without = reason(Some(Vec::new())).unwrap();
+        let without = reason(Some(Invitation::default())).unwrap();
         assert!(
             without.contains("only they can settle") && !without.contains("--page"),
             "{without}"
@@ -444,6 +461,7 @@ mod tests {
             without.split(". ").count() <= 3,
             "it stands in their conversation: {without}"
         );
+        assert!(without.contains("on this Mac") && !without.contains("another device"));
         assert_eq!(reason(None), None);
     }
 
@@ -536,21 +554,20 @@ mod tests {
             options: Vec::new(),
             tool: None,
         };
-        let telling = |event: &Value, heard: Heard, servers: Option<Vec<ListeningPort>>| {
-            react(event, |_, _| heard, |_, _| servers).1
-        };
+        let telling =
+            |event: &Value, heard: Heard, servers: Option<Invitation>| react(event, |_, _| heard, |_, _| servers).1;
         assert_eq!(
             telling(&last(json!({})), Heard::Nothing, None),
             Telling::Post(stopped.clone())
         );
         assert_eq!(
-            telling(&last(json!({})), Heard::Nothing, Some(Vec::new())),
+            telling(&last(json!({})), Heard::Nothing, Some(Invitation::default())),
             Telling::Hold(stopped)
         );
         // A second stop after the reminder is a stop.
         let again = last(json!({ "stop_hook_active": true }));
         assert!(matches!(
-            telling(&again, Heard::Nothing, Some(Vec::new())),
+            telling(&again, Heard::Nothing, Some(Invitation::default())),
             Telling::PostAgain(_)
         ));
         for heard in [Heard::Called, Heard::Answer("Wider.".to_string())] {

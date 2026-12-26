@@ -1,5 +1,4 @@
-//! An agent's hook and the command a connected client runs here, as they are run: only while
-//! somebody is connected is the agent reminded to call them.
+//! A hook and the watch commands that tell it about connections and route alerts.
 #![cfg(target_os = "macos")]
 
 use std::io::{BufRead, BufReader, Write};
@@ -120,4 +119,70 @@ fn the_command_run_on_the_machine_itself_is_nobody_elsewhere() {
     let (_watch, hello) = host.watch(Stdio::null(), false);
     assert!(!hello.listens);
     assert_eq!(host.said(), "");
+}
+
+#[test]
+fn a_local_opt_in_and_an_opt_out_even_while_connected() {
+    let host = Host::new("reminder-settings");
+    let directory = host.0.join("state");
+    std::fs::create_dir_all(&directory).unwrap();
+    let file = directory.join("alerts.json");
+    std::fs::write(&file, r#"{"reminders":"always"}"#).unwrap();
+    assert!(host.said().contains("only they can settle"));
+    let (_watch, _) = host.watch(Stdio::null(), true);
+    std::fs::write(&file, r#"{"reminders":"never"}"#).unwrap();
+    assert!(host.said().is_empty());
+}
+
+#[test]
+fn two_viewers_handoff_without_a_change_to_the_list_of_calls() {
+    use std::sync::mpsc::{Receiver, channel};
+    let host = Host::new("alert-recipients");
+    let open = || {
+        let mut watch = Watch(
+            host.yonda(&["host", "watch", "--interval", "0.2"], true)
+                .spawn()
+                .unwrap(),
+        );
+        let output = BufReader::new(watch.0.stdout.take().unwrap());
+        let (tx, rx) = channel();
+        std::thread::spawn(move || {
+            for line in output.lines().map_while(Result::ok) {
+                if let Some(flag) = HostMessage::decode(&line).and_then(|m| m.notify)
+                    && tx.send(flag).is_err()
+                {
+                    break;
+                }
+            }
+        });
+        (watch, rx)
+    };
+    let next = |rx: &Receiver<bool>| rx.recv_timeout(Duration::from_secs(8)).unwrap();
+    let (mut first, a) = open();
+    assert!(!next(&a)); // greeting
+    let idle = br#"{"device":"one","label":"One","available":true,"idle":30}
+"#;
+    let input = first.0.stdin.as_mut().unwrap();
+    input.write_all(&idle[..8]).unwrap();
+    input.write_all(&idle[8..]).unwrap();
+    assert!(next(&a));
+    let (mut second, b) = open();
+    assert!(!next(&b));
+    writeln!(
+        second.0.stdin.as_mut().unwrap(),
+        r#"{{"device":"two","label":"Two","available":true,"idle":0,"interaction":0}}"#
+    )
+    .unwrap();
+    assert!(next(&b));
+    assert!(!next(&a));
+    let file = host.0.join("state/alerts.json");
+    std::fs::write(&file, r#"{"destination":"one"}"#).unwrap();
+    assert!(next(&a));
+    assert!(!next(&b));
+    std::fs::write(&file, r#"{"destination":"all"}"#).unwrap();
+    assert!(next(&b));
+    std::fs::write(&file, r#"{"destination":"auto"}"#).unwrap();
+    assert!(!next(&a));
+    drop(second);
+    assert!(next(&a));
 }

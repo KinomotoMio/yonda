@@ -574,6 +574,31 @@ The window channel has the same rule for whether a window is looked at. There th
 message of its own (`here`), which version 0.2.0 skips like any it does not know. Anything else
 such a client says counts as well, so a person who is back after a silence counts at once.
 
+### Where an alert appears
+
+A watch greeting with the optional `notify` field offers delivery selection. The full
+app then includes one newline-delimited `ViewerActivity` record in each heartbeat. A viewer
+reports an installation ID, display name, availability, and the ages in seconds of local
+activity and interaction with the remote window. No keystrokes, pointer locations or
+window titles travel in this record. The command and standalone viewer keep sending
+empty heartbeats and never take over delivery. Older hosts and viewers keep their old
+behavior, so mixed versions may show a banner on more than one Mac.
+
+Each SSH watch publishes its record under `~/.yonda/viewers/` with a lock held while live.
+The host app and watches apply the same [selection](../crates/core/yonda-host/src/attention.rs)
+to those records. Automatic delivery prefers recent remote input (two minutes), then
+the most recently used available viewer. Locked viewers and viewers that report denied
+notifications are ineligible. Ties break by device and connection. With no eligible viewer
+the host takes over. The person can also pick the host, one viewer (falling back to the
+host if unavailable), or all devices. A subsequent `notify` on a ping says whether to
+present banners on that viewer. The lists of questions and notices still reach every
+viewer. Selection refreshes asynchronously, so the handoff is not atomic across Macs.
+
+The host app saves reminder mode, destination and the selected label in `~/.yonda/alerts.json`
+under the usual state directory. Each device keeps its own filters for stops, waits and
+muted projects in app defaults. These filters leave calls alone. A waiting call can alert a
+new recipient, while previous status notices stay quiet on a change of recipient.
+
 ## Finding the servers
 
 `yonda host watch` looks every second at what listens on the Mac. It must not do that with
@@ -661,12 +686,11 @@ What to expect:
 An agent that has Yonda's hook knows of calls without being told by the person. When a
 session starts, `yonda hook` says in a few words that there are calls. When the agent is
 about to stop, the core ([`may_be_called`](../crates/core/yonda-host/src/away.rs)) decides
-whether to remind it, once, that it can call about what only the person can settle: only
-while they are away, which means [connected](#who-is-connected) from another device, and not
-while a call of its own or of its project waits or soon after one was set aside. Nor while the
-host program sends a window or a display to a client: that may be the conversation itself. It says
-so with a lock like the one above, under `~/.yonda/streaming`, until the window ends on either
-side, and not while the client says that nobody can see the picture. A page the project
+whether to remind it once that it can call about what only the person can settle.
+The default is while [connected](#who-is-connected) from another device. The person can
+choose always or never in Notifications. Streaming a window or display does not imply
+that the conversation is visible. A waiting call in the conversation or project, or one
+set aside in the past hour, still suppresses the reminder. A page the project
 serves is named to it, and is no condition. Both agents it is for, Claude Code and Codex, hand a
 hook the same event and understand the same reply. It never keeps an agent from stopping because
 something went wrong in it.

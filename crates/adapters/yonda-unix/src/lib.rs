@@ -32,6 +32,7 @@
 
 pub mod app;
 pub mod attach;
+pub mod attention;
 pub mod calls;
 pub mod clipboard;
 pub mod condition;

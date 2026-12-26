@@ -9,6 +9,7 @@
 //! crate builds for every platform a host or a client may run on.
 
 pub mod attach;
+pub mod attention;
 pub mod call;
 pub mod datagram;
 pub mod doctor;
@@ -70,8 +71,7 @@ pub enum Kind {
     Ping,
 }
 
-/// What a client writes to `yonda host watch` every so often: it is still there. The host makes
-/// nothing of what is written, only of when, so that there is room for more to say one day.
+/// Empty heartbeat. A viewer may instead send activity JSON when the greeting offers routing.
 pub const SIGN_OF_LIFE: &[u8] = b"\n";
 
 /// One line of the host → client stream (`yonda host watch`).
@@ -87,6 +87,9 @@ pub struct HostMessage {
     /// [sign of life](SIGN_OF_LIFE). Version 0.2.0 does not say so, and never reads any.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub listens: bool,
+    /// Present on a capable greeting. Subsequent values select the notification recipient.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notify: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ports: Option<Vec<ListeningPort>>,
     /// The calls with a page. Version 0.2.0 loses the whole message over one without.
@@ -164,6 +167,7 @@ impl HostMessage {
             version: None,
             hostname: None,
             listens: false,
+            notify: None,
             ports: None,
             calls: None,
             asks: None,

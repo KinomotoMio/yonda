@@ -9,6 +9,7 @@
 //! who touches nothing may be reading, and a locked screen or an agent started over SSH says
 //! nothing of where they are. That they are connected from another device does.
 
+use yonda_protocol::attention::Reminders;
 use yonda_protocol::call::{CallState, Kept, Verdict, Wants, state};
 
 /// How long the agents of a project leave the person alone after they set a call from one
@@ -18,6 +19,7 @@ const LEFT_ALONE_FOR: u64 = 60 * 60;
 /// Where the person is, as far as this machine can tell.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Presence {
+    reminders: Reminders,
     is_connected: bool,
     is_streaming: bool,
     is_locked: bool,
@@ -31,6 +33,7 @@ impl Presence {
     /// Seam (entry): a platform says whether somebody is at the machine.
     pub fn new(is_connected: bool, is_streaming: bool, is_locked: bool) -> Self {
         Presence {
+            reminders: Reminders::Remote,
             is_connected,
             is_streaming,
             is_locked,
@@ -42,11 +45,18 @@ impl Presence {
         self.is_connected
     }
 
-    /// They are away, and as far as is known do not look into this machine from there either.
-    /// Which window they have open may not be the agent's. But if it is, a reminder would come
-    /// up before their eyes, and if not, a notice still tells them that the agent stopped.
-    fn may_miss_the_conversation(self) -> bool {
-        self.is_away() && !self.is_streaming
+    pub fn with_reminders(mut self, reminders: Reminders) -> Self {
+        self.reminders = reminders;
+        self
+    }
+
+    /// Streaming a screen or a window does not say which conversation a person is reading.
+    pub fn allows_reminder(self) -> bool {
+        match self.reminders {
+            Reminders::Always => true,
+            Reminders::Remote => self.is_away(),
+            Reminders::Never => false,
+        }
     }
 
     /// The person can have what is on the screen here before them.
@@ -77,7 +87,7 @@ pub fn may_be_called(
         }),
         CallState::Withdrawn | CallState::Replaced { .. } => false,
     });
-    presence.may_miss_the_conversation() && !is_enough
+    presence.allows_reminder() && !is_enough
 }
 
 /// Whether what a server says first, asked for `/`, is that it has a page to look at. Not
@@ -99,6 +109,7 @@ pub fn has_a_page(head: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use yonda_protocol::attention::Reminders;
     use yonda_protocol::call::{Answer, decode};
 
     use super::*;
@@ -156,10 +167,20 @@ mod tests {
     }
 
     #[test]
-    fn whoever_looks_into_this_machine_from_there_is_not_away_from_the_conversation() {
+    fn sharing_a_window_does_not_override_the_reminder_setting() {
         let watching = Presence::new(true, true, false);
         assert!(watching.is_away());
-        assert!(!may_be_called(Some("shop"), None, watching, &[], NOW));
+        assert!(may_be_called(Some("shop"), None, watching, &[], NOW));
+        assert!(!may_be_called(
+            None,
+            None,
+            watching.with_reminders(Reminders::Never),
+            &[],
+            NOW
+        ));
+        let local = Presence::new(false, false, false).with_reminders(Reminders::Always);
+        assert!(may_be_called(None, None, local, &[], NOW));
+        assert!(!may_be_called(Some("shop"), None, local, &[kept("answer", None)], NOW));
     }
 
     #[test]

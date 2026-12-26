@@ -91,9 +91,15 @@ impl PortWatcher {
     /// Emits a `hello`, then a `snapshot` on every change, and the `calls` and `notices`
     /// likewise. That no notice stands is said at first, too: whoever was connected before may
     /// still show one. Returns when `emit` returns false, meaning the consumer is gone.
-    pub fn run(&mut self, mut emit: impl FnMut(&HostMessage) -> bool) {
+    pub fn run(&mut self, emit: impl FnMut(&HostMessage) -> bool) {
+        self.run_routed(|| None, emit)
+    }
+
+    /// A change of recipient must reach an idle client even when no call has changed.
+    pub fn run_routed(&mut self, mut route: impl FnMut() -> Option<bool>, mut emit: impl FnMut(&HostMessage) -> bool) {
         let hello = HostMessage {
             listens: self.listens,
+            notify: self.listens.then_some(false),
             ..HostMessage::hello(self.hostname.clone())
         };
         if !emit(&hello) {
@@ -103,7 +109,19 @@ impl PortWatcher {
         let mut last_calls = Vec::new();
         let mut last_notices = None;
         let mut last_write = Instant::now();
+        let mut previous = None;
         loop {
+            let notify = route();
+            if notify != previous {
+                if !emit(&HostMessage {
+                    notify: Some(notify.unwrap_or(false)),
+                    ..HostMessage::ping()
+                }) {
+                    return;
+                }
+                previous = notify;
+                last_write = Instant::now();
+            }
             let calls = self.current_calls();
             let ports = self.ports_with(&calls);
             if last.as_ref() != Some(&ports) {

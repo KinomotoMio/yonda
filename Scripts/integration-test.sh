@@ -448,22 +448,37 @@ if "$REMOTE_BIN" help | grep -q "host attach"; then
   fi
 
   if [ "$(uname)" = Darwin ] && [ "$REMOTE_BIN" = "$BIN" ]; then
-    step "hook: an agent hears nothing while a window of the host is open elsewhere"
+    step "hook: watching another window still allows a reminder"
+    streaming() {
+      python3 - "$TMP/home/.yonda/streaming" <<'PYLOCK'
+import fcntl, pathlib, sys
+for mark in pathlib.Path(sys.argv[1]).glob("*"):
+    with mark.open() as f:
+        try:
+            fcntl.flock(f, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except BlockingIOError:
+            sys.exit(0)
+sys.exit(1)
+PYLOCK
+    }
+    no_stream() { ! streaming; }
     reminds || die "the agent was not reminded while nobody has a window open"
     "$BIN" window yonda-it 2 --frames 90 "${ssh_opts[@]}" > /dev/null 2>&1 &
     WATCH_PID=$!
-    wait_until 3 silent || die "the agent was reminded while a window is open elsewhere"
+    wait_until 3 streaming || die "no active stream"
+    reminds || die "sharing a window suppressed the reminder"
     wait "$WATCH_PID" || die "could not open a window"
     WATCH_PID=""
-    wait_until 3 reminds || die "a window that was closed still counts as open"
+    wait_until 3 no_stream || die "a window that was closed still counts as open"
     # The connection stays, and nobody is at that end of it. Somebody is connected from elsewhere.
     "$BIN" window yonda-it 2 --frames 300 "${ssh_opts[@]}" > "$TMP/left.log" 2>&1 &
     WATCH_PID=$!
-    wait_until 3 silent || die "the agent was reminded while a window is open elsewhere"
+    wait_until 3 streaming || die "no active stream"
+    reminds || die "sharing a window suppressed the reminder"
     kill -STOP "$WATCH_PID"
     sleep 20
-    silent || die "a window was given up a moment after its client was heard"
-    wait_until 15 reminds || die "a window left open on a device that fell silent still counts as open"
+    streaming || die "a window was given up a moment after its client was heard"
+    wait_until 15 no_stream || die "a window left open on a device that fell silent still counts as open"
     kill "$WATCH_PID"; kill -CONT "$WATCH_PID"; wait "$WATCH_PID" 2> /dev/null || true
     WATCH_PID=""
   fi

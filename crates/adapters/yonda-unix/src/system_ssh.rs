@@ -9,6 +9,7 @@ use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use yonda_protocol::attention::ViewerActivity;
 use yonda_protocol::call::{Answer, encode};
 use yonda_protocol::stop::Stopped;
 use yonda_protocol::{HostMessage, Kind, SIGN_OF_LIFE};
@@ -92,6 +93,7 @@ pub struct SystemSshMirror {
     control: SshControl,
     running: Mutex<Running>,
     stopped: Condvar,
+    activity: Arc<Mutex<Option<ViewerActivity>>>,
 }
 
 #[derive(Default)]
@@ -111,7 +113,12 @@ impl SystemSshMirror {
             control,
             running: Mutex::default(),
             stopped: Condvar::new(),
+            activity: Arc::default(),
         }
+    }
+
+    pub fn report(&self, activity: ViewerActivity) {
+        *self.activity.lock().unwrap_or_else(PoisonError::into_inner) = Some(activity);
     }
 
     pub fn control(&self) -> &SshControl {
@@ -278,8 +285,20 @@ impl SystemSshMirror {
                     delay = Duration::from_secs(1);
                     // Of one that does not listen nobody would ever read them.
                     if message.listens {
-                        signs = input.take().map(|input| give_signs(input, SIGN_OF_LIFE_EVERY));
+                        let activity = message.notify.map(|_| self.activity.clone());
+                        signs = input
+                            .take()
+                            .map(|input| give_signs(input, SIGN_OF_LIFE_EVERY, activity));
                     }
+                }
+                if message.kind == Kind::Hello {
+                    on_event(MirrorEvent::Recipient(if message.notify.is_some() {
+                        None
+                    } else {
+                        Some(true)
+                    }));
+                } else if let Some(value) = message.notify {
+                    on_event(MirrorEvent::Recipient(Some(value)));
                 }
                 session.handle(&message).into_iter().for_each(&mut on_event);
                 // Before the host has said what is running, there is nothing to tell.
@@ -422,12 +441,35 @@ pub(crate) fn outlive(ssh: &ChildStdin) {
 /// Tells the host that this client is there, at once and then `every` so often, until what is
 /// returned is dropped or nothing takes it any more. On a thread of its own: setting up a
 /// forward may take longer than the host waits.
-fn give_signs(mut host: ChildStdin, every: Duration) -> Sender<Infallible> {
+fn give_signs(
+    mut host: ChildStdin,
+    every: Duration,
+    activity: Option<Arc<Mutex<Option<ViewerActivity>>>>,
+) -> Sender<Infallible> {
     outlive(&host);
     let (going_on, over) = channel();
     std::thread::spawn(move || {
-        while host.write_all(SIGN_OF_LIFE).is_ok() {
-            if over.recv_timeout(every) != Err(RecvTimeoutError::Timeout) {
+        // Swift can finish attaching its notification desk just after the greeting.
+        // Send the first report promptly without changing CLI heartbeats.
+        let mut first = true;
+        loop {
+            let info = activity
+                .as_ref()
+                .and_then(|slot| slot.lock().unwrap_or_else(PoisonError::into_inner).clone());
+            let line = info.as_ref().map(|v| format!("{}\n", encode(v)));
+            if host
+                .write_all(line.as_ref().map_or(SIGN_OF_LIFE, |s| s.as_bytes()))
+                .is_err()
+            {
+                return;
+            }
+            let wait = if first && activity.is_some() && info.is_none() {
+                Duration::from_millis(250)
+            } else {
+                every
+            };
+            first = false;
+            if over.recv_timeout(wait) != Err(RecvTimeoutError::Timeout) {
                 return;
             }
         }
@@ -648,7 +690,7 @@ mod tests {
             .stdout(Stdio::piped())
             .spawn()
             .unwrap();
-        let signs = give_signs(host.stdin.take().unwrap(), Duration::from_millis(5));
+        let signs = give_signs(host.stdin.take().unwrap(), Duration::from_millis(5), None);
         let mut heard = BufReader::new(host.stdout.take().unwrap());
         for _ in 0..3 {
             let mut line = String::new();

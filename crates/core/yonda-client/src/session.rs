@@ -46,6 +46,8 @@ pub const SIGN_OF_LIFE_EVERY: Duration = Duration::from_secs(5);
 /// Something an app would show or react to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MirrorEvent {
+    /// None until a host supporting notification selection chooses a recipient.
+    Recipient(Option<bool>),
     Connected {
         hostname: Option<String>,
     },

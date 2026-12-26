@@ -86,7 +86,7 @@ fn show(host: &str, event: &MirrorEvent) {
         // Each change to it was printed as it happened.
         MirrorEvent::Serving { .. } => {}
         // For whoever left. Somebody reading this is there.
-        MirrorEvent::Noticing { .. } => {}
+        MirrorEvent::Noticing { .. } | MirrorEvent::Recipient(_) => {}
         MirrorEvent::Calling { calls } => {
             for asked in calls.iter().filter(|asked| asked.state == CallState::Waiting) {
                 let place = asked

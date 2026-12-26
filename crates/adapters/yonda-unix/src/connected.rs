@@ -4,10 +4,11 @@
 
 use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{RecvTimeoutError, channel};
+use std::sync::mpsc::RecvTimeoutError;
 use std::time::Instant;
 
 use yonda_host::connection::Connection;
+use yonda_protocol::attention::ViewerActivity;
 
 use crate::marks::{Mark, is_any};
 use crate::system;
@@ -32,30 +33,59 @@ fn follow(mut client: impl Read + Send + 'static, mark: Mark) {
     // Before anything else is done for the client. If it cannot be said, there is nobody here
     // to tell why, and the client is served all the same.
     let _ = mark.set(true);
-    let (heard, hears) = channel();
+    let (heard, hears) = std::sync::mpsc::sync_channel(8);
     std::thread::spawn(move || {
         let mut buffer = [0u8; 256];
+        let mut line = Vec::new();
         loop {
             match client.read(&mut buffer) {
                 Err(error) if error.kind() == ErrorKind::Interrupted => {}
                 Ok(0) | Err(_) => return,
-                Ok(_) if heard.send(Instant::now()).is_err() => return,
-                Ok(_) => {}
+                Ok(n) => {
+                    let mut report = None;
+                    for byte in &buffer[..n] {
+                        if *byte == b'\n' {
+                            if let Ok(info) = serde_json::from_slice::<ViewerActivity>(&line)
+                                && !info.device.is_empty()
+                                && info.device.len() <= 64
+                                && info.label.len() <= 256
+                            {
+                                report = Some(info);
+                            }
+                            line.clear();
+                        } else if line.len() < 2048 {
+                            line.push(*byte);
+                        }
+                    }
+                    if heard.send((Instant::now(), report)).is_err() {
+                        return;
+                    }
+                }
             }
         }
     });
     std::thread::spawn(move || {
+        let mut viewer = crate::attention::Registration::new();
         loop {
             let heard = match connection.gone_in(Instant::now()) {
                 Some(left) => hears.recv_timeout(left),
                 None => hears.recv().map_err(|_| RecvTimeoutError::Disconnected),
             };
             match heard {
-                Ok(at) => connection.heard(at),
+                Ok((at, ref activity)) => {
+                    connection.heard(at);
+                    if let Some(info) = activity {
+                        let _ = viewer.update(info.clone());
+                    }
+                }
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => connection.ended(),
             }
-            let _ = mark.set(connection.is_there(Instant::now()));
+            let live = connection.is_there(Instant::now());
+            if !live {
+                viewer.clear();
+            }
+            let _ = mark.set(live);
             // What is said now stays said for as long as this process runs.
             while heard == Err(RecvTimeoutError::Disconnected) {
                 std::thread::park();
