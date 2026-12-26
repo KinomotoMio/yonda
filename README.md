@@ -260,7 +260,8 @@ reminds you later. A click opens a small window with the background.
 
 A call can also bring a running page. Use the page, click **Point** to pick the part you mean,
 and answer. The agent receives your words, a selector for what you pointed at, and a picture.
-When it asks about the page again, the question changes in the same window.
+When it asks about the page again in the same conversation, the question changes in the same
+window. Different agent sessions can ask about the same page in separate windows.
 
 The agent can point too. The page then scrolls to what it means, with a line around it and what
 the agent says beside it. Of several places you go from one to the next and answer each; the

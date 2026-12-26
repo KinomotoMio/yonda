@@ -112,7 +112,7 @@ struct ReplyView: View {
         .task(id: calls.unsent[asked.id]) {
             guard let unsent = calls.unsent[asked.id] else { return }
             problem = unsent
-            if words.isEmpty { words = calls.drafts[asked.place] ?? "" }
+            if words.isEmpty { words = calls.pageReplies[asked.id] ?? "" }
         }
     }
 

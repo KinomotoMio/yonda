@@ -123,6 +123,29 @@ struct CallTests {
         #expect(calls.current(at: place)?.call.number == 3)
     }
 
+    @Test func separateConversationsAtOneAddressKeepTheirOwnWindowsAndWords() async throws {
+        let calls = calls
+        let first = #"{"agent":"Codex","session":"a"}"#
+        try state.call(1, caller: first)
+        await calls.look()
+        let one = try #require(calls.waiting.first)
+        calls.attended = one.place
+        calls.begun[one.id] = .init(asked: one, words: "Faster", walk: Walk(one.call))
+        try state.call(2, caller: #"{"agent":"Codex","session":"b"}"#)
+        await calls.look()
+        let two = try #require(calls.waiting.last)
+        #expect(one.place != two.place)
+        #expect(notices.announced == ["/1", "/2"])
+        #expect(calls.current(at: two.place)?.id == two.id)
+        try state.write(#"{"reason":"replaced","by":3}"#, as: "closed.json", of: 1)
+        try state.call(3, caller: first)
+        await calls.look()
+        let next = try #require(calls.current(at: one.place))
+        #expect(next.id == "/3" && calls.begun(for: next)?.words == "Faster")
+        #expect(calls.begun(for: two) == nil)
+        #expect(calls.current(at: two.place)?.id == two.id)
+    }
+
     @Test func whatIsBeingWrittenGoesOnWithTheQuestionThatIsAskedAgain() async throws {
         let calls = calls
         try state.call(1, path: "/a")
@@ -318,7 +341,7 @@ struct SystemNoticesTests {
         try state.ask(1, #","options":["Keep it","Delete it"],"about":"It is from 2024.""#)
         try state.ask(2, #","wants":"hands""#)
         try state.ask(3, #","wants":"nothing""#)
-        try state.call(4)
+        try state.call(4, caller: #"{"agent":"Codex","session":"a"}"#)
         try state.ask(5)
         await calls.look()
         for asked in calls.all { system.announce(asked) }
@@ -344,7 +367,7 @@ struct SystemNoticesTests {
         #expect(calls.waiting.map(\.id) == ["/4"] && calls.told.isEmpty && calls.later.map(\.id) == ["/5"])
         #expect(calls.wanted == nil)
         try await follow("/4", UNNotificationDefaultActionIdentifier)
-        #expect(calls.wanted == CallPlace(port: 5173))
+        #expect(calls.wanted == calls.waiting.first?.place && calls.wanted != CallPlace(port: 5173))
         try await follow("/5", UNNotificationDefaultActionIdentifier)
         #expect(calls.wanted == CallPlace(number: 5))
         system.takeBack(["/1"])

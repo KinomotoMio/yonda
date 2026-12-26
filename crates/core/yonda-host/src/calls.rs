@@ -189,7 +189,7 @@ impl Calls {
     }
 
     /// What somebody connected from another machine is shown: the calls that wait, and what
-    /// became of the latest one about each port and of the latest without a page.
+    /// became of the latest one per conversation and port and of the latest without a page.
     pub fn for_elsewhere(&self) -> io::Result<Vec<Kept>> {
         let mut ports = std::collections::BTreeSet::new();
         let mut over = 0;
@@ -197,7 +197,10 @@ impl Calls {
         shown.retain(|kept| {
             let waits = state(kept) == CallState::Waiting;
             match &kept.call.page {
-                Some(page) => ports.insert(page.port) || waits,
+                Some(page) => {
+                    let (agent, session) = conversation(&kept.call);
+                    ports.insert((page.port, agent.map(str::to_owned), session.map(str::to_owned))) || waits
+                }
                 None if waits => true,
                 None => {
                     over += 1;
@@ -332,18 +335,24 @@ pub fn has_just_told(kept: &[Kept], session: &str, now: u64) -> bool {
     })
 }
 
+// Keep the old grouping for commands without a caller. A task description may change on a follow-up.
+fn conversation(call: &Call) -> (Option<&str>, Option<&str>) {
+    let caller = call.caller.as_ref();
+    (
+        caller.and_then(|c| c.agent.as_deref()),
+        caller.and_then(|c| c.session.as_deref()),
+    )
+}
+
 /// Whether the person need not answer `old` any more once there is `new`: it asks about the
 /// same page or, without one, the same thing again. Being told something settles no question.
 fn takes_the_place(new: &Call, old: &Call) -> bool {
-    if new.wants == Wants::Nothing && old.wants != Wants::Nothing {
+    if conversation(new) != conversation(old) || (new.wants == Wants::Nothing && old.wants != Wants::Nothing) {
         return false;
     }
     match (&new.page, &old.page) {
         (Some(new), Some(old)) => new.port == old.port && new.path == old.path,
-        (None, None) => {
-            let session = |call: &Call| call.caller.as_ref().and_then(|caller| caller.session.clone());
-            new.question == old.question && session(new) == session(old)
-        }
+        (None, None) => new.question == old.question,
         _ => false,
     }
 }
@@ -560,6 +569,41 @@ pub(crate) mod tests {
         calls.take(first).unwrap();
         calls.withdraw(second).unwrap();
         assert!(mine().is_empty());
+    }
+
+    #[test]
+    fn conversations_share_a_page_but_not_questions_or_answers() {
+        let calls = calls();
+        let ask = |agent: &str, session: &str, question: &str| {
+            let caller = Caller {
+                agent: Some(agent.into()),
+                session: Some(session.into()),
+                ..Caller::default()
+            };
+            calls
+                .make(about("5173/settings", question, Some(caller)), &[], 1)
+                .unwrap()
+                .number
+        };
+        let first = ask("Codex", "a", "How does scrolling feel?");
+        let second = ask("Codex", "b", "Keep the blue button?");
+        let other = ask("Claude Code", "a", "Keep the blue button?");
+        let anonymous = calls
+            .make(about("5173/settings", "Good?", None), &[], 1)
+            .unwrap()
+            .number;
+        assert_eq!(state_of(&calls, first), CallState::Waiting);
+        let next = ask("Codex", "a", "Smoother?");
+        assert_eq!(state_of(&calls, first), CallState::Replaced { by: next });
+        calls.answer(second, &answer(Verdict::Good, None), None).unwrap();
+        for number in [next, other, anonymous] {
+            assert_eq!(state_of(&calls, number), CallState::Waiting);
+        }
+        let shown = calls.for_elsewhere().unwrap();
+        assert_eq!(
+            shown.iter().map(|k| k.call.number).collect::<Vec<_>>(),
+            [next, anonymous, other, second]
+        );
     }
 
     #[test]

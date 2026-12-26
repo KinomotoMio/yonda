@@ -678,8 +678,10 @@ without an answer, the person has gone on some other way.
    person's hands, or nothing at all. The core holds it to what is read at a glance
    ([`Ask`](../crates/core/yonda-host/src/calls/asking.rs)) and makes the call
    ([`Calls`](../crates/core/yonda-host/src/calls.rs)). An earlier question still waiting
-   gives way to one about the same page and, without a page, to the same one asked again in the
-   same conversation. Which agent it is, and which conversation of
+   gives way only within the same agent and conversation, for the same port and path or,
+   without a page, the same question. Calls without an identified agent or session still
+   share the original anonymous group. Page windows, drafts and notification routing
+   keep conversations separate even when they use the same server. Which agent it is, and which conversation of
    its own, the core tells by the variables Codex and Claude Code set for their commands. The
    person reads the agent and the task above the question.
 2. The call is written under `~/.yonda/calls`, in a directory of its own that only the
@@ -725,8 +727,8 @@ page [run at once](../platforms/darwin/Sources/macOS/YondaViewerKit/Calls/CallPa
 the one turned to is scrolled as far as the one before it.
 
 The person may be at another machine. While it is connected, the `yonda host watch` that
-tells it of the ports here tells it of the calls too: those that wait, the latest about
-each port, and the latest few without a page. A page somebody is called to is offered whatever the mirroring policy makes of
+tells it of the ports here tells it of the calls too: those that wait, the latest for
+each conversation and port, and the latest few without a page. A page somebody is called to is offered whatever the mirroring policy makes of
 its server. The answer goes back over the same connection to `yonda host answer`, which
 keeps it as if it had been given here; *not now* goes to `yonda host later`. Whoever answers first, here or there, has answered.
 

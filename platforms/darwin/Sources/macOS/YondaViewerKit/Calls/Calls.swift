@@ -3,7 +3,7 @@ import Observation
 import YondaCore
 import YondaSupport
 
-/// What a call's window is for. Calls about one page share a window, and a call without a page
+/// What a call's window is for. Calls to one port in a conversation share a window, and a call without a page
 /// has one to itself.
 struct CallPlace: Hashable, Codable, Sendable {
     enum About: Hashable, Codable, Sendable {
@@ -17,7 +17,12 @@ struct CallPlace: Hashable, Codable, Sendable {
     var host: String?
     var about: About
 
-    init(host: String? = nil, port: UInt16) { (self.host, about) = (host, .page(port)) }
+    var agent: String?
+    var session: String?
+
+    init(host: String? = nil, port: UInt16, agent: String? = nil, session: String? = nil) {
+        (self.host, about, self.agent, self.session) = (host, .page(port), agent, session)
+    }
     init(host: String? = nil, number: UInt32) { (self.host, about) = (host, .call(number)) }
 }
 
@@ -47,7 +52,10 @@ struct Asked: Equatable, Identifiable, Sendable {
     var id: String { "\(host ?? "")/\(call.number)" }
     /// Nil for a call without a page.
     var port: UInt16? { call.page?.port }
-    var place: CallPlace { port.map { CallPlace(host: host, port: $0) } ?? CallPlace(host: host, number: call.number) }
+    var place: CallPlace {
+        guard let port else { return CallPlace(host: host, number: call.number) }
+        return CallPlace(host: host, port: port, agent: call.caller?.agent, session: call.caller?.session)
+    }
     /// It only tells something. Nobody waits for an answer.
     var onlyTells: Bool { call.wants == .nothing }
     /// What to call it by, briefly.
@@ -77,7 +85,7 @@ struct Asked: Equatable, Identifiable, Sendable {
     /// about the same page again.
     func isAgain(_ other: Asked) -> Bool {
         guard let page = call.page, let before = other.call.page else { return false }
-        return host == other.host && call.number > other.call.number && (page.port, page.path) == (before.port, before.path)
+        return place == other.place && call.number > other.call.number && page.path == before.path
     }
 
     /// The page it is about, or all the versions of it to choose from.
@@ -143,6 +151,8 @@ public final class Calls {
     var unsent: [Asked.ID: String] = [:]
     /// What the person began to write in a window that is closed.
     @ObservationIgnored var drafts: [CallPlace: String] = [:]
+    /// A failed notification reply belongs only to the question it answered.
+    @ObservationIgnored var pageReplies: [Asked.ID: String] = [:]
     /// What they began to say to a page, or to the places in it.
     struct Begun: Equatable {
         var asked: Asked
@@ -340,6 +350,7 @@ public final class Calls {
             await look()
         }
         unsent[asked.id] = nil
+        pageReplies[asked.id] = nil
     }
 
     /// Not now: the call stays, and the person is told of it again after so many seconds.
@@ -379,7 +390,9 @@ public final class Calls {
             try await answer(asked, with: saying.answer, picture: nil)
         } catch {
             unsent[id] = String(localized: "Your answer was not sent: \(message(of: error))")
-            if let words = saying.words { drafts[place] = words }
+            if let words = saying.words {
+                if case .page = place.about { pageReplies[id] = words } else { drafts[place] = words }
+            }
             show(id, at: place)
         }
     }

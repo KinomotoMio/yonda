@@ -64,6 +64,8 @@ final class SystemNotices: NSObject, CallNotices, NewsNotices, UNUserNotificatio
         content.threadIdentifier = "calls"
         content.categoryIdentifier = asked.id
         content.userInfo = ["call": Int(asked.call.number), "port": asked.port.map(Int.init) ?? 0, "host": asked.host ?? ""]
+        content.userInfo["agent"] = asked.place.agent
+        content.userInfo["session"] = asked.place.session
         kinds[asked.id] = UNNotificationCategory(identifier: asked.id, actions: Self.actions(for: asked), intentIdentifiers: [])
         guard let center else {
             calls?.announced = .notAllowed
@@ -200,7 +202,8 @@ final class SystemNotices: NSObject, CallNotices, NewsNotices, UNUserNotificatio
             } else if let number = (info["call"] as? Int).flatMap(UInt32.init(exactly:)) {
                 let port = (info["port"] as? Int).flatMap(UInt16.init(exactly:)) ?? 0
                 let host = text("host")
-                self = .call("\(host ?? "")/\(number)", port == 0 ? CallPlace(host: host, number: number) : CallPlace(host: host, port: port))
+                self = .call("\(host ?? "")/\(number)", port == 0 ? CallPlace(host: host, number: number) : CallPlace(
+                    host: host, port: port, agent: text("agent"), session: text("session")))
             } else {
                 return nil
             }
