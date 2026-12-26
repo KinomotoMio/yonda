@@ -100,6 +100,23 @@ pub fn run_attach(socket: Option<&str>) -> ! {
     std::process::exit(3)
 }
 
+/// The PNG a waiting question points at. No path or source number is taken from the viewer.
+#[cfg(unix)]
+pub fn run_picture(number: u32) {
+    let now = std::time::UNIX_EPOCH.elapsed().map_or(0, |s| s.as_secs());
+    let bytes = yonda_unix::calls::here()
+        .picture(number, now)
+        .unwrap_or_else(|error| fail(&error, 1));
+    if let Err(error) = std::io::stdout().lock().write_all(&bytes) {
+        fail(&format!("could not send the picture: {error}"), 1)
+    }
+}
+
+#[cfg(not(unix))]
+pub fn run_picture(_: u32) {
+    fail("calls are not available on this platform yet", 1)
+}
+
 /// `yonda host answer <number>`: keeps the answer somebody gave on another machine to a call
 /// made on this one. Standard input is the answer as a line of JSON, then the picture (PNG)
 /// of what they saw, if there is one.

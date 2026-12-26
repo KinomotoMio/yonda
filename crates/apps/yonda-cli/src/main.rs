@@ -153,7 +153,7 @@ fn run(tokens: &[String]) -> Result<(), UsageError> {
         "host" => {
             let Some((subcommand, rest)) = rest.split_first() else {
                 return Err(UsageError(
-                    "usage: yonda host ports|stop|watch|answer|later|attach|report|pacing|transport|repair|serve"
+                    "usage: yonda host ports|stop|watch|answer|picture|later|attach|report|pacing|transport|repair|serve"
                         .to_string(),
                 ));
             };
@@ -163,7 +163,7 @@ fn run(tokens: &[String]) -> Result<(), UsageError> {
                 &["--interval", "--socket", "--back", "--output", "--every", "--as"],
             )?;
             let allowed = match subcommand.as_str() {
-                "pacing" | "transport" | "repair" | "answer" | "stop" => 1,
+                "pacing" | "transport" | "repair" | "answer" | "picture" | "stop" => 1,
                 "later" => 2,
                 _ => 0,
             };
@@ -196,6 +196,11 @@ fn run(tokens: &[String]) -> Result<(), UsageError> {
                     }
                     host::run_watch(args.has("--all"), std::time::Duration::from_secs_f64(interval))
                 }
+                "picture" => {
+                    let number = args.positionals.first().and_then(|number| number.parse().ok());
+                    host::run_picture(number.ok_or_else(|| UsageError("usage: yonda host picture <number>".into()))?)
+                }
+
                 "answer" => {
                     let number = args.positionals.first().and_then(|number| number.parse().ok());
                     host::run_answer(number.ok_or_else(|| {

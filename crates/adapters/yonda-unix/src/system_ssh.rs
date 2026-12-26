@@ -3,7 +3,7 @@
 
 use std::collections::VecDeque;
 use std::convert::Infallible;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
@@ -139,6 +139,36 @@ impl SystemSshMirror {
         input.push(b'\n');
         input.extend_from_slice(picture.unwrap_or_default());
         self.ask(&format!("host answer {number}"), input)
+    }
+
+    /// The host resolves the reference. Read binary stdout directly: the usual command
+    /// result is text, and converting to UTF-8 would corrupt a PNG.
+    pub fn picture(&self, number: u32) -> Result<Vec<u8>, String> {
+        let command = host_command(self.options.remote_yonda.as_deref(), &format!("host picture {number}"));
+        let mut ssh = Command::new("ssh")
+            .args(self.control.waiting_arguments(&command))
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|error| format!("could not start ssh: {error}"))?;
+        let mut bytes = Vec::new();
+        let read = ssh
+            .stdout
+            .take()
+            .expect("stdout is piped")
+            .take(crate::calls::PICTURE_LIMIT + 1)
+            .read_to_end(&mut bytes);
+        if read.is_err() || bytes.len() as u64 > crate::calls::PICTURE_LIMIT {
+            let _ = ssh.kill();
+            let _ = ssh.wait();
+            return Err("could not read the shared picture".into());
+        }
+        let status = ssh.wait().map_err(|error| error.to_string())?;
+        if !status.success() || !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+            return Err("the shared window picture is unavailable".into());
+        }
+        Ok(bytes)
     }
 
     /// Tells the host that the person said not now, for so many seconds or as long as is

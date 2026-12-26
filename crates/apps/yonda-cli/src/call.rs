@@ -2,7 +2,7 @@
 //! the commands print is for the agent, in words it can act on.
 
 use yonda_host::calls::{Ask, CallState, mark, page, version};
-use yonda_protocol::call::{Answer, Kept, Verdict, Wants};
+use yonda_protocol::call::{Answer, Kept, PictureMark, Verdict, Wants};
 
 use crate::support::{Arguments, UsageError};
 
@@ -20,6 +20,7 @@ other agents at work: --task tells them in a few words whose question it is.
   yonda call \"Is this too crowded?\" --page 5173 --at \"#buy | It takes two lines now\"
   yonda call \"Which one?\" --version \"Narrow=5173\" --version \"Wide=5174\"
   yonda call \"Where should the drums come in? Point to the spot.\" --window \"Logic Pro\"
+  yonda call \"A beat earlier, here?\" --on 14 --at 860,320
   yonda call \"Plug in the phone and unlock it\" --do
   yonda call \"The import runs until noon; the page is slow meanwhile\" --tell
 
@@ -45,6 +46,9 @@ What it can bring along, in any combination that makes sense
   --do                  They are to do something, and answer that it is done or cannot be
   --window <app>        An app to open, like \"Simulator\". They can point in a frozen window
                         and send the marked picture with their answer
+  --on <call>           Point back on a window picture they shared in this conversation.
+                        Use --at x,y or --at x,y,width,height in original pixels from the
+                        top left. They can reply on the same still. No new capture.
   --tell                Only tells them something. Nobody answers, and the command returns
 
 Waiting
@@ -99,6 +103,7 @@ pub fn request(tokens: &[String]) -> Result<Option<Request>, UsageError> {
             "--at",
             "--version",
             "--window",
+            "--on",
             "--task",
             "--at-most",
         ],
@@ -128,6 +133,21 @@ pub fn request(tokens: &[String]) -> Result<Option<Request>, UsageError> {
         (false, false) => Wants::Answer,
     };
     let text = |name: &str| args.value(name).map(String::from);
+    let on_picture = match args.values("--on") {
+        [] => None,
+        [source] => {
+            let number = source
+                .parse::<u32>()
+                .ok()
+                .filter(|number| *number > 0)
+                .ok_or_else(|| UsageError("--on needs an answered call number".into()))?;
+            let [place] = args.values("--at") else {
+                return Err(UsageError("--on needs one --at x,y or --at x,y,width,height".into()));
+            };
+            Some((number, pixel_mark(place)?))
+        }
+        _ => return Err(UsageError("use --on once for one picture".into())),
+    };
     Ok(Some(Request {
         ask: Ask {
             question: question.clone(),
@@ -135,9 +155,14 @@ pub fn request(tokens: &[String]) -> Result<Option<Request>, UsageError> {
             about: text("--about"),
             options: args.values("--option").to_vec(),
             page: at.map(page).transpose().map_err(UsageError)?,
-            marks: all(args.values("--at"), mark)?,
+            marks: if on_picture.is_some() {
+                Vec::new()
+            } else {
+                all(args.values("--at"), mark)?
+            },
             versions: all(args.values("--version"), version)?,
             window: text("--window"),
+            on_picture,
             project: None,
             caller: None,
         },
@@ -147,6 +172,23 @@ pub fn request(tokens: &[String]) -> Result<Option<Request>, UsageError> {
         json: args.has("--json"),
         open: !args.has("--no-open"),
     }))
+}
+
+fn pixel_mark(text: &str) -> Result<PictureMark, UsageError> {
+    let numbers = text
+        .split(',')
+        .map(|n| n.trim().parse::<u32>())
+        .collect::<Result<Vec<_>, _>>();
+    let (x, y, width, height) = match numbers.as_deref() {
+        Ok(&[x, y]) => (x, y, 1, 1),
+        Ok(&[x, y, width, height]) if width > 0 && height > 0 => (x, y, width, height),
+        _ => {
+            return Err(UsageError(
+                "on a picture, use --at x,y or --at x,y,width,height in whole pixels with positive sizes".into(),
+            ));
+        }
+    };
+    Ok(PictureMark { x, y, width, height })
 }
 
 fn all<T>(texts: &[String], read: impl Fn(&str) -> Result<T, String>) -> Result<Vec<T>, UsageError> {
@@ -195,6 +237,13 @@ fn outcome(state: CallState, kept: &Kept) -> String {
         };
     };
     let mut lines = said(kept, answer);
+    if let Some(on) = &kept.call.on_picture {
+        let mark = on.mark;
+        lines.push(format!(
+            "On the picture from call {}. You indicated {}×{} at ({}, {}) px from top left.",
+            on.source, mark.width, mark.height, mark.x, mark.y
+        ));
+    }
     if let Some(pointed) = &answer.pointed {
         let text = pointed
             .text
@@ -228,6 +277,12 @@ fn outcome(state: CallState, kept: &Kept) -> String {
     }
     if let Some(picture) = &answer.picture {
         lines.push(format!("Picture: {picture}"));
+        if answer.window_picture.is_some() && kept.call.window.is_some() {
+            lines.push(format!(
+                "To point back on this picture, use --on {} --at x,y or --at x,y,width,height.",
+                kept.call.number
+            ));
+        }
     }
     lines.join("\n")
 }
@@ -658,6 +713,61 @@ mod tests {
             Ok(None) => Err("help".to_string()),
             Err(error) => Err(error.0.lines().next().unwrap_or_default().to_string()),
         }
+    }
+
+    #[test]
+    fn pointing_back_needs_one_pixel_point_or_area_and_one_call() {
+        let point = asked(&["Here?", "--on", "14", "--at", "0,320"]).unwrap().ask;
+        assert_eq!(
+            point.on_picture,
+            Some((
+                14,
+                PictureMark {
+                    x: 0,
+                    y: 320,
+                    width: 1,
+                    height: 1
+                }
+            ))
+        );
+        assert!(point.marks.is_empty());
+        let area = asked(&["Here?", "--at", "10, 20, 30, 40", "--on", "1"]).unwrap().ask;
+        assert_eq!(
+            area.on_picture,
+            Some((
+                1,
+                PictureMark {
+                    x: 10,
+                    y: 20,
+                    width: 30,
+                    height: 40
+                }
+            ))
+        );
+        for mark in [
+            "#pay",
+            "3",
+            "1,2,3",
+            "0,0,0,8",
+            "0,5,8,0",
+            "0,-1",
+            "0,4294967296",
+            "2.5,1",
+        ] {
+            assert!(asked(&["Here?", "--on", "14", "--at", mark]).is_err(), "{mark}");
+        }
+        assert!(asked(&["Here?", "--on", "0", "--at", "0,0"]).is_err());
+        assert!(asked(&["Here?", "--on", "14"]).is_err());
+        assert!(asked(&["Here?", "--on", "14", "--on", "15", "--at", "0,0"]).is_err());
+        assert!(asked(&["Here?", "--on", "14", "--at", "0,0", "--at", "2,2"]).is_err());
+        assert_eq!(
+            asked(&["Here?", "--page", "5173", "--at", "#pay"])
+                .unwrap()
+                .ask
+                .marks
+                .len(),
+            1
+        );
     }
 
     #[test]

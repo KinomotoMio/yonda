@@ -6,6 +6,7 @@
 //! kept, by the platform's [`CallStore`], until the person answers and the agent has read it.
 
 mod asking;
+mod pictures;
 
 use std::io;
 
@@ -156,7 +157,11 @@ impl Calls {
     /// `now` is in seconds since 1970. A question that waits gives way to one that takes its
     /// place.
     pub fn make(&self, ask: Ask, servers: &[ListeningPort], now: u64) -> Result<Call, String> {
+        let pointing = ask.on_picture;
         let mut call = ask.into_call(servers, now)?;
+        if let Some((number, mark)) = pointing {
+            call.on_picture = Some(self.point_back(&call, number, mark)?);
+        }
         self.add(&mut call).map_err(|error| error.to_string())?;
         Ok(call)
     }
@@ -268,15 +273,20 @@ impl Calls {
 
 /// Whether `answer` is one an agent can act on.
 fn check(call: &Call, answer: &Answer, picture: Option<&[u8]>) -> Result<(), String> {
+    if call.on_picture.is_some() && picture.is_some() {
+        return Err("reply on the shared picture without attaching another image".into());
+    }
     if let Some(frame) = answer.window_picture {
-        if call.window.is_none() || picture.is_none_or(<[u8]>::is_empty) || frame.width == 0 || frame.height == 0 {
+        if let Some(reference) = &call.on_picture {
+            if (frame.width, frame.height) != (reference.width, reference.height) || frame.mark.is_none() {
+                return Err("point on the original picture, in its own pixels".into());
+            }
+        } else if call.window.is_none() || picture.is_none_or(<[u8]>::is_empty) || frame.width == 0 || frame.height == 0
+        {
             return Err("a window picture needs a window and an image".into());
         }
-        if let Some(mark) = frame.mark {
-            let fits = |start: u32, length: u32, size: u32| length > 0 && start < size && length <= size - start;
-            if !fits(mark.x, mark.width, frame.width) || !fits(mark.y, mark.height, frame.height) {
-                return Err("the mark is outside the window picture".into());
-            }
+        if frame.mark.is_some_and(|mark| !mark.fits(frame.width, frame.height)) {
+            return Err("the mark is outside the window picture".into());
         }
     }
     let said = answer.words.as_deref().is_some_and(|words| !words.trim().is_empty());
@@ -365,7 +375,7 @@ fn takes_the_place(new: &Call, old: &Call) -> bool {
     }
     match (&new.page, &old.page) {
         (Some(new), Some(old)) => new.port == old.port && new.path == old.path,
-        (None, None) => new.question == old.question,
+        (None, None) => new.question == old.question && new.on_picture == old.on_picture,
         _ => false,
     }
 }
@@ -847,6 +857,183 @@ pub(crate) mod tests {
             assert!(calls.answer(number, &bad, bytes).is_err());
         }
         calls.answer(number, &edge, bytes).unwrap();
+    }
+
+    mod pointing_back {
+        use super::*;
+        use yonda_protocol::call::{PictureMark, WindowPicture};
+
+        // The host checks only the envelope. The viewer decodes the image.
+        const STILL: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x10\0\0\0\x08...\0\0\0\0IEND\xaeB\x60\x82";
+        const HERE: PictureMark = PictureMark {
+            x: 15,
+            y: 7,
+            width: 1,
+            height: 1,
+        };
+        const EARLIER: PictureMark = PictureMark {
+            x: 7,
+            y: 3,
+            width: 2,
+            height: 5,
+        };
+
+        fn who(session: &str) -> Option<Caller> {
+            caller(
+                |key| (key == "CODEX_THREAD_ID").then(|| session.to_string()),
+                Some("Music"),
+            )
+        }
+
+        fn again(number: u32, mark: PictureMark) -> Ask {
+            Ask {
+                caller: who("one"),
+                on_picture: Some((number, mark)),
+                ..need("Here?")
+            }
+        }
+
+        fn correction(mark: PictureMark) -> Answer {
+            Answer {
+                window_picture: Some(WindowPicture {
+                    width: 16,
+                    height: 8,
+                    mark: Some(mark),
+                }),
+                ..answer(Verdict::Said, Some("Here"))
+            }
+        }
+
+        fn first(calls: &Calls, bytes: &[u8]) -> u32 {
+            let window = Ask {
+                window: Some("Player".into()),
+                caller: who("one"),
+                ..need("Where?")
+            };
+            let number = calls.make(window, &[], 2).unwrap().number;
+            calls.answer(number, &correction(HERE), Some(bytes)).unwrap();
+            number
+        }
+
+        #[test]
+        fn the_two_people_point_on_one_picture_even_after_the_answer_was_taken() {
+            let calls = calls();
+            let original = first(&calls, STILL);
+            calls.take(original).unwrap();
+            let mut follow_up = again(original, EARLIER);
+            follow_up.caller.as_mut().unwrap().task = Some("The drums".into());
+            let second = calls.make(follow_up, &[], 4).unwrap();
+            let reference = second.on_picture.unwrap();
+            assert_eq!((reference.source, reference.mark), (original, EARLIER));
+            assert_eq!(calls.picture(second.number, 5).unwrap(), STILL);
+            assert!(calls.picture(original, 5).is_err());
+
+            let changed = correction(PictureMark { x: 10, ..HERE });
+            calls.answer(second.number, &changed, None).unwrap();
+            assert!(calls.picture(second.number, 6).is_err());
+            assert!(calls.store.read_picture(second.number).is_err());
+            assert_eq!(calls.one(second.number).unwrap().unwrap().answer, Some(changed));
+
+            let third = calls.make(again(second.number, HERE), &[], 7).unwrap();
+            assert_eq!(third.on_picture.unwrap().source, original);
+            assert_eq!(calls.picture(third.number, 8).unwrap(), STILL);
+            calls
+                .answer(third.number, &answer(Verdict::Said, Some("Yes")), None)
+                .unwrap();
+            assert_eq!(calls.one(original).unwrap().unwrap().answer, Some(correction(HERE)));
+        }
+
+        #[test]
+        fn a_follow_up_has_one_coordinate_space_and_never_adds_a_picture() {
+            let calls = calls();
+            let original = first(&calls, STILL);
+            let mut mixed = again(original, HERE);
+            mixed.window = Some("Other".into());
+            assert!(calls.make(mixed, &[], 3).is_err());
+            let mut mixed = again(original, HERE);
+            mixed.page = Some(page("5173").unwrap());
+            assert!(calls.make(mixed, &[], 3).is_err());
+            let outside = PictureMark {
+                width: u32::MAX,
+                ..HERE
+            };
+            assert!(calls.make(again(original, outside), &[], 3).is_err());
+            let second = calls.make(again(original, HERE), &[], 3).unwrap().number;
+            assert!(calls.answer(second, &correction(HERE), Some(STILL)).is_err());
+            assert!(calls.answer(second, &correction(outside), None).is_err());
+            let mut wrong = correction(HERE);
+            wrong.window_picture.as_mut().unwrap().width += 1;
+            assert!(calls.answer(second, &wrong, None).is_err());
+            assert_eq!(calls.picture(second, 4).unwrap(), STILL);
+            calls.withdraw(second).unwrap();
+            assert!(calls.picture(second, 4).is_err());
+        }
+
+        #[test]
+        fn no_picture_is_offered_outside_its_conversation_or_lifetime() {
+            let calls = calls();
+            let original = first(&calls, STILL);
+            let mut other = again(original, HERE);
+            for caller in [
+                who("two"),
+                None,
+                Some(Caller {
+                    agent: Some("Other".into()),
+                    ..who("one").unwrap()
+                }),
+            ] {
+                other.caller = caller;
+                assert!(calls.make(other.clone(), &[], 3).is_err());
+            }
+            let second = calls.make(again(original, HERE), &[], 4).unwrap().number;
+            let expired = KEPT_FOR + 3;
+            assert!(calls.picture(second, expired).is_err());
+            assert!(calls.make(again(original, HERE), &[], expired).is_err());
+            assert_eq!(calls.kept().unwrap().len(), 2);
+        }
+
+        #[test]
+        fn no_call_for_missing_truncated_or_resized_pictures() {
+            let calls = calls();
+            assert!(calls.make(again(42, HERE), &[], 2).is_err());
+            let asked = calls
+                .make(
+                    Ask {
+                        caller: who("one"),
+                        ..need("When?")
+                    },
+                    &[],
+                    2,
+                )
+                .unwrap();
+            assert!(calls.make(again(asked.number, HERE), &[], 3).is_err());
+            calls
+                .answer(asked.number, &answer(Verdict::Said, Some("Now")), None)
+                .unwrap();
+            assert!(calls.make(again(asked.number, HERE), &[], 4).is_err());
+            let mut resized = STILL.to_vec();
+            resized[19] = 17;
+            for bytes in [&STILL[..10], &STILL[..24], &resized] {
+                let number = first(&calls, bytes);
+                assert!(calls.make(again(number, HERE), &[], 4).is_err());
+            }
+            let number = first(&calls, STILL);
+            let waiting = calls.make(again(number, HERE), &[], 4).unwrap();
+            calls.store.remove(number).unwrap();
+            assert!(calls.picture(waiting.number, 4).is_err());
+        }
+
+        #[test]
+        fn the_same_words_at_different_places_ask_different_questions() {
+            let calls = calls();
+            let original = first(&calls, STILL);
+            let one = calls.make(again(original, HERE), &[], 3).unwrap();
+            let two = calls.make(again(original, EARLIER), &[], 4).unwrap();
+            let three = calls.make(again(original, HERE), &[], 5).unwrap();
+            assert_eq!(state_of(&calls, one.number), CallState::Replaced { by: three.number });
+            assert_eq!(state_of(&calls, two.number), CallState::Waiting);
+            assert_eq!(state_of(&calls, three.number), CallState::Waiting);
+        }
     }
 
     #[test]

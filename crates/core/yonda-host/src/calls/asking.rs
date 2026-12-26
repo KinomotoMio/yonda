@@ -2,7 +2,7 @@
 //! can take in at a glance.
 
 use yonda_protocol::ListeningPort;
-use yonda_protocol::call::{Call, Caller, Mark, Page, Version, Wants};
+use yonda_protocol::call::{Call, Caller, Mark, Page, PictureMark, Version, Wants};
 
 use super::{LONGEST_QUESTION, page};
 
@@ -29,6 +29,8 @@ pub struct Ask {
     pub marks: Vec<Mark>,
     pub versions: Vec<Version>,
     pub window: Option<String>,
+    /// An answered call number and a point or box on its still.
+    pub on_picture: Option<(u32, PictureMark)>,
     /// The project the agent works in.
     pub project: Option<String>,
     pub caller: Option<Caller>,
@@ -91,6 +93,13 @@ impl Ask {
         if self.marks.len() > MOST_MARKS {
             return Err(format!("more than {MOST_MARKS} places are too many to walk through"));
         }
+        if self.on_picture.is_some()
+            && (self.page.is_some() || !names.is_empty() || self.window.is_some() || !self.marks.is_empty())
+        {
+            return Err(
+                "--on uses an existing window picture; leave out --window, --page, --version and CSS selectors".into(),
+            );
+        }
         if !self.marks.is_empty() && self.page.is_none() && names.is_empty() {
             return Err("--at marks an element of a page; say which with --page".to_string());
         }
@@ -137,6 +146,7 @@ impl Ask {
             marks: self.marks,
             versions,
             window: self.window.as_deref().and_then(some),
+            on_picture: None,
             project,
             served_from,
             caller: self.caller,

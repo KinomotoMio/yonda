@@ -229,6 +229,20 @@ impl ServerMirror {
         }
     }
 
+    /// Gets the original PNG only when the person opens a question about that picture.
+    /// This may wait for the host, so keep it off the drawing thread.
+    pub fn picture(&self, number: u32) -> Result<Vec<u8>, YondaError> {
+        #[cfg(unix)]
+        {
+            self.mirror.picture(number).map_err(YondaError::new)
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = number;
+            Err(YondaError::new("calls are not available on this platform yet"))
+        }
+    }
+
     /// Hands the person's answer to a call made on the host, with a picture (PNG) of what
     /// they saw. Returns once it is kept there, so not on a thread that draws.
     pub fn answer(&self, number: u32, answer: Answer, picture: Option<Vec<u8>>) -> Result<(), YondaError> {

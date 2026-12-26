@@ -5,7 +5,8 @@ use std::sync::Arc;
 
 pub use yonda_host::calls::{CallState, Standing};
 pub use yonda_protocol::call::{
-    Answer, Call, Caller, Mark, Page, PictureMark, Pointed, Reply, Seen, Verdict, Version, Wants, WindowPicture,
+    Answer, Call, Caller, Mark, Page, PictureMark, PictureReference, Pointed, Reply, Seen, Verdict, Version, Wants,
+    WindowPicture,
 };
 
 use crate::YondaError;
@@ -55,6 +56,8 @@ pub struct Call {
     pub versions: Vec<Version>,
     #[uniffi(default = None)]
     pub window: Option<String>,
+    #[uniffi(default = None)]
+    pub on_picture: Option<PictureReference>,
     pub project: Option<String>,
     pub served_from: Option<String>,
     pub caller: Option<Caller>,
@@ -98,6 +101,16 @@ pub struct PictureMark {
     pub y: u32,
     pub width: u32,
     pub height: u32,
+}
+
+#[uniffi::remote(Record)]
+pub struct PictureReference {
+    pub source: u32,
+    pub source_at: u64,
+    pub app: String,
+    pub width: u32,
+    pub height: u32,
+    pub mark: PictureMark,
 }
 
 #[uniffi::remote(Record)]
@@ -234,6 +247,20 @@ impl CallDesk {
         #[cfg(not(unix))]
         {
             let _ = (number, seconds);
+            Err(YondaError::new("calls are not available on this platform yet"))
+        }
+    }
+
+    /// Gets the original PNG only when the person opens a question about that picture.
+    /// This may wait for the host, so keep it off the drawing thread.
+    pub fn picture(&self, number: u32) -> Result<Vec<u8>, YondaError> {
+        #[cfg(unix)]
+        {
+            self.calls.picture(number, crate::now()).map_err(YondaError::new)
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = number;
             Err(YondaError::new("calls are not available on this platform yet"))
         }
     }

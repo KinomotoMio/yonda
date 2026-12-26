@@ -114,6 +114,9 @@ pub struct Call {
     /// The application whose window to open for it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub window: Option<String>,
+    /// A place the agent points to on a window picture the person already shared.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_picture: Option<PictureReference>,
     /// Name of the project the page belongs to or, without a page, the agent works in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project: Option<String>,
@@ -188,6 +191,26 @@ pub struct PictureMark {
     pub height: u32,
 }
 
+impl PictureMark {
+    pub fn fits(self, width: u32, height: u32) -> bool {
+        let fits = |start: u32, length: u32, size: u32| length > 0 && start < size && length <= size - start;
+        fits(self.x, self.width, width) && fits(self.y, self.height, height)
+    }
+}
+
+/// A reference to the original answer, never a path or an image in the live call list.
+/// The mark is in the original image's pixels, before any fitting to a new window.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PictureReference {
+    pub source: u32,
+    pub source_at: u64,
+    pub app: String,
+    pub width: u32,
+    pub height: u32,
+    pub mark: PictureMark,
+}
+
 /// The frame the person chose to send from an application window. A mark, if any, is
 /// drawn in the picture too, so someone with an older version can still see it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -233,7 +256,7 @@ pub struct Answer {
     pub seen: Option<Seen>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pointed: Option<Pointed>,
-    /// A native window has pixels, not a page address or a CSS selector.
+    /// A native window has pixels. On an existing picture only the new coordinates travel.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub window_picture: Option<WindowPicture>,
     /// Where the picture of what they saw is, on the machine the call was made on. Filled in
@@ -387,6 +410,7 @@ mod tests {
             marks: Vec::new(),
             versions: Vec::new(),
             window: None,
+            on_picture: None,
             project: None,
             served_from: None,
             caller: None,
@@ -394,7 +418,7 @@ mod tests {
         let text = encode(&call);
 
         assert!(!text.contains("project") && text.contains("connectHost"), "{text}");
-        for absent in ["caller", "wants", "options", "marks", "versions"] {
+        for absent in ["caller", "wants", "options", "marks", "versions", "onPicture"] {
             assert!(!text.contains(absent), "{text}");
         }
         assert_eq!(decode(&text), Some(call));

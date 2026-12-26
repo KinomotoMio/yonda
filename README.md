@@ -281,6 +281,13 @@ marked PNG on the machine where it called, your words and the position in pixels
 top left. On this Mac, taking the picture needs Screen Recording permission. For a window
 of the other Mac, Yonda uses the picture already on screen. It never substitutes a display.
 
+The agent can point back. If your picture came from call 14, it can ask
+`yonda call "A beat earlier, here?" --on 14 --at 860,320`. You see the very same frame,
+even if you have moved the playhead or closed Logic Pro. The agent's mark is blue.
+Reply in words or point somewhere else. Only the reply and any new coordinates go back.
+For a box, use `--at x,y,width,height` in pixels from the top left. The picture belongs
+to the original conversation and is available for a week from the first call.
+
 - The agent needs `yonda` on its `PATH`. See [Terminal workflows](#terminal-workflows).
 - If no call reaches you, tell the agent to run `yonda doctor`.
 - Codex runs commands in a sandbox that may neither write to `~/.yonda` nor open an app.
@@ -313,7 +320,7 @@ Replace the placeholders before running these commands.
 
 | Command | Effect |
 |---|---|
-| `yonda call "<what it needs>" --task "<words>"` | Reach the person and wait for the answer. `--page` brings a page to try. `--window` names an app whose window they can point in. `yonda call --help` has the rest. |
+| `yonda call "<what it needs>" --task "<words>"` | Reach the person and wait for the answer. `--page` brings a page to try. `--window` names an app whose window they can point in. `--on` points back on their picture. `yonda call --help` has the rest. |
 | `yonda calls` | List the calls of the last week. Add a number to read one and its answer. |
 | `yonda hook` | For an agent's own hooks: tells it of calls, reminds it to make one while you are connected from another device, and notes for you that it stopped or waits. `yonda hook --help` says how to add it. |
 | `yonda doctor [<host>]` | Say what does not work on this Mac, or on the way to the host and there, and what to do about it. For programs there are `--json` and an [exit status](docs/platforms.md#installation-and-diagnostics). |

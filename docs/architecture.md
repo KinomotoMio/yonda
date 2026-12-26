@@ -456,7 +456,7 @@ connection carries latency-sensitive traffic once it is established.
 | Video of a window | datagrams on a direct QUIC connection over UDP; inside SSH where UDP does not get through | A late picture is worth nothing, so nothing may wait for a lost packet. | works (macOS) |
 | Input and client feedback about frame processing | a stream of the direct connection or SSH | Must arrive in order without queuing behind video. | works (macOS) |
 | Other programs and agents using Yonda | the `yonda` command | `yonda host ports`, `yonda host stop`, `yonda strategies`, `yonda call`, `yonda calls` and `yonda doctor` print JSON with `--json`. | CLI only |
-| An agent that needs the person, and their answer | files the agent's machine keeps for a week, under `~/.yonda/calls`; from another machine, `yonda host watch` tells of them and `yonda host answer` takes the answer | Neither has to be there while the other is. | works, on one machine or two |
+| An agent that needs the person, and their answer | files the agent's machine keeps for a week, under `~/.yonda/calls`. From another machine, `yonda host watch` lists calls, `yonda host picture` reads the still a question refers to, and `yonda host answer` takes the answer. | Neither has to be there while the other is. | works, on one machine or two |
 | That an agent stopped, or asks or waits for a permission in its conversation | a file for each conversation under `~/.yonda/notices`, for half a day at most; to another machine, `yonda host watch` tells of them | It is told late or not at all without harm, and only the latest matters. | works, on one machine or two |
 | What an open app says of itself: whether it shares windows, what macOS allows it | a file for each process under `~/.yonda/running`, written about once a minute, or every few seconds while something is not allowed, and removed when the app quits | Only the app can ask macOS about itself, and it listens on no socket while nothing is shared. | written by the full app, read by `yonda doctor` |
 | Numeric stream records | a separate SSH connection, even during a stream | Fetch a complete record for [analysis and pacing replay](streaming.md#finding-out-why-a-stream-behaves-as-it-does). | works (command only) |
@@ -753,6 +753,22 @@ is drawn into the PNG and described in the optional `windowPicture` field of the
 from the top left, with a single pixel for a point. The host checks that the mark fits and that
 the answer includes a picture. The existing `picture` path remains usable by older readers.
 Page selectors still travel in `pointed`.
+
+An agent can point back with `yonda call "Here?" --on 14 --at 860,320`. With four numbers
+the last two give the width and height of a box. The [host](../crates/core/yonda-host/src/calls/pictures.rs)
+checks that call 14 has a window picture, that its agent and session match, and that the
+mark fits. As with replacement, callers without an agent or session share one anonymous
+conversation. A change of task description is fine. An answer already read still counts.
+Asking about a later reply resolves to the same original. Its week starts with the first call.
+
+The optional `onPicture` in the new call carries the original number, time, application,
+dimensions and the agent's mark. Neither a path nor the PNG travels in that field. The
+viewer asks for the PNG on opening the question, locally or with `yonda host picture <number>`
+over SSH. The number names the **waiting question**. The host resolves and rechecks its
+source and reads only that answer's picture (up to 128 MiB). The viewer draws the new mark
+over the still. A correction uses `windowPicture` with the original dimensions and a new mark,
+without another image. Text alone needs neither. An older viewer can read the question but
+will miss the mark, so use a viewer that understands `onPicture` on the answering Mac.
 
 The person may be at another machine. While it is connected, the `yonda host watch` that
 tells it of the ports here tells it of the calls too: those that wait, the latest for
