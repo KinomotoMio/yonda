@@ -77,6 +77,7 @@ pub trait ServerObserver: Send + Sync {
     fn calling(&self, calls: Vec<HostCall>);
     /// Which agents there stopped or wait, after any of it changed.
     fn noticing(&self, notices: Vec<Notice>);
+    fn recipient(&self, selected: Option<bool>);
     /// The connection was lost and is being made again. Nothing is mirrored meanwhile.
     fn interrupted(&self);
     /// An attempt to reach it failed, at first or after an interruption. It is tried again.
@@ -169,6 +170,13 @@ pub struct ServerMirror {
 
 #[uniffi::export]
 impl ServerMirror {
+    pub fn report_activity(&self, activity: crate::notices::ViewerActivity) {
+        #[cfg(unix)]
+        self.mirror.report(activity);
+        #[cfg(not(unix))]
+        let _ = activity;
+    }
+
     /// Connects through the system `ssh`. `host` is anything `ssh <host>` accepts. Returns
     /// once ssh has read its settings, which is soon but not a matter of course. A port in use on this machine is replaced by another one. A
     /// `known` host was reached before, and is tried again until it answers, unless a person has
@@ -205,6 +213,7 @@ impl ServerMirror {
                         MirrorEvent::Serving { servers } => told.serving(servers),
                         MirrorEvent::Calling { calls } => told.calling(calls),
                         MirrorEvent::Noticing { notices } => told.noticing(notices),
+                        MirrorEvent::Recipient(selected) => told.recipient(selected),
                         MirrorEvent::Disconnected { .. } => told.interrupted(),
                         MirrorEvent::Unreached { trouble, said, .. } => told.unreached(ServerFailure { trouble, said }),
                         _ => {}

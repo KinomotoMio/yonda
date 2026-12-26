@@ -63,6 +63,20 @@ public final class AgentNews {
     /// The projects agents were heard of from, the latest last, and of those the ones nothing is told of.
     private(set) var projects: [String]
     private(set) var muted: Set<String>
+    var stops: Bool { didSet { defaults.set(stops, forKey: "notifyStops"); settle() } }
+    var waits: Bool { didSet { defaults.set(waits, forKey: "notifyWaits"); settle() } }
+    @ObservationIgnored private var local = true
+    @ObservationIgnored private var remote: Bool? = true
+
+    func select(local: Bool, remote: Bool?) {
+        self.local = local
+        self.remote = remote
+        settle()
+    }
+
+    private func receives(_ item: AgentNotice) -> Bool {
+        (item.host == nil ? local : remote == true) && (item.isHeldUp ? waits : stops)
+    }
 
     @ObservationIgnored var notices: (any NewsNotices)?
     /// The application in front of the person, on this Mac or among the windows of the other.
@@ -98,6 +112,8 @@ public final class AgentNews {
         self.defaults = defaults
         self.isAtTheScreen = isAtTheScreen
         self.now = now
+        stops = defaults.object(forKey: "notifyStops") as? Bool ?? true
+        waits = defaults.object(forKey: "notifyWaits") as? Bool ?? true
         projects = defaults.stringArray(forKey: Self.projectsKey) ?? []
         muted = Set(defaults.stringArray(forKey: Self.mutedKey) ?? [])
         told = Remembered(key: "toldNotices", defaults: defaults)
@@ -132,8 +148,8 @@ public final class AgentNews {
         settle()
         if !hasLooked {
             hasLooked = true
-            notices?.keepOnly(news: Set(here.filter { told.has($0.id) && !seen.has($0.id) }.map(Self.identifier)))
-            for item in all where told.has(item.id) { out[Self.identifier(of: item)] = [item.id] }
+            notices?.keepOnly(news: Set(here.filter { receives($0) && told.has($0.id) && !seen.has($0.id) }.map(Self.identifier)))
+            for item in all where receives(item) && told.has(item.id) { out[Self.identifier(of: item)] = [item.id] }
         }
     }
 
@@ -147,7 +163,13 @@ public final class AgentNews {
         let shown = standing.filter { !seen.has($0.id) && !isMuted($0) }.sorted { $0.notice.at > $1.notice.at }
         if shown != all { all = shown }
 
-        let news = shown.filter { !told.has($0.id) }
+        let audible = shown.filter(receives)
+        // Never replay old status banners after a handoff or a settings change.
+        // While negotiating, wait for the host to decide before marking anything quiet.
+        for item in shown where !receives(item) && (item.host == nil || remote != nil) && !told.has(item.id) {
+            told.add(item.id)
+        }
+        let news = audible.filter { !told.has($0.id) }
         if news.isEmpty {
             gatheredAt = nil
         } else if let gatheredAt, now.timeIntervalSince(gatheredAt) >= Self.together {
@@ -157,7 +179,7 @@ public final class AgentNews {
             gatheredAt = now
         }
 
-        let left = Set(shown.map(\.id))
+        let left = Set(audible.map(\.id))
         let over = out.filter { $0.value.isDisjoint(with: left) }.map(\.key)
         if !over.isEmpty {
             for identifier in over { out[identifier] = nil }
@@ -180,7 +202,7 @@ public final class AgentNews {
             if !told.has(item.id) || now.timeIntervalSince(since) >= Self.glance { seen.add(item.id) }
         }
         // Heard of again when the project is no longer muted, it would be no news.
-        for item in standing where isMuted(item) { told.add(item.id) }
+        for item in standing where isMuted(item) && !told.has(item.id) { told.add(item.id) }
     }
 
     private func tell(_ news: [AgentNotice]) {

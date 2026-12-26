@@ -56,7 +56,9 @@ public final class Session {
     @ObservationIgnored private var listing = 0
     @ObservationIgnored private var hasList = false
     /// Goes up whenever the person types or clicks in a window there, whichever it is.
-    @ObservationIgnored var touches = 0
+    @ObservationIgnored var touches = 0 {
+        didSet { if touches > oldValue { servers.interacted() } }
+    }
     @ObservationIgnored private var uses: UInt64 = 0
     @ObservationIgnored private var placed = 0
     /// Those who have the list kept up to date. The first of them does it.

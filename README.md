@@ -240,14 +240,22 @@ for a decision, for something only you know or can do, or to try what it made. S
 From then on Claude Code or Codex knows it can call you. While you are with it, it tells you in
 the conversation, as ever. When it is about to stop while you are connected to its Mac from
 another device with Yonda, it is reminded to call you if there is something only you can settle.
-Without such a connection it is not reminded, however long you touch nothing, nor while you have
-a window of that Mac open over there: you may be reading along.
+Sharing a window or the whole display still allows this reminder. In **Settings → Notifications**
+on the Mac running the agent, choose **Always** to get that behavior on a single Mac, or
+**Never** to skip the reminder. An agent can still make a call you ask for.
+
+**Follow me** sends alerts to the available Mac you most recently used to control this one,
+then to the most recently active viewer. They come here when no viewer is available. You can
+pick a specific connected Mac, this Mac, or all devices instead. Use matching versions of the
+full app and host command for single-device alerts. Older versions may notify independently.
 
 Beside calls, you are notified when an agent stops, with its last words, when Claude Code asks
 you something with options, and when either waits for a permission: on this Mac and from the
 one it is connected to, also with Yonda's windows closed. It only tells. A click leads to the
 window the agent runs in, where you answer. You hear nothing of an agent whose window you are
-in. Mute a project in the notification or in the settings. If you set the hook up before, run
+in. In Notifications, turn status alerts for stops and waits on or off separately. Open
+**Muted projects** to find a project or restore its alerts. These choices apply on this
+device and leave direct calls alone. If you set the hook up before, run
 `yonda hook --help` again for the entries that tell of questions and permissions.
 
 You can answer hours later. Claude Code goes on by itself then. Codex would have stopped
@@ -330,7 +338,7 @@ Replace the placeholders before running these commands.
 |---|---|
 | `yonda call "<what it needs>" --task "<words>"` | Reach the person and wait for the answer. `--page` brings a page to try. `--window` names an app whose window they can point in. `--on` points back on their picture. `yonda call --help` has the rest. |
 | `yonda calls` | List the calls of the last week. Add a number to read one and its answer. |
-| `yonda hook` | For an agent's own hooks: tells it of calls, reminds it to make one while you are connected from another device, and notes for you that it stopped or waits. `yonda hook --help` says how to add it. |
+| `yonda hook` | For an agent's own hooks: tells it of calls, reminds it according to your notification settings, and notes for you that it stopped or waits. `yonda hook --help` says how to add it. |
 | `yonda doctor [<host>]` | Say what does not work on this Mac, or on the way to the host and there, and what to do about it. For programs there are `--json` and an [exit status](docs/platforms.md#installation-and-diagnostics). |
 | `yonda up <host>` | Mirror project ports on the client. Keep it running to follow new servers and reconnect after interruptions. Press Control-C to stop. |
 | `yonda stop <host> <port>` | Stop the dev server on a port of the host, with whatever would start it again, and say what came of it. One with an agent at work inside is left running. `--force` ends a server that does not stop. |

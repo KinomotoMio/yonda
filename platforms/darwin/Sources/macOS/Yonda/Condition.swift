@@ -62,6 +62,7 @@ final class Condition {
         // The system only knows applications in a bundle.
         let settings = Bundle.main.bundlePath.hasSuffix(".app") ? await UNUserNotificationCenter.current().notificationSettings() : nil
         let notices = settings.map { Notices($0.authorizationStatus) }
+        calls.setAlertsAllowed(notices != .denied)
         let hasBanner = settings.map { $0.alertSetting == .enabled && $0.alertStyle != .none }
         sharing.refreshPermissions()
         lacksSomething =

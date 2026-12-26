@@ -181,6 +181,9 @@ public final class Calls {
     @ObservationIgnored private var elsewhere: [Asked] = []
     @ObservationIgnored private var notices: (any CallNotices)?
     @ObservationIgnored private var known: Set<Asked.ID> = []
+    @ObservationIgnored private var announcedHere: Set<Asked.ID> = []
+    @ObservationIgnored private var local = true
+    @ObservationIgnored private var remote: Bool? = true
     /// For a Mac that could not be told that the person said not now.
     @ObservationIgnored private var delays: [Asked.ID: Date] = [:]
     @ObservationIgnored private var watch: Task<Void, Never>?
@@ -267,11 +270,17 @@ public final class Calls {
 
     private func isWaiting(_ id: Asked.ID) -> Bool { all.contains { $0.id == id && $0.state == .waiting } }
 
+    package func setAlertsAllowed(_ allowed: Bool) {
+        servers?.acceptsAlerts = allowed
+    }
+
     public func start() {
         guard watch == nil else { return }
         watch = Task { [weak self] in
             while !Task.isCancelled {
                 guard let self else { return }
+                self.servers?.reportActivity()
+                self.select(local: await Task.detached { notifyHere() }.value, remote: self.remote)
                 await self.look()
                 await self.news.look()
                 try? await Task.sleep(for: .seconds(1), tolerance: .milliseconds(500))
@@ -292,6 +301,10 @@ public final class Calls {
 
     func follow(_ servers: HostServers, label: @escaping () -> String) {
         self.servers = servers
+        servers.onRecipient = { [weak self] selected in
+            guard let self else { return }
+            self.select(local: self.local, remote: selected)
+        }
         servers.onCalls = { [weak self] calls, areOutOfReach in
             let host = label()
             self?.elsewhere = calls.map {
@@ -302,6 +315,14 @@ public final class Calls {
             }
             self?.settle()
         }
+    }
+
+    func select(local: Bool, remote: Bool?) {
+        guard self.local != local || self.remote != remote else { return }
+        self.local = local
+        self.remote = remote
+        news.select(local: local, remote: remote)
+        settle()
     }
 
     func look() async {
@@ -337,13 +358,18 @@ public final class Calls {
         let now = now()
         let off = Set(all.filter { $0.state == .waiting && ($0.later ?? .distantPast) > now }.map(\.id))
         if off != putOff { putOff = off }
+        // Every window can answer. Only the selected device asks macOS for a banner.
+        // Moving back to a device does not ring it twice for the same question.
         let due = due
-        for asked in due where known.insert(asked.id).inserted && asked.place != attended {
+        known.formIntersection(due.map(\.id))
+        let audible = due.filter { $0.host == nil ? local : remote == true }
+        for asked in audible where known.insert(asked.id).inserted && asked.place != attended {
+            announcedHere.insert(asked.id)
             notices?.announce(asked)
         }
-        let over = known.subtracting(due.map(\.id))
+        let over = announcedHere.subtracting(audible.map(\.id))
         if !over.isEmpty {
-            known.subtract(over)
+            announcedHere.subtract(over)
             notices?.takeBack(Array(over))
         }
     }

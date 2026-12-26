@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Observation
 import YondaCore
@@ -17,6 +18,32 @@ public final class HostServers {
     }
 
     private(set) var state = State.off
+    @ObservationIgnored var onRecipient: ((Bool?) -> Void)?
+    @ObservationIgnored private var lastInteraction: Date?
+    @ObservationIgnored private lazy var identity: (String, String) = {
+        let defaults = UserDefaults.standard
+        let key = "notificationViewerID"
+        let id = defaults.string(forKey: key) ?? UUID().uuidString
+        defaults.set(id, forKey: key)
+        return (id, String((Host.current().localizedName ?? "Mac").prefix(50)))
+    }()
+
+    func interacted() { lastInteraction = Date() }
+
+    /// Only elapsed time, never the input or the name of the application being used.
+    @ObservationIgnored var acceptsAlerts = true
+
+    func reportActivity() {
+        // Standalone viewers can mirror servers but do not run the notification desk.
+        guard onRecipient != nil, let mirror else { return }
+        let idle = [CGEventType.keyDown, .mouseMoved, .leftMouseDown, .rightMouseDown, .scrollWheel]
+            .map { CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: $0) }.min() ?? 0
+        let (device, label) = identity
+        mirror.reportActivity(activity: ViewerActivity(
+            device: device, label: label, available: acceptsAlerts && !screenIsLocked(),
+            idle: UInt64(min(86400, max(0, idle))),
+            interaction: lastInteraction.map { UInt64(min(86400, max(0, -$0.timeIntervalSinceNow))) }))
+    }
     /// Why the last attempt to reach the host failed, while it is tried again.
     private(set) var unreached: ServerFailure?
     private(set) var hostname: String?
@@ -80,7 +107,9 @@ public final class HostServers {
             return
         }
         switch result {
-        case .success(let mirror): self.mirror = mirror
+        case .success(let mirror):
+            self.mirror = mirror
+            reportActivity()
         case .failure(let error): ended(problem: ServerFailure(trouble: .other, said: message(of: error)))
         }
     }
@@ -90,6 +119,7 @@ public final class HostServers {
         observer?.servers = nil
         observer = nil
         state = .off
+        lastInteraction = nil
         unreached = nil
         hostname = nil
         forget()
@@ -158,6 +188,7 @@ public final class HostServers {
 
     /// Nobody has said that anything stopped, so all of it stands.
     fileprivate func interrupted() {
+        onRecipient?(nil)
         state = .connecting
         // Without a list there is nothing to stand.
         if running != nil { outage.begin() }
@@ -200,6 +231,7 @@ public final class HostServers {
         func connected(hostname: String?) { onMain { $0.connected(hostname: hostname) } }
         func serving(servers: [DevServer]) { onMain { $0.serving(servers) } }
         func calling(calls: [HostCall]) { onMain { $0.calling(calls) } }
+        func recipient(selected: Bool?) { onMain { $0.onRecipient?(selected) } }
         func noticing(notices: [Notice]) { onMain { $0.noticing(notices) } }
         func interrupted() { onMain { $0.interrupted() } }
         func unreached(problem: ServerFailure) { onMain { $0.unreached(problem) } }

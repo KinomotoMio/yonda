@@ -60,6 +60,51 @@ private final class Scene {
 struct NewsTests {
     private let scene = Scene()
 
+    @Test func aQuietDeviceKeepsTheNewsButNeverReplaysOldBanners() async {
+        scene.news.select(local: false, remote: true)
+        scene.stop("a")
+        await scene.pass(6)
+        #expect(scene.news.all.count == 1)
+        scene.news.select(local: true, remote: false)
+        await scene.pass(6)
+        #expect(scene.told.announced.isEmpty)
+        scene.stop("b")
+        await scene.pass(6)
+        #expect(scene.told.announced == [["b"]])
+        scene.news.select(local: false, remote: true)
+        #expect(scene.told.takenBack == ["notice//b"])
+    }
+
+    @Test func aViewerWaitsForSelectionBeforeShowingAnAlert() async throws {
+        let servers = TestMirrors().servers()
+        scene.news.follow(servers) { "there" }
+        scene.news.select(local: true, remote: nil)
+        scene.stop("a")
+        servers.onNotices?(scene.desk.all)
+        scene.desk.all = []
+        await scene.pass(6)
+        #expect(scene.told.announced.isEmpty)
+        scene.news.select(local: true, remote: true)
+        await scene.pass(6)
+        #expect(scene.told.announced == [["a"]])
+    }
+
+    @Test func stopAndWaitFiltersPersistIndependentlyOfProjectExceptions() async {
+        scene.news.set("Project 21", muted: true)
+        scene.news.stops = false
+        scene.open()
+        #expect(!scene.news.stops && scene.news.waits)
+        for index in 1...50 { scene.stop("s\(index)", project: "Project \(index)") }
+        scene.stop("waiting", about: .permission)
+        await scene.pass(6)
+        #expect(scene.told.announced == [["waiting"]])
+        #expect(scene.news.matchingProjects("  PROJECT 21 ") == ["Project 21"])
+        #expect(scene.news.muted == ["Project 21"])
+        scene.news.waits = false
+        scene.open()
+        #expect(!scene.news.stops && !scene.news.waits)
+    }
+
     @Test func anAgentThatStoppedIsToldOnceAndTakenBackWhenItGoesOn() async {
         scene.stop("a")
         await scene.pass(1)

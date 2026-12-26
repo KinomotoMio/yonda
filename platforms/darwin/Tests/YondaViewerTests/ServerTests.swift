@@ -11,6 +11,7 @@ final class TestMirrors: Sendable {
         let stopped = Mutex(false)
         let answers = Mutex<[(number: UInt32, answer: Answer, picture: Data?)]>([])
         let pictures = Mutex<[UInt32: Data]>([:])
+        func reportActivity(activity: ViewerActivity) {}
         func picture(number: UInt32) throws -> Data {
             guard let png = pictures.withLock({ $0[number] }) else { throw CocoaError(.fileNoSuchFile) }
             return png

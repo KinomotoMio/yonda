@@ -48,6 +48,26 @@ struct CallTests {
     private let notices = Notices()
     private var calls: Calls { Calls(desk: CallDesk.open(directory: state.directory.path), notices: notices) }
 
+    @Test func aPendingCallIsStillAnswerableOnTheQuietDevice() async throws {
+        let calls = calls
+        calls.select(local: false, remote: true)
+        try state.call(1)
+        await calls.look()
+        #expect(notices.announced.isEmpty)
+        #expect(calls.waiting.map(\.call.number) == [1])
+        calls.select(local: true, remote: false)
+        #expect(notices.announced == ["/1"])
+        calls.select(local: false, remote: true)
+        #expect(notices.takenBack == ["/1"])
+        calls.select(local: true, remote: false)
+        #expect(notices.announced == ["/1"])
+        calls.select(local: false, remote: true)
+        let call = try #require(calls.waiting.first)
+        try await calls.answer(call, with: Answer(at: 1, verdict: .good, words: nil, seen: nil, pointed: nil, picture: nil), picture: nil)
+        await calls.look()
+        #expect(calls.waiting.isEmpty)
+    }
+
     @Test func eachCallIsAnnouncedOnceAndTakenBackWhenItNoLongerWaits() async throws {
         let calls = calls
         try state.call(1)

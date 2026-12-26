@@ -85,3 +85,88 @@ pub fn person_is_at_the_screen() -> bool {
     #[cfg(not(unix))]
     true
 }
+
+pub use yonda_protocol::attention::{AlertSettings, Reminders, ViewerActivity};
+
+#[uniffi::remote(Enum)]
+pub enum Reminders {
+    Always,
+    Remote,
+    Never,
+}
+
+#[uniffi::remote(Record)]
+pub struct AlertSettings {
+    pub reminders: Reminders,
+    pub destination: String,
+    pub label: String,
+}
+
+#[uniffi::remote(Record)]
+pub struct ViewerActivity {
+    pub device: String,
+    pub label: String,
+    pub available: bool,
+    pub idle: u64,
+    pub interaction: Option<u64>,
+}
+
+#[uniffi::export]
+pub fn alert_settings() -> AlertSettings {
+    #[cfg(unix)]
+    return yonda_unix::attention::preferences();
+    #[cfg(not(unix))]
+    AlertSettings::default()
+}
+
+#[uniffi::export]
+pub fn save_alert_settings(settings: AlertSettings) -> Result<(), YondaError> {
+    #[cfg(unix)]
+    return yonda_unix::attention::save(&settings).map_err(YondaError::new);
+    #[cfg(not(unix))]
+    Err(YondaError::new("Not available"))
+}
+
+#[derive(uniffi::Record)]
+pub struct AlertViewer {
+    pub device: String,
+    pub label: String,
+    pub available: bool,
+    pub selected: bool,
+}
+
+#[uniffi::export]
+pub fn alert_viewers() -> Vec<AlertViewer> {
+    #[cfg(unix)]
+    {
+        let live = yonda_unix::attention::viewers();
+        let settings = alert_settings();
+        let at = crate::now();
+        live.iter()
+            .map(|v| AlertViewer {
+                device: v.activity.device.clone(),
+                label: v.activity.label.clone(),
+                available: v.activity.available,
+                selected: yonda_host::attention::receives(&settings, &live, Some(v.connection), at),
+            })
+            .collect()
+    }
+    #[cfg(not(unix))]
+    Vec::new()
+}
+
+#[uniffi::export]
+pub fn notify_here() -> bool {
+    #[cfg(unix)]
+    return yonda_unix::attention::notify_here();
+    #[cfg(not(unix))]
+    true
+}
+
+#[uniffi::export]
+pub fn screen_is_locked() -> bool {
+    #[cfg(unix)]
+    return yonda_unix::presence::is_locked().unwrap_or(false);
+    #[cfg(not(unix))]
+    false
+}
