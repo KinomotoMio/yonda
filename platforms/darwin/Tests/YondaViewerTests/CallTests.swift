@@ -475,7 +475,8 @@ struct SystemNoticesTests {
         system.announce(asked)
         for _ in 0..<200 where center.contents.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
         let info = try #require(center.contents.first?.userInfo)
-        #expect(center.kinds.first?.actions.map(\.identifier) == ["later"])
+        let category = try #require(center.kinds.first { $0.identifier == asked.id })
+        #expect(category.actions.map(\.identifier) == ["later"])
         #expect(info["picture"] as? Bool == true && info["source"] == nil)
         await system.followed(try #require(SystemNotices.About(info)), by: UNNotificationDefaultActionIdentifier, typed: nil)
         #expect(calls.takeWanted() == asked.place)
@@ -674,6 +675,9 @@ struct LivePageTests {
 
     @Test func aMarkIsBroughtIntoViewWhereItScrollsAndFollowed() async throws {
         let page = try await page()
+        // This fixture is detached. Let WebKit report scroll and layout changes as
+        // it would for the visible page whose marks the person is following.
+        page.view.web.configuration.preferences.inactiveSchedulingPolicy = .none
         try await fill(
             page, tall: true,
             with: "<header style=\"position: sticky; top: 0; height: 60px; background: white\">Top</header><div style=\"height: 900px\"></div>"
