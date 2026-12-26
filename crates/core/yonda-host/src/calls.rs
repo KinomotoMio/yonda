@@ -66,6 +66,8 @@ pub trait CallStore: Send + Sync {
     fn add(&self, call: &Call) -> io::Result<bool>;
     /// Keeps the answer, and the picture (PNG) with it. `false` when there is an answer already.
     fn answer(&self, number: u32, answer: &Answer, picture: Option<&[u8]>) -> io::Result<bool>;
+    /// Reads only the picture kept with this answer. No path supplied by a caller is used.
+    fn read_picture(&self, number: u32) -> io::Result<Vec<u8>>;
     fn close(&self, number: u32, closed: &Closed) -> io::Result<()>;
     /// Notes when the person is to be told again, in seconds since 1970.
     fn put_off(&self, number: u32, until: u64) -> io::Result<()>;
@@ -376,7 +378,7 @@ pub(crate) mod tests {
     use super::*;
 
     #[derive(Default)]
-    pub(crate) struct Memory(Mutex<BTreeMap<u32, Kept>>);
+    pub(crate) struct Memory(Mutex<BTreeMap<u32, Kept>>, Mutex<BTreeMap<u32, Vec<u8>>>);
 
     impl CallStore for Memory {
         fn numbers(&self) -> io::Result<Vec<u32>> {
@@ -401,9 +403,20 @@ pub(crate) mod tests {
             all.insert(call.number, kept);
             Ok(true)
         }
-        fn answer(&self, number: u32, answer: &Answer, _: Option<&[u8]>) -> io::Result<bool> {
+        fn answer(&self, number: u32, answer: &Answer, picture: Option<&[u8]>) -> io::Result<bool> {
+            if let Some(bytes) = picture {
+                self.1.lock().unwrap().insert(number, bytes.to_vec());
+            }
             self.0.lock().unwrap().get_mut(&number).unwrap().answer = Some(answer.clone());
             Ok(true)
+        }
+        fn read_picture(&self, number: u32) -> io::Result<Vec<u8>> {
+            self.1
+                .lock()
+                .unwrap()
+                .get(&number)
+                .cloned()
+                .ok_or(io::ErrorKind::NotFound.into())
         }
         fn close(&self, number: u32, closed: &Closed) -> io::Result<()> {
             self.0.lock().unwrap().get_mut(&number).unwrap().closed = Some(*closed);
@@ -423,6 +436,7 @@ pub(crate) mod tests {
         }
         fn remove(&self, number: u32) -> io::Result<()> {
             self.0.lock().unwrap().remove(&number);
+            self.1.lock().unwrap().remove(&number);
             Ok(())
         }
     }

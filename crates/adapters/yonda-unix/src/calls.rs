@@ -13,7 +13,7 @@
 //! of one.
 
 use std::fs::{self, DirBuilder, OpenOptions};
-use std::io::{self, ErrorKind, Write};
+use std::io::{self, ErrorKind, Read, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -30,6 +30,9 @@ const PICTURE: &str = "picture.png";
 const TAKEN: &str = "taken";
 const WAITED: &str = "waited";
 const LATER: &str = "later";
+
+/// Limit both disk reads and the corresponding SSH response, even if a file grows.
+pub(crate) const PICTURE_LIMIT: u64 = 128 * 1024 * 1024;
 
 /// The calls kept on this machine for this user.
 pub fn here() -> Calls {
@@ -119,6 +122,27 @@ impl CallStore for CallDirectory {
         }
         put(&directory, ANSWER, encode(answer).as_bytes())?;
         Ok(true)
+    }
+
+    fn read_picture(&self, number: u32) -> io::Result<Vec<u8>> {
+        let directory = self.of(number);
+        if !fs::symlink_metadata(&directory)?.is_dir() {
+            return Err(ErrorKind::InvalidData.into());
+        }
+        let file = OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(directory.join(PICTURE))?;
+        let metadata = file.metadata()?;
+        if !metadata.is_file() || metadata.len() > PICTURE_LIMIT {
+            return Err(ErrorKind::InvalidData.into());
+        }
+        let mut bytes = Vec::new();
+        file.take(PICTURE_LIMIT + 1).read_to_end(&mut bytes)?;
+        if bytes.is_empty() || bytes.len() as u64 > PICTURE_LIMIT {
+            return Err(ErrorKind::InvalidData.into());
+        }
+        Ok(bytes)
     }
 
     fn close(&self, number: u32, closed: &Closed) -> io::Result<()> {
@@ -227,6 +251,23 @@ mod tests {
             page: Some(page(at).unwrap()),
             ..Ask::default()
         }
+    }
+
+    #[test]
+    fn a_picture_is_read_only_from_its_own_call() {
+        let scratch = Scratch::new("read-picture");
+        let store = CallDirectory(scratch.0.join("calls"));
+        assert!(store.read_picture(1).is_err());
+        let call = under(&scratch.0).make(about("5173/a"), &[], 1).unwrap();
+        let file = store.of(call.number).join(PICTURE);
+        store.answer(call.number, &good(), Some(b"a picture")).unwrap();
+        assert_eq!(store.read_picture(call.number).unwrap(), b"a picture");
+        fs::remove_file(&file).unwrap();
+        std::os::unix::fs::symlink(store.of(call.number).join(CALL), &file).unwrap();
+        assert!(store.read_picture(call.number).is_err());
+        fs::remove_file(&file).unwrap();
+        fs::File::create(file).unwrap().set_len(PICTURE_LIMIT + 1).unwrap();
+        assert!(store.read_picture(call.number).is_err());
     }
 
     #[test]
