@@ -178,9 +178,10 @@ forwarding have separate controls.
   under **⋯**, or a click with **Command**, gives one a window of its own here, and a small window
   mark in the list says that it has one. Closing that window ends the view only. After the
   connection was lost, each comes back by itself unless its window has closed there meanwhile. Two
-  windows of one application are heard once, and beside a display nothing else is. If both
-  pictures move on a slow connection, the one you work in falls behind and may stop: close the
-  other or cover it, which stops its picture. Whether an application goes on
+  windows of one application are heard once, and beside a display nothing else is. With
+  automatic bitrate, the last visible window you used has priority. The other picture
+  updates less often to leave room for it. Both Macs need this feature. On a slow link
+  covering or minimizing the other window stops its picture altogether. Whether an application goes on
   drawing while another window covers it on the host is up to that application, and has not been
   checked.
 - Resizing a window on the host

@@ -767,6 +767,11 @@ impl WindowConnection {
         self.client.rest(resting).map_err(YondaError::new)
     }
 
+    /// Limit an automatic stream while the person works in another window.
+    pub fn background(&self, bitrate: Option<u32>) -> Result<(), YondaError> {
+        self.client.background(bitrate).map_err(YondaError::new)
+    }
+
     /// Tell the host whether to send what sounds in the window that is open. It holds for
     /// this connection, whatever window is open. The observer hears `hears`.
     pub fn hear(&self, on: bool) -> Result<(), YondaError> {

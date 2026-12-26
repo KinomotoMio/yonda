@@ -253,6 +253,7 @@ of the stream.
 | `turn` | The pacer was asked whether to stop or go on, as it is several times a second. |
 | `probe` | The pacer asked for a probe: datagrams that carry nothing, so many bytes in so many of them at such a rate, to find out whether the path carries that. |
 | `rate` | What the pacer aims for from here on, in bits and frames a second. |
+| `background` | The viewer's ceiling in bits per second after pacing. Zero clears it. Replay preserves the ceiling alongside the pacer's own decisions. |
 | `stopped`, `resumed` | The pacer stopped the stream, or started it again. |
 | `keyframe` | The frame with this timestamp was a keyframe. |
 | `mend` | The frame with this timestamp mends: built only on frames the client said it decoded, and sent because the client could not use what came before. |
@@ -511,9 +512,49 @@ frames come straight through however much is sent.
 
 ### Several windows at once
 
-Each window is a stream of its own, paced as if it were alone. With `windows` before the
-seconds, the [bench](../crates/adapters/yonda-direct/examples/weak_paths.rs) opens several over
-one path, over direct connections that share it or in one SSH connection.
+Each window has its own pacer. The viewer gives priority to the last visible window used.
+With two visible, it sets a ceiling on the other's automatic rate. It starts at 250 kbit/s,
+then uses a quarter of the smaller of the foreground target and recent sending rate,
+rounded down in 250 kbit/s steps, between 250 kbit/s and 4 Mbit/s. Above 150 ms reported
+delay the ceiling returns to 250 kbit/s. These are conservative starting values. Even on
+a fast link a quiet foreground can leave a moving background at five frames a second.
+
+The host applies the ceiling after pacing, before taking out sound and repair traffic.
+It allows one frame per 50 kbit/s, at least one and at most 15 per second, never more
+than the pacer asks for. It suppresses background probes. The foreground pacer runs as
+usual. Switching windows or removing the limit needs no new capture. A bitrate chosen
+by the viewer stays fixed. Each viewer coordinates only its own streams.
+
+#### Comparing two moving windows
+
+```bash
+cargo run --release -p yonda-direct --example weak_paths pair 20
+```
+
+The [bench](../crates/adapters/yonda-direct/examples/weak_paths.rs) runs the same two
+moving screens with independent pacing and then with the viewer's ceiling. Each row
+shows the middle run by foreground median delay out of three, after four seconds of
+warm-up and 20 seconds of measurement. The path has 40 ms round trip, up to 4 ms jitter
+each way, 0.1% loss and 300 ms of queue. Both use `steps` and `ltr:spare=0.5`.
+Frame delay is measured by the simulated viewer. The encoder and network are simulated,
+with no audio, decoding, display or input. December 2026.
+
+| Path | Foreground p50 / p95 ms, independent | With limit | Foreground fps before → after | Background fps before → after |
+|---|---:|---:|---:|---:|
+| 3 Mbit/s direct | 298 / 317 | 66 / 91 | 13.1 → 20.1 | 5.0 → 9.7 |
+| 3 Mbit/s SSH | 349 / 1557 | 81 / 135 | 13.5 → 27.8 | 13.4 → 9.1 |
+| 20 Mbit/s direct | 288 / 322 | 43 / 241 | 14.0 → 53.0 | 10.4 → 13.1 |
+| 20 Mbit/s SSH | 39 / 1297 | 48 / 343 | 33.5 → 58.1 | 31.6 → 12.4 |
+
+Runs vary. On the narrow direct path, one independent run showed no foreground frames
+during measurement. With the limit, the three medians ranged from 64 to 77 ms. On the
+wider SSH path median delay rose 9 ms while tail delay fell. The cost is less motion
+in the background, especially over SSH.
+
+#### Independent streams
+
+With `windows` the bench opens several streams without coordination over one path,
+using direct connections that share it or a single SSH connection.
 
 ```bash
 cargo run --release -p yonda-direct --example weak_paths windows 20
@@ -536,8 +577,7 @@ sent. At 3 Mbit/s one more that moves already more than doubles the delay, and o
 connection one turn in three showed no picture at all, with one other as with three. There the
 streams together sent up to 11.6 Mbit/s into a path of 3, and up to 58 into one of 20: `steps`
 goes by frames that were shown, and learns little where hardly any come through. The turns lie far
-apart. Therefore two windows are open at once and not four, which makes this rarer and does not
-solve it. A pacer that knows of the other streams would.
+apart. This is why the viewer allows two windows and gives one of them priority.
 
 The same with the app's own test pattern, which always changes, over a real `ssh` whose
 connection was let through at 3 Mbit/s with 40 ms: the time until the host heard that a frame was

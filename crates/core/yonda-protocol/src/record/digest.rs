@@ -125,6 +125,7 @@ pub fn periods(lines: &[Line], seconds: u64) -> Vec<Period> {
             | Event::ProbeArrived { .. }
             | Event::Mend { .. }
             | Event::Gaps { .. }
+            | Event::Background { .. }
             | Event::Sound { .. } => {}
             Event::Rate {
                 bitrate,
@@ -335,6 +336,7 @@ pub fn measures(lines: &[Line]) -> Measures {
             | Event::ProbeArrived { .. }
             | Event::Direct { .. }
             | Event::Path(_)
+            | Event::Background { .. }
             | Event::Sound { .. } => {}
         }
     }

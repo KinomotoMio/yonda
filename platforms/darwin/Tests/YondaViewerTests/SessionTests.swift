@@ -16,6 +16,7 @@ final class TestConnection: WindowConnectionProtocol {
         var rejectOpen = false
         var input = [InputEvent]()
         var rests = [Bool]()
+        var limits = [UInt32?]()
         var hears = [Bool]()
         var turns = 0
         var acts = [Act]()
@@ -43,6 +44,7 @@ final class TestConnection: WindowConnectionProtocol {
     func input(event: InputEvent) { calls.withLock { $0.input.append(event) } }
     func shown(timestampUs: UInt64) {}
     func requestKeyframe() {}
+    func background(bitrate: UInt32?) { calls.withLock { $0.limits.append(bitrate) } }
     func rest(resting: Bool) { calls.withLock { $0.rests.append(resting) } }
     func hear(on: Bool) { calls.withLock { $0.hears.append(on) } }
     func nextSound() -> SoundTurn {

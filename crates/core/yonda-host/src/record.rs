@@ -28,6 +28,7 @@ struct Kept {
     lines: VecDeque<Line>,
     /// What the pacer aimed for before the first line still kept, once lines have gone.
     aimed_before: Option<Event>,
+    background_before: Option<Event>,
 }
 
 impl Record {
@@ -62,12 +63,13 @@ impl Record {
     pub fn note_at(&self, us: u64, event: Event) {
         let mut kept = self.kept.lock().unwrap();
         if kept.lines.len() >= MOST_LINES
-            && let Some(Line {
-                event: event @ Event::Rate { .. },
-                ..
-            }) = kept.lines.pop_front()
+            && let Some(line) = kept.lines.pop_front()
         {
-            kept.aimed_before = Some(event);
+            match line.event {
+                Event::Rate { .. } => kept.aimed_before = Some(line.event),
+                Event::Background { bitrate } => kept.background_before = (bitrate != 0).then_some(line.event),
+                _ => {}
+            }
         }
         kept.lines.push_back(Line { us, event });
     }
@@ -76,12 +78,14 @@ impl Record {
     /// says what the pacer was aiming for by then.
     pub fn lines(&self) -> Vec<Line> {
         let kept = self.kept.lock().unwrap();
-        let aimed = kept
-            .aimed_before
-            .clone()
-            .zip(kept.lines.front())
-            .map(|(event, first)| Line { us: first.us, event });
-        aimed.into_iter().chain(kept.lines.iter().cloned()).collect()
+        let before = kept.aimed_before.iter().chain(&kept.background_before);
+        before
+            .map(|event| Line {
+                us: kept.lines[0].us,
+                event: event.clone(),
+            })
+            .chain(kept.lines.iter().cloned())
+            .collect()
     }
 
     /// The record as text, as it leaves the program.
@@ -201,6 +205,13 @@ mod tests {
             }
         );
         assert_eq!(lines[1].event, Event::Turn {});
+
+        let limit = Event::Background { bitrate: 250_000 };
+        record.note_at(MOST_LINES as u64 + 2, limit.clone());
+        for us in 3..MOST_LINES as u64 + 3 {
+            record.note_at(MOST_LINES as u64 + us, Event::Turn {});
+        }
+        assert_eq!(record.lines()[1].event, limit);
     }
 
     #[test]

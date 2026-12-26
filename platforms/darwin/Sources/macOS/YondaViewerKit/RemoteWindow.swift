@@ -41,7 +41,25 @@ final class RemoteWindow {
     /// The picture's upper edge, to go on behind what is above it.
     private(set) var pictureEdge: PictureEdge?
     /// How the stream is doing, as the host last reported it.
-    var stats: StreamStats?
+    var stats: StreamStats? {
+        didSet { if stats != nil { session.shareBandwidth() } }
+    }
+    @ObservationIgnored private var background: UInt32?
+
+    var hasVisibleStream: Bool {
+        phase == .connected && selection != nil && !isLeft && !unseen.isResting
+    }
+
+    func limitBackground(to limit: UInt32?) {
+        guard let connection, limit != background else { return }
+        do {
+            try connection.background(bitrate: limit)
+            background = limit
+        } catch {
+            // The next report or connection tries again.
+        }
+    }
+
     /// What there is to hear of the other Mac: unknown from one that does not say.
     enum Sound: Equatable {
         case unknown, on, off
@@ -146,6 +164,7 @@ final class RemoteWindow {
         unseen.changed = { [weak self] resting in
             debugLog(resting ? "nobody sees the picture: resting" : "the picture is seen again")
             try? self?.connection?.rest(resting: resting)
+            self?.session.shareBandwidth()
         }
         video.willPaste = { [weak self] in self?.bringClipboard() }
         video.willPasteFiles = { [weak self] in
@@ -281,6 +300,9 @@ final class RemoteWindow {
         listener?.window = nil
         connection?.disconnect()
         connection = nil
+        background = nil
+        stats = nil
+        session.shareBandwidth()
         listener = nil
         player.stop()
         hasSoundAnswer = false
@@ -315,7 +337,13 @@ final class RemoteWindow {
     /// Whether it was asked for.
     func open(_ window: UInt32) -> Bool {
         let next = nextViewerState(state: viewer, event: .open(window: window))
-        guard next != viewer, ask(for: window) else { return false }
+        guard next != viewer else { return false }
+        // Give the other picture its share before the opening keyframe.
+        session.shareBandwidth(opening: self)
+        guard ask(for: window) else {
+            session.shareBandwidth()
+            return false
+        }
         viewer = next
         problem = nil
         told = []

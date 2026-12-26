@@ -12,6 +12,8 @@
 //! stream of its own as in the viewer. One is worked in. The others move all the time too, or
 //! stand still. `/ssh` in the place of the transport carries them all in one SSH connection.
 //!
+//! With `pair`, compare two moving windows with and without the viewer's background limit.
+//!
 //! The host's session, the direct connection and the client are the real ones. Between
 //! them is a path made up here: it holds packets up, loses some, lets only so many through
 //! and at times stands still. What it loses is drawn from a fixed sequence, so every
@@ -33,6 +35,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Barrier, Condvar, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use yonda_client::several::background_bitrate;
 use yonda_client::window::{ConnectionFailure, Connector, Shortcut, WindowClient, WindowObserver};
 use yonda_direct::{Direct, Listener};
 use yonda_host::share::{Chosen, FrameSink, Picture, Refusal, Serving, WindowProvider, serve};
@@ -603,11 +606,33 @@ struct Shown {
 #[derive(Default)]
 struct Viewer {
     shown: Mutex<Vec<Shown>>,
+    other: Option<Arc<Other>>,
     client: Mutex<Option<Arc<WindowClient>>>,
+}
+
+#[derive(Default)]
+struct Other {
+    client: Mutex<std::sync::Weak<WindowClient>>,
+    limit: AtomicU32,
+}
+
+impl Other {
+    fn limit(&self, bits: u32) {
+        if self.limit.swap(bits, Ordering::SeqCst) != bits
+            && let Some(client) = self.client.lock().unwrap().upgrade()
+        {
+            let _ = client.background(Some(bits));
+        }
+    }
 }
 
 impl WindowObserver for Viewer {
     fn connected(&self, _: Option<String>) {}
+    fn stats(&self, _: bool, delay: u32, target: u32, sent: u32, _: u32) {
+        if let Some(other) = &self.other {
+            other.limit(background_bitrate(target, sent, delay));
+        }
+    }
     fn windows(&self, _: Vec<WindowInfo>) {}
     fn opened(&self, _: u32, _: u32, _: u32, _: String) {}
     fn frame(&self, frame: VideoFrame) {
@@ -669,7 +694,8 @@ struct Outcome {
 
 /// A turn of several windows over one path. The first is the one worked in, and its outcome
 /// comes first.
-fn run_all(path: Path, strategy: &str, scenes: &[Scene], turn: u64, lasts: Duration) -> Vec<Outcome> {
+fn run_all(path: Path, strategy: &str, scenes: &[Scene], turn: u64, lasts: Duration, prioritize: bool) -> Vec<Outcome> {
+    let other = prioritize.then(|| Arc::new(Other::default()));
     let road = Road::new(path, turn);
     let over = Arc::new(AtomicBool::new(false));
     let pairs = || UnixStream::pair().unwrap();
@@ -689,7 +715,8 @@ fn run_all(path: Path, strategy: &str, scenes: &[Scene], turn: u64, lasts: Durat
                 let sent = ssh.as_ref().map(|ssh| Arc::clone(&ssh.out.sent[index]));
                 // Without SSH there is nothing between them.
                 let (theirs, ours) = if sent.is_some() { (host.0, client.1) } else { host };
-                scope.spawn(move || run(road, strategy, *scene, (theirs, ours), sent, lasts, over, ready))
+                let pair = other.clone().map(|other| (other, index == 0));
+                scope.spawn(move || run(road, strategy, *scene, (theirs, ours), sent, lasts, over, ready, pair))
             })
             .collect();
         windows.into_iter().map(|window| window.join().unwrap()).collect()
@@ -708,6 +735,7 @@ fn run(
     lasts: Duration,
     over: &Arc<AtomicBool>,
     ready: &Barrier,
+    pair: Option<(Arc<Other>, bool)>,
 ) -> Outcome {
     let mut parts = strategy.split('/');
     let (pacing, repair) = (parts.next().unwrap(), parts.next().expect("pacing/repair"));
@@ -760,7 +788,10 @@ fn run(
         );
         direct.ok().map(|direct| Box::new(Via(direct)) as Box<dyn Shortcut>)
     });
-    let viewer = Arc::new(Viewer::default());
+    let viewer = Arc::new(Viewer {
+        other: pair.clone().and_then(|(other, front)| front.then_some(other)),
+        ..Viewer::default()
+    });
     let client = WindowClient::over(
         ours.try_clone().unwrap(),
         SendingHalf(ours.try_clone().unwrap()),
@@ -769,6 +800,10 @@ fn run(
         is_direct.then_some(connector),
     );
     *viewer.client.lock().unwrap() = Some(Arc::clone(&client));
+    if let Some((other, false)) = pair {
+        *other.client.lock().unwrap() = Arc::downgrade(&client);
+        other.limit(background_bitrate(0, 0, 0));
+    }
     ready.wait();
     let asked = Instant::now();
     client
@@ -841,14 +876,15 @@ fn run(
 
 fn main() {
     let mut arguments = std::env::args().skip(1).peekable();
+    let pair = arguments.next_if(|text| text == "pair").is_some();
     let several = arguments.next_if(|text| text == "windows").is_some();
     let rests = arguments.next_if(|text| text == "rests").is_some();
     let seconds = arguments
         .next_if(|text| text.parse::<u64>().is_ok())
         .map_or(30, |text| text.parse().unwrap());
     let mut strategies: Vec<String> = arguments.collect();
-    if several {
-        return share(&strategies, seconds);
+    if several || pair {
+        return share(&strategies, seconds, pair);
     }
     if strategies.is_empty() {
         strategies = ["steps/keyframe", "steps/ltr", "gcc:probing=1/ltr"]
@@ -863,7 +899,7 @@ fn main() {
                 let strategy = strategy.clone();
                 let scene = if rests { Scene::Rests } else { Scene::Moves };
                 std::thread::spawn(move || {
-                    run_all(path, &strategy, &[scene], turn, Duration::from_secs(seconds)).remove(0)
+                    run_all(path, &strategy, &[scene], turn, Duration::from_secs(seconds), false).remove(0)
                 })
             });
             (path.name, strategy.clone(), turns.collect::<Vec<_>>())
@@ -922,7 +958,7 @@ fn main() {
 }
 
 /// How the window that is worked in does beside others over the same path.
-fn share(strategies: &[String], seconds: u64) {
+fn share(strategies: &[String], seconds: u64, pair: bool) {
     let defaults = [
         "steps/ltr:spare=0.5/none".to_string(),
         "steps/ltr:spare=0.5/ssh".to_string(),
@@ -935,20 +971,25 @@ fn share(strategies: &[String], seconds: u64) {
             path.name, "", "late 50/95%", "of 3", "Mbit/s", "of all", "frames", "still"
         );
         for strategy in strategies {
-            for (others, count) in [
-                (Scene::Moves, 1),
-                (Scene::Moves, 2),
-                (Scene::Moves, 3),
-                (Scene::Moves, 4),
-                (Scene::Still, 4),
-            ] {
+            let cases: &[_] = if pair {
+                &[(Scene::Moves, 2, false), (Scene::Moves, 2, true)]
+            } else {
+                &[
+                    (Scene::Moves, 1, false),
+                    (Scene::Moves, 2, false),
+                    (Scene::Moves, 3, false),
+                    (Scene::Moves, 4, false),
+                    (Scene::Still, 4, false),
+                ]
+            };
+            for &(others, count, prioritize) in cases {
                 let mut scenes = vec![others; count];
                 scenes[0] = Scene::Moves;
                 let turns: Vec<_> = (0..TURNS)
                     .map(|turn| {
                         let (strategy, scenes) = (strategy.clone(), scenes.clone());
                         std::thread::spawn(move || {
-                            run_all(path, &strategy, &scenes, turn, Duration::from_secs(seconds))
+                            run_all(path, &strategy, &scenes, turn, Duration::from_secs(seconds), prioritize)
                         })
                     })
                     .collect();
@@ -968,6 +1009,11 @@ fn share(strategies: &[String], seconds: u64) {
                 turns.sort_by_key(|windows| late(&windows[0]));
                 let (middle, all) = (&turns[turns.len() / 2][0], &turns[turns.len() / 2]);
                 let beside = match (count, others) {
+                    _ if pair => format!(
+                        "{} (other {:.1}/s)",
+                        if prioritize { "limited" } else { "free" },
+                        all[1].frames
+                    ),
                     (1, _) => "alone".to_string(),
                     (_, Scene::Still) => format!("beside {} that stand still", count - 1),
                     _ => format!("beside {} that move", count - 1),

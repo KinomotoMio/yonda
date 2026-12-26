@@ -248,6 +248,7 @@ pub fn replay(about: &About, lines: &[Line], choice: Option<&Choice>, origin: In
             | Event::KeyframeAsked {}
             | Event::Gaps { .. }
             | Event::Path(_)
+            | Event::Background { .. }
             | Event::Sound { .. } => {
                 record.note_at(line.us, line.event.clone());
             }

@@ -422,8 +422,27 @@ public final class Session {
         tune()
     }
 
+    /// Only visible streams on this viewer's connection to this host compete. A lost
+    /// or covered window keeps its place in the focus order until it comes back.
+    func shareBandwidth(opening: RemoteWindow? = nil) {
+        let visible = all.filter { $0.hasVisibleStream || ($0 === opening && !$0.unseen.isResting) }
+        let front = visible.max { $0.lastUsed < $1.lastUsed }
+        let stats = front?.stats
+        for window in all {
+            if window !== front, visible.contains(where: { $0 === window }) {
+                window.limitBackground(to: backgroundBitrate(
+                    target: UInt32(clamping: stats?.bitsPerSecond ?? 0),
+                    sent: UInt32(clamping: stats?.sentBitsPerSecond ?? 0),
+                    delayMs: UInt32(clamping: stats?.delayMilliseconds ?? 0)))
+            } else {
+                window.limitBackground(to: nil)
+            }
+        }
+    }
+
     /// Has each window heard that is to be, now that another is open or was used last.
     func tune() {
+        shareBandwidth()
         let open = all.filter(\.isWanted).compactMap { window in
             window.shownWindowInfo.map { (window, OpenWindow(window: $0, lastUsed: window.lastUsed)) }
         }

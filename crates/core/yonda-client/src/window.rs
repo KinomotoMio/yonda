@@ -296,6 +296,11 @@ impl WindowClient {
         self.send(&ClientMessage::Rest { resting })
     }
 
+    /// Share capacity with the window in use. None restores independent pacing.
+    pub fn background(&self, bitrate: Option<u32>) -> io::Result<()> {
+        self.send(&ClientMessage::Background { bitrate })
+    }
+
     /// Tell the host whether to send what sounds in the window that is open, also in ones
     /// opened later on this connection. The observer hears `hears`; from a host that does not
     /// know this, nothing.
@@ -924,11 +929,15 @@ mod tests {
         client.open(7, CaptureOptions::default()).unwrap();
         client.rest(true).unwrap();
         client.rest(false).unwrap();
+        client.background(Some(250_000)).unwrap();
+        client.background(None).unwrap();
         client.hear(true).unwrap();
         client.hear(false).unwrap();
         assert!(matches!(host.hears(), ClientMessage::Open { window: 7, .. }));
         assert_eq!(host.hears(), ClientMessage::Rest { resting: true });
         assert_eq!(host.hears(), ClientMessage::Rest { resting: false });
+        assert_eq!(host.hears(), ClientMessage::Background { bitrate: Some(250_000) });
+        assert_eq!(host.hears(), ClientMessage::Background { bitrate: None });
         let codecs = vec!["opus".to_string()];
         assert_eq!(host.hears(), ClientMessage::Hear { codecs });
         assert_eq!(host.hears(), ClientMessage::Hear { codecs: Vec::new() });

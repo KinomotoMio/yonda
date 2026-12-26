@@ -251,6 +251,8 @@ struct CaptureSink {
     current: Arc<AtomicU64>,
     /// Whether the client says nobody can see its picture (see [`Session::rest`]).
     resting: Arc<AtomicBool>,
+    /// A ceiling shared with this connection's automatic captures. Zero means none.
+    background: Option<Arc<AtomicU32>>,
     outbox: Arc<Outbox>,
     provider: Arc<dyn WindowProvider>,
     waiting_for_keyframe: AtomicBool,
@@ -309,7 +311,7 @@ impl Paced {
     /// Something to tell the client about the stream, once a second: once there is
     /// something, and at rest in any case. A window opened then has sent nothing yet, and
     /// the client must not take that for a connection that carries nothing.
-    fn stats(&mut self, resting: bool, now: Instant) -> Option<ServerMessage> {
+    fn stats(&mut self, resting: bool, background: u32, now: Instant) -> Option<ServerMessage> {
         if now.duration_since(self.told_client) < Duration::from_secs(1) {
             return None;
         }
@@ -319,7 +321,7 @@ impl Paced {
         };
         let measured = self.pacer.measured(now).or(resting.then_some(nothing))?;
         self.told_client = now;
-        let rate = self.pacer.rate();
+        let rate = limited(self.pacer.rate(), background);
         Some(ServerMessage::Stats {
             steady: true,
             delay_ms: measured.delay.as_millis().min(u128::from(u32::MAX)) as u32,
@@ -330,7 +332,28 @@ impl Paced {
     }
 }
 
+/// Keep the pacer's own estimate for when this picture comes to the front. Spend
+/// fewer frames on a background picture so a small allowance still buys legible text.
+fn limited(mut rate: Rate, background: u32) -> Rate {
+    if background != 0 {
+        rate.bitrate = rate.bitrate.min(background);
+        rate.frames_per_second = rate.frames_per_second.min((rate.bitrate / 50_000).clamp(1, 15));
+    }
+    rate
+}
+
 impl CaptureSink {
+    fn background(&self) -> u32 {
+        self.background.as_ref().map_or(0, |limit| limit.load(Ordering::SeqCst))
+    }
+
+    fn record_background(&self) {
+        let bitrate = self.background();
+        if bitrate != 0 {
+            self.note(Event::Background { bitrate });
+        }
+    }
+
     /// The rate is for everything that is sent. What the spares and the sound take is not
     /// the encoder's.
     fn aim_for(&self, rate: Rate) {
@@ -339,19 +362,21 @@ impl CaptureSink {
             spares.1 = spares.0.left();
             spares.1
         };
-        let sound = self.sound.lock().unwrap().take(rate.bitrate, Instant::now());
-        let bitrate = ((f64::from(rate.bitrate) * left) as u32).saturating_sub(sound);
-        // Rest may begin or end on another thread between looking and asking, and what was
-        // asked last is what stays: then it is asked again.
+        // A visibility or focus change can race the provider call. Repeat with the
+        // new limits if it did, without holding a lock across the callback.
         loop {
             let resting = self.is_resting();
+            let background = self.background();
+            let rate = limited(rate, background);
+            let sound = self.sound.lock().unwrap().take(rate.bitrate, Instant::now());
+            let bitrate = ((f64::from(rate.bitrate) * left) as u32).saturating_sub(sound);
             let frames_per_second = if resting {
                 RESTING_FRAMES_PER_SECOND
             } else {
                 rate.frames_per_second
             };
             self.provider.set_rate(self.capture, bitrate, frames_per_second);
-            if resting == self.is_resting() {
+            if resting == self.is_resting() && background == self.background() {
                 return;
             }
         }
@@ -418,7 +443,12 @@ impl CaptureSink {
             let change = event(paced.pacer.as_mut(), now);
             let turn = paced.pacer.turn(now);
             probes = paced.pacer.probes(now);
-            (change, turn, paced.stats(self.is_resting(), now), paced.pacer.stopped())
+            (
+                change,
+                turn,
+                paced.stats(self.is_resting(), self.background(), now),
+                paced.pacer.stopped(),
+            )
         };
         if !probes.is_empty() {
             self.probe(probes);
@@ -454,7 +484,7 @@ impl CaptureSink {
     /// Only a direct connection carries datagrams: without one nothing is sent, and the
     /// pacer hears nothing, as it does of a probe that is lost.
     fn probe(&self, probes: Vec<Probe>) {
-        if self.is_resting() {
+        if self.is_resting() || self.background() != 0 {
             return;
         }
         let link = self.outbox.direct.lock().unwrap().clone();
@@ -469,7 +499,10 @@ impl CaptureSink {
                 let began = Instant::now();
                 let (mut sent, mut index) = (0usize, 0u16);
                 while sent < probe.bytes as usize || index < probe.packets {
-                    if sink.current.load(Ordering::SeqCst) != sink.capture || sink.is_resting() {
+                    if sink.current.load(Ordering::SeqCst) != sink.capture
+                        || sink.is_resting()
+                        || sink.background() != 0
+                    {
                         return;
                     }
                     let due = began + Duration::from_secs_f64(sent as f64 * 8.0 / rate);
@@ -611,7 +644,7 @@ impl FrameSink for CaptureSink {
                 .lock()
                 .unwrap()
                 .as_ref()
-                .map_or(0, |paced| paced.pacer.rate().bitrate);
+                .map_or(0, |paced| limited(paced.pacer.rate(), self.background()).bitrate);
             let most_waiting = (bitrate as usize / 8 / 6).max(16_000);
             match self.send_directly(link.as_ref(), &frame, most_waiting) {
                 Ok(()) => {}
@@ -666,6 +699,8 @@ struct Session {
     connection: Mutex<Connection>,
     /// Whether the client says nobody can see its picture, which holds for the connection.
     resting: Arc<AtomicBool>,
+    /// A ceiling shared with this connection's automatic captures. Zero means none.
+    background: Arc<AtomicU32>,
     /// Whether the client would hear the window it has open, which holds for the connection.
     /// None if it never said: it may not know of sound, and is told nothing of it.
     hears: Mutex<Option<bool>>,
@@ -754,6 +789,7 @@ impl Session {
             now,
         );
         *sink.pacing.lock().unwrap() = Some(Paced::new(pacer, record, which, held, now));
+        sink.record_background();
         sink.aim_for(rate);
         // Looked up first, and let go of: the pacer may answer with probes, and sending
         // those looks the connection up again.
@@ -936,6 +972,8 @@ impl Session {
                     window,
                     current: Arc::clone(current),
                     resting: Arc::clone(&self.resting),
+                    // The viewer's manual bitrate takes precedence for this capture.
+                    background: options.bitrate.is_none().then(|| Arc::clone(&self.background)),
                     outbox: Arc::clone(outbox),
                     provider: Arc::clone(provider),
                     waiting_for_keyframe: AtomicBool::new(true),
@@ -983,6 +1021,7 @@ impl Session {
                         );
                         sink.aim_for(pacer.rate());
                         *sink.pacing.lock().unwrap() = Some(Paced::new(pacer, record, choice, bitrate.is_some(), now));
+                        sink.record_background();
                         *self.current_sink.lock().unwrap() = Some(Arc::clone(&sink));
                         // Announce the stream before letting its frames through, then ask for
                         // a keyframe in case the first one was produced before that.
@@ -1064,6 +1103,16 @@ impl Session {
                 }
             }
             ClientMessage::Rest { resting } => self.rest(resting),
+            ClientMessage::Background { bitrate } => {
+                let limit = bitrate.map_or(0, |bits| bits.clamp(250_000, 4_000_000));
+                if self.background.swap(limit, Ordering::SeqCst) != limit
+                    && let Some(sink) = self.sink()
+                    && sink.background.is_some()
+                {
+                    sink.note(Event::Background { bitrate: limit });
+                    sink.aim_again();
+                }
+            }
             ClientMessage::Hear { codecs } => {
                 let wanted = codecs.iter().any(|codec| codec == OPUS);
                 *self.hears.lock().unwrap() = Some(wanted);
@@ -1274,6 +1323,7 @@ pub fn serve(
         current_sink: Mutex::new(None),
         connection: Mutex::default(),
         resting: Arc::default(),
+        background: Arc::default(),
         hears: Mutex::default(),
         turn: Mutex::new(()),
         pacing: serving.pacing,

@@ -350,6 +350,12 @@ pub enum ClientMessage {
     Rest {
         resting: bool,
     },
+    /// Limit this connection's automatic rate while another picture has priority.
+    /// None removes the ceiling. Older hosts skip this message.
+    Background {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        bitrate: Option<u32>,
+    },
     /// The client would hear what sounds in the window it has open, in one of these
     /// `codecs` ([`crate::sound::OPUS`]), or, without any, not any more. Like
     /// [`ClientMessage::Rest`] it holds for the connection until said again, and is answered

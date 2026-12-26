@@ -249,6 +249,64 @@ fn frame(keyframe: bool, number: u64) -> VideoFrame {
 }
 
 #[test]
+fn the_other_picture_yields_without_reopening_or_overriding_a_held_rate() {
+    let serving = Serving::default();
+    let records = Arc::clone(&serving.records);
+    let mut client = Client::served_with(serving);
+    let rates = Arc::clone(&client.provider);
+    let last = || *rates.rates.lock().unwrap().last().unwrap();
+    let flush = |client: &mut Client| {
+        client.send(ClientMessage::List);
+        assert!(matches!(client.control(), ServerMessage::Windows { .. }));
+    };
+    client.send(ClientMessage::Background { bitrate: Some(250_000) });
+    let (_, sink) = client.open(2);
+    assert_eq!(last(), (250_000, 5));
+    sink.frame(frame(true, 7));
+    assert_eq!(client.video().timestamp_us, 7);
+    client.send(ClientMessage::Shown { timestamp_us: 7 });
+    assert!(matches!(
+        client.control(),
+        ServerMessage::Stats {
+            bitrate: 250_000,
+            frames_per_second: 5,
+            ..
+        }
+    ));
+    client.send(ClientMessage::Rest { resting: true });
+    client.send(ClientMessage::Background { bitrate: Some(500_000) });
+    flush(&mut client);
+    assert_eq!(last(), (500_000, 1));
+    client.send(ClientMessage::Rest { resting: false });
+    flush(&mut client);
+    assert_eq!(last(), (500_000, 10));
+    client.send(ClientMessage::Background { bitrate: None });
+    flush(&mut client);
+    assert_eq!(last(), (2_000_000, 30));
+    let (about, lines) = yonda_protocol::record::read(&records.text(0).unwrap()).unwrap();
+    let replay = pacing::replay(&about, &lines, None, Instant::now()).unwrap();
+    let (_, played) = yonda_protocol::record::read(&replay.text()).unwrap();
+    let limits: Vec<_> = played
+        .iter()
+        .filter_map(|line| match line.event {
+            Event::Background { bitrate } => Some(bitrate),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(limits, [250_000, 500_000, 0]);
+    client.send(ClientMessage::Background { bitrate: Some(250_000) });
+    client.send(ClientMessage::Open {
+        window: 2,
+        options: CaptureOptions {
+            bitrate: Some(3_000_000),
+            ..Default::default()
+        },
+    });
+    assert!(matches!(client.control(), ServerMessage::Opened { .. }));
+    assert_eq!(last(), (3_000_000, 30));
+}
+
+#[test]
 fn a_capture_is_given_a_rate_and_reports_of_frames_shown_are_answered() {
     let mut client = Client::connect();
     let (_, sink) = client.open(2);
@@ -1367,6 +1425,7 @@ fn session(provider: &Arc<FakeProvider>) -> (Session, Receiver<Outgoing>) {
         current_sink: Mutex::new(None),
         connection: Mutex::default(),
         resting: Arc::default(),
+        background: Arc::default(),
         hears: Mutex::default(),
         turn: Mutex::new(()),
         pacing: Chosen::new(None),

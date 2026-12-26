@@ -26,6 +26,12 @@ pub fn same_window(before: WindowInfo, now: Vec<WindowInfo>) -> Option<u32> {
     several::same_window(&before.into(), &now)
 }
 
+/// How much of the connection the other visible picture may take.
+#[uniffi::export]
+pub fn background_bitrate(target: u32, sent: u32, delay_ms: u32) -> u32 {
+    several::background_bitrate(target, sent, delay_ms)
+}
+
 /// Which of the open windows are heard, so that nothing is heard twice.
 #[uniffi::export]
 pub fn heard_from(open: Vec<OpenWindow>) -> Vec<u32> {

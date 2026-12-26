@@ -109,6 +109,7 @@ the two differ, or when something named in the last column is not where the tabl
 | `PicturePreset::options` | entry | `crates/core/yonda-client/src/picture.rs` | Capture limits for a viewer preset, rate and available pixels. | `viewer_capture_options` in `crates/apps/yonda-ffi/src/picture.rs` |
 | `PicturePreset::should_resize` | entry | `crates/core/yonda-client/src/picture.rs` | Whether a change of available space warrants another request. | `viewer_should_resize` in `crates/apps/yonda-ffi/src/picture.rs` |
 | `same_window` | entry | `crates/core/yonda-client/src/several.rs` | A window as it was last listed and a new list, after the connection was lost. | `same_window` in `crates/apps/yonda-ffi/src/several.rs` |
+| `background_bitrate` | entry | `crates/core/yonda-client/src/several.rs` | The foreground stream's target, actual rate and delay determine the other window's ceiling. | `background_bitrate` in `crates/apps/yonda-ffi/src/several.rs` |
 | `heard_from` | entry | `crates/core/yonda-client/src/several.rs` | The windows that are open and which was used last, whenever that changes. Says which are heard. | `heard_from` in `crates/apps/yonda-ffi/src/several.rs` |
 | `WindowObserver` | platform | `crates/core/yonda-client/src/window.rs` | Decoding and showing frames, receiving statistics and typed disconnects. | `Listener` in `platforms/darwin/Sources/macOS/YondaViewerKit/Listener.swift`, through `ObserverBridge` in `crates/apps/yonda-ffi/src/lib.rs` |
 | `WindowClient::next_sound` | entry | `crates/core/yonda-client/src/window.rs` | The moment more sound can be played, which is answered with the next 20 ms of it. | `next_sound` in `crates/apps/yonda-ffi/src/lib.rs`, called by `SoundPlayer` in `platforms/darwin/Sources/macOS/YondaViewerKit/SoundPlayer.swift` |
@@ -303,6 +304,14 @@ number comes from [measurements](streaming.md#several-windows-at-once). What is 
 the session: the list, the clipboard, whether sound is wanted, and closing and quitting, which go
 over the first connection whichever window they are asked in. The picture, its size, whether it
 rests, files on their way and what is held down belong to each.
+
+For two visible pictures, `Session.shareBandwidth` takes the last used as the foreground.
+The client core sets a [ceiling](streaming.md#several-windows-at-once) for the other from
+the foreground's `Stats`. The client sends `Background` on that window's reliable channel
+when the ceiling changes, including before opening a second stream. The host applies it
+to automatic captures on that connection until cleared. Closing, covering or losing one
+restores the other. A new connection starts without a ceiling. An older host skips the
+message and an older viewer never sends it. No other viewer shares this decision.
 
 A window whose connection is lost, the main one or one of its own, keeps its last picture,
 dimmed, and takes nothing for the host; the main window's connection is made again after the

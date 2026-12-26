@@ -112,6 +112,10 @@ pub enum Event {
         bitrate: u32,
         frames_per_second: u32,
     },
+    /// The viewer's ceiling in bits per second, applied after pacing. Zero clears it.
+    Background {
+        bitrate: u32,
+    },
     /// The pacer stopped the stream, because what was sent was not arriving.
     Stopped {},
     Resumed {},

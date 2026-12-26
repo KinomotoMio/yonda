@@ -246,7 +246,9 @@ impl CaptureSink {
 
     fn paced_at(&self) -> Option<u32> {
         let paced = self.pacing.lock().unwrap();
-        paced.as_ref().map(|paced| paced.pacer.rate().bitrate)
+        paced
+            .as_ref()
+            .map(|paced| super::limited(paced.pacer.rate(), self.background()).bitrate)
     }
 
     /// Several times a second: what changes with time alone, or with what the pacer decided.

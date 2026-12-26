@@ -153,6 +153,20 @@ fn silence_is_not_sent_and_a_picture_does_not_wait_for_it() {
 }
 
 #[test]
+fn sound_fits_the_background_allowance_and_keeps_playing() {
+    let mut client = Client::connect();
+    client.send(ClientMessage::Background { bitrate: Some(250_000) });
+    let sink = client.listen();
+    assert_eq!(client.asked_of_sound(), ["hear Some(24000)"]);
+    sink.sound(packet(1), 0.5);
+    assert_eq!(client.got(), Got::Sound(1));
+    client.send(ClientMessage::Background { bitrate: None });
+    client.rest(true);
+    sink.sound(packet(2), 0.5);
+    assert_eq!(client.got(), Got::Sound(2));
+}
+
+#[test]
 fn sound_goes_on_while_nobody_looks() {
     let mut client = Client::connect();
     let sink = client.listen();

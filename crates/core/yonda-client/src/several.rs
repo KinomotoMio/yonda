@@ -5,10 +5,22 @@ use yonda_protocol::attach::{WindowInfo, WindowKind};
 
 /// How many windows of a host are open at once at most.
 ///
-/// Each is a stream of its own that knows nothing of the others. On a path of 3 Mbit/s, four
+/// Each has its own pacer. On a path of 3 Mbit/s, four
 /// that move leave the one that is worked in several times the delay it has alone, or no
 /// picture at all (docs/streaming.md, "Several windows at once").
 pub const MOST_WINDOWS: usize = 2;
+
+/// A ceiling for a second visible picture. Start low, then allow up to a quarter of
+/// what the foreground is actually using within its target. Do not follow a burst
+/// into a queue. Round down so small changes need no message.
+///
+/// Seam (entry): the client supplies the latest foreground report, or zeros at first.
+pub fn background_bitrate(target: u32, sent: u32, delay_ms: u32) -> u32 {
+    if delay_ms > 150 {
+        return 250_000;
+    }
+    (target.min(sent) / 1_000_000).clamp(1, 16) * 250_000
+}
 
 /// A window that is open here.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -71,6 +83,16 @@ pub fn heard_from(open: &[OpenWindow]) -> Vec<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_second_picture_only_grows_with_timely_foreground_traffic() {
+        assert_eq!(background_bitrate(0, 0, 0), 250_000);
+        assert_eq!(background_bitrate(16_000_000, 350_000, 30), 250_000);
+        assert_eq!(background_bitrate(2_000_000, 9_000_000, 40), 500_000);
+        assert_eq!(background_bitrate(16_000_000, 12_800_000, 40), 3_000_000);
+        assert_eq!(background_bitrate(40_000_000, 40_000_000, 40), 4_000_000);
+        assert_eq!(background_bitrate(16_000_000, 12_000_000, 300), 250_000);
+    }
 
     fn window(id: u32, app: &str, bundle: Option<&str>) -> WindowInfo {
         WindowInfo {

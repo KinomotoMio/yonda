@@ -345,6 +345,8 @@ import YondaSupport
         try await until { host.all.count == 4 && one.opening == 4 }
         await show(4, host.all[3].listener)
         #expect(one.standing == .shown && one.pictureSize != nil && session.others.count == 2)
+        #expect(host.all[2].connection.recorded.limits == [250_000])
+        #expect(host.all[3].connection.recorded.limits.isEmpty)
     }
 
     @Test func whatWasInTheMainWindowTakesItsTurn() async throws {
@@ -571,6 +573,35 @@ import YondaSupport
         listener.windows(windows: list)
         await flush(listener)
         #expect(host.all.count == 4)
+    }
+
+    @Test func onlyTheOtherVisiblePictureYieldsAndItDoesNotReopen() async throws {
+        let (one, listener) = try await connected()
+        session.open(4)
+        await show(4, listener)
+        #expect(one.recorded.limits.isEmpty)
+        let (other, two, its) = try await turnedOut(notes)
+        #expect(one.recorded.limits == [250_000] && two.recorded.limits.isEmpty)
+        its.stats(steady: true, delayMs: 40, bitrate: 12_000_000, sentBitrate: 8_000_000, framesPerSecond: 30)
+        await flush(its)
+        #expect(one.recorded.limits == [250_000, 2_000_000])
+        session.used(.main)
+        #expect(one.recorded.limits == [250_000, 2_000_000, nil] && two.recorded.limits == [250_000])
+        let unseen = session.first.unseen
+        unseen.isVisible = { false }
+        unseen.now = { 0 }
+        unseen.look()
+        unseen.now = { Unseen.patience + 1 }
+        unseen.look()
+        #expect(two.recorded.limits == [250_000, nil])
+        unseen.isVisible = { true }
+        unseen.look()
+        #expect(two.recorded.limits == [250_000, nil, 250_000])
+        session.used(other.place)
+        session.end(other)
+        #expect(one.recorded.limits.suffix(2) == [2_000_000, nil])
+        #expect(one.recorded.opened == [4] && two.recorded.opened == [5])
+        #expect(one.recorded.hears == [true] && two.recorded.hears == [true])
     }
 
     // MARK: Sound, keys and files
