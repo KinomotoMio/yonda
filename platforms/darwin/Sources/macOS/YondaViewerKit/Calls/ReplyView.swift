@@ -10,6 +10,7 @@ struct ReplyView: View {
     let pages: CallPages
     let asked: Asked
     @State private var words: String
+    @State private var frozen: FrozenWindow?
     /// The places the person is shown, and what they say to each.
     @State private var walk: Walk
     @State private var problem: String?
@@ -76,6 +77,7 @@ struct ReplyView: View {
         .padding(20)
         .frame(maxWidth: .infinity, alignment: isAside ? place : .center)
         .disabled(sending)
+        .windowReply($frozen, calls: calls, words: words)
         .animation(.smooth(duration: 0.35), value: isSmall)
         .animation(.smooth(duration: 0.35), value: page.room)
         .animation(.smooth(duration: 0.3), value: asked.state)
@@ -363,6 +365,7 @@ struct ReplyView: View {
                     do { try await calls.openWindow(of: asked) } catch { problem = message(of: error) }
                 }
             }
+            WindowReplyButton(calls: calls, asked: asked, frame: $frozen)
         }
         ForEach(Array(call.options.enumerated()), id: \.offset) { index, option in
             ChoiceButton(title: Text(verbatim: option), fills: fill, id: "option \(index)", glass: glass) { send(.chose(option, words)) }

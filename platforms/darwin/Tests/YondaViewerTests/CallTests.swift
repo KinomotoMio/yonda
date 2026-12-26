@@ -240,6 +240,73 @@ struct CallTests {
         #expect(calls.waiting.map(\.id) == ["/3"])
     }
 
+    @Test func onlyTheChosenQuestionGetsThePictureAndItsOriginalPixels() async throws {
+        let calls = calls
+        try state.ask(1, #","window":"Player","caller":{"agent":"A","session":"one"}"#)
+        try state.ask(2, #","window":"Player","caller":{"agent":"B","session":"two"}"#)
+        var captures: [UInt32] = []
+        calls.localWindows = { name in
+            #expect(name == "Player")
+            return [UInt32(5), 6].map { id in
+                WindowSource(id: id, title: "Take \(id)") {
+                    captures.append(id)
+                    return try windowTestImage()
+                }
+            }
+        }
+        await calls.look()
+        let asked = try #require(calls.current(at: CallPlace(number: 2)))
+        let sources = try await calls.sources(for: asked)
+        #expect(sources.count == 2 && captures.isEmpty)
+        let source = try #require(sources.last)
+        let frame = try await FrozenWindow(asked: asked, title: source.title, image: source.take(), destination: nil)
+        let mark = PictureMark(x: 83, y: 34, width: 1, height: 1)
+        #expect(frame.saying(words: " ", mark: mark).words == "Right here")
+        #expect(frame.saying(words: "", mark: nil).words != nil)
+        #expect(calls.waiting.count == 2 && captures == [6])
+        try await calls.send(frame, mark: mark, saying: frame.saying(words: " 就这里 ", mark: mark))
+        #expect(calls.waiting.map(\.id) == ["/1"])
+        #expect(!calls.canAnswer(frame))
+        #expect(try state.read("picture.png", of: 2) == frame.png(mark: mark))
+        let reply = try #require(JSONSerialization.jsonObject(with: state.read("answer.json", of: 2)) as? NSDictionary)
+        #expect(reply["words"] as? String == "就这里" && reply["pointed"] == nil)
+        let picture = try #require(reply["windowPicture"] as? NSDictionary)
+        #expect(picture["width"] as? Int == 240 && picture["height"] as? Int == 120)
+        #expect(picture["mark"] as? [String: Int] == ["x": 83, "y": 34, "width": 1, "height": 1])
+        #expect(throws: (any Error).self) { try state.read("picture.png", of: 1) }
+    }
+
+    @Test func aPictureDoesNotFollowAReplacementAndCanOnlyAnswerAWindowQuestion() async throws {
+        let calls = calls
+        try state.ask(1, #","window":"Player","wants":"hands""#)
+        try state.ask(2, #","window":"Player","wants":"nothing""#)
+        try state.ask(3)
+        await calls.look()
+        func frame(_ number: UInt32) throws -> FrozenWindow {
+            let asked = try #require(calls.current(at: CallPlace(number: number)))
+            return try FrozenWindow(asked: asked, title: "Take", image: windowTestImage(), destination: nil)
+        }
+        let first = try frame(1)
+        #expect(calls.canAnswer(first))
+        #expect(first.saying(words: "", mark: nil).verdict == .good)
+        #expect(try !calls.canAnswer(frame(2)))
+        #expect(try !calls.canAnswer(frame(3)))
+        try state.ask(4, #","window":"Player","options":["Here","Later"]"#)
+        try state.write(#"{"reason":"replaced","by":4}"#, as: "closed.json", of: 1)
+        await calls.look()
+        #expect(!calls.canAnswer(first))
+        await #expect(throws: YondaError.self) { try await calls.send(first, mark: nil, saying: .done()) }
+        #expect(throws: (any Error).self) { try state.read("picture.png", of: 4) }
+        let replacement = try frame(4)
+        let mark = PictureMark(x: 20, y: 10, width: 80, height: 45)
+        await #expect(throws: YondaError.self) { try await calls.send(replacement, mark: mark, saying: .chose("Other")) }
+        #expect(calls.canAnswer(replacement))
+        try await calls.send(replacement, mark: mark, saying: .chose("Later"))
+        let reply = try #require(JSONSerialization.jsonObject(with: state.read("answer.json", of: 4)) as? NSDictionary)
+        #expect(reply["chosen"] as? String == "Later")
+        #expect(try state.read("picture.png", of: 4) == replacement.png(mark: mark))
+    }
+
     @Test func inTheMorningIsTheNextNineOClock() throws {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = try #require(TimeZone(identifier: "Asia/Shanghai"))

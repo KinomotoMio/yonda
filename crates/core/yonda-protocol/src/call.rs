@@ -178,6 +178,26 @@ pub struct Pointed {
     pub height: u32,
 }
 
+/// A point (one pixel) or a rectangle in the attached PNG. The origin is its top left,
+/// regardless of how large or where the window was on either machine.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PictureMark {
+    pub x: u32,
+    pub y: u32,
+    pub width: u32,
+    pub height: u32,
+}
+
+/// The frame the person chose to send from an application window. A mark, if any, is
+/// drawn in the picture too, so someone with an older version can still see it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WindowPicture {
+    pub width: u32,
+    pub height: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mark: Option<PictureMark>,
+}
+
 /// What the person says to one of the marks.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -213,6 +233,9 @@ pub struct Answer {
     pub seen: Option<Seen>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pointed: Option<Pointed>,
+    /// A native window has pixels, not a page address or a CSS selector.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window_picture: Option<WindowPicture>,
     /// Where the picture of what they saw is, on the machine the call was made on. Filled in
     /// by whoever keeps the picture.
     #[serde(default, skip_serializing_if = "Option::is_none")]

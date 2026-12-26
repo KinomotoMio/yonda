@@ -707,7 +707,7 @@ without an answer, the person has gone on some other way.
 6. While the person points, a view over the page takes the pointer, so pointing at a
    button does not press it. A script in a world of its own says what is at a point. It
    changes nothing in the page.
-7. The answer and a picture of the page are written beside the call. The core refuses an
+7. The answer and any picture are written beside the call. The core refuses an
    answer that says nothing, a choice that was not offered, and a plain yes to a question
    without a page: “Delete it, or keep it?” has none. The command prints the answer
    and notes that it was read. Calls are removed a week after they were made.
@@ -734,6 +734,21 @@ with a place passed over marked as such. Where there is an option or a version t
 something to do, the places are only shown and the call is answered as a whole. All versions of a
 page [run at once](../platforms/darwin/Sources/macOS/YondaViewerKit/Calls/CallPages.swift), and
 the one turned to is scrolled as far as the one before it.
+
+For a call with `--window`, the person can freeze one window of the named application.
+The full app supplies [local windows](../platforms/darwin/Sources/macOS/YondaHostKit/LocalWindow.swift)
+to the viewer. ScreenCaptureKit captures only the chosen window, after checking its owner again.
+For a remote window, the viewer takes its last decoded frame at stream resolution. It waits for
+the new window's first frame after a switch and excludes whole displays. The [preview](../platforms/darwin/Sources/macOS/YondaViewerKit/Calls/WindowReplyView.swift)
+receives the gesture. It keeps a single still in memory until the person sends or cancels.
+
+The [reply](../platforms/darwin/Sources/macOS/YondaViewerKit/Calls/WindowPicture.swift) belongs to
+the original call number and machine. A replacement question cannot inherit it. The same mark
+is drawn into the PNG and described in the optional `windowPicture` field of the answer.
+`width` and `height` are image pixels. The optional `mark` gives `x`, `y`, `width` and `height`
+from the top left, with a single pixel for a point. The host checks that the mark fits and that
+the answer includes a picture. The existing `picture` path remains usable by older readers.
+Page selectors still travel in `pointed`.
 
 The person may be at another machine. While it is connected, the `yonda host watch` that
 tells it of the ports here tells it of the calls too: those that wait, the latest for

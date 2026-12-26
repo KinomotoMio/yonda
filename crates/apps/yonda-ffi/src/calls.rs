@@ -4,7 +4,9 @@
 use std::sync::Arc;
 
 pub use yonda_host::calls::{CallState, Standing};
-pub use yonda_protocol::call::{Answer, Call, Caller, Mark, Page, Pointed, Reply, Seen, Verdict, Version, Wants};
+pub use yonda_protocol::call::{
+    Answer, Call, Caller, Mark, Page, PictureMark, Pointed, Reply, Seen, Verdict, Version, Wants, WindowPicture,
+};
 
 use crate::YondaError;
 
@@ -91,6 +93,22 @@ pub struct Pointed {
 }
 
 #[uniffi::remote(Record)]
+pub struct PictureMark {
+    pub x: u32,
+    pub y: u32,
+    pub width: u32,
+    pub height: u32,
+}
+
+#[uniffi::remote(Record)]
+pub struct WindowPicture {
+    pub width: u32,
+    pub height: u32,
+    #[uniffi(default = None)]
+    pub mark: Option<PictureMark>,
+}
+
+#[uniffi::remote(Record)]
 pub struct Reply {
     pub mark: u32,
     pub verdict: Verdict,
@@ -112,6 +130,8 @@ pub struct Answer {
     pub missing: Vec<u32>,
     pub seen: Option<Seen>,
     pub pointed: Option<Pointed>,
+    #[uniffi(default = None)]
+    pub window_picture: Option<WindowPicture>,
     pub picture: Option<String>,
 }
 

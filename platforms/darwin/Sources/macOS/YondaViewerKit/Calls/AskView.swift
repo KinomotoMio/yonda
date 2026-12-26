@@ -9,6 +9,7 @@ struct AskView: View {
     let place: CallPlace
     let calls: Calls
     @State private var words = ""
+    @State private var frozen: FrozenWindow?
     @State private var problem: String?
     @State private var isSending = false
     /// The call as it was last known. The other Mac may be out of reach by now.
@@ -48,6 +49,7 @@ struct AskView: View {
         .overlay(alignment: .top) { heading }
         .frostedWindow()
         .navigationTitle(asked?.project ?? "Yonda")
+        .windowReply($frozen, calls: calls, words: words, sent: sent)
         .animation(.smooth(duration: 0.25), value: asked?.state)
         .animation(.smooth(duration: 0.25), value: said.isEmpty)
         .animation(.smooth(duration: 0.25), value: problem)
@@ -118,7 +120,11 @@ struct AskView: View {
             GlassEffectContainer(spacing: 10) {
                 VStack(alignment: .leading, spacing: 10) {
                     if let window = asked.call.window {
-                        choice(Text("Open \(window)"), icon: Applications.icon(of: window, for: asked), id: "window") { open(asked) }
+                        HStack(spacing: 10) {
+                            choice(Text("Open \(window)"), icon: Applications.icon(of: window, for: asked), id: "window") { open(asked) }
+                            WindowReplyButton(calls: calls, asked: asked, frame: $frozen)
+                                .id(asked.id)
+                        }
                     }
                     ForEach(Array(asked.call.options.enumerated()), id: \.offset) { index, option in
                         choice(Text(verbatim: option), id: "option \(index)") { send(.chose(option, words)) }
@@ -223,14 +229,18 @@ struct AskView: View {
             hasWritten = saying.words != nil
             do {
                 try await calls.answer(asked, with: saying.answer, picture: nil)
-                words = ""
-                // Long enough to be seen. There is nothing more to do here.
-                try? await Task.sleep(for: .seconds(asked.onlyTells && hasWritten ? 3 : 1))
-                if calls.current(at: place)?.state != .waiting { dismiss() }
+                await sent()
             } catch {
                 problem = String(localized: "Your answer was not sent: \(message(of: error))")
             }
         }
+    }
+
+    private func sent() async {
+        words = ""
+        // Long enough to be seen. There is nothing more to do here.
+        try? await Task.sleep(for: .seconds(asked?.onlyTells == true && hasWritten ? 3 : 1))
+        if calls.current(at: place)?.state != .waiting { dismiss() }
     }
 
     private func open(_ asked: Asked) {

@@ -178,6 +178,53 @@ struct SessionLoopbackTests {
         await #expect(throws: YondaError.self) { try await calls.answer(asked, with: answer, picture: nil) }
     }
 
+    @Test func aMarkedFrameReachesTheCallingProgramOnTheHost() async throws {
+        let env = ProcessInfo.processInfo.environment
+        let ssh = try #require(env["YONDA_TEST_SSH_CONFIG"])
+        let helper = try #require(env["YONDA_TEST_REMOTE"])
+        let target = try #require(env["YONDA_TEST_TARGET"])
+        let session = Session(
+            arguments: Arguments(["--host", target, "--ssh-arg", "-F", "--ssh-arg", ssh, "--remote-yonda", helper]),
+            servers: HostServers(), clipboard: SharedClipboard(pasteboard: .withUniqueName()), player: TestPlayer())
+        defer { session.disconnect(andWait: true) }
+        let nobody = FileManager.default.temporaryDirectory.appending(path: "yonda-none-\(UUID().uuidString)")
+        let calls = Calls(desk: CallDesk.open(directory: nobody.path))
+        calls.follow(session)
+        session.connect()
+        try await awaitEvent("the test window", session) { session.windows.contains { $0.title == "Test pattern" } }
+        let window = try #require(session.windows.first { $0.title == "Test pattern" })
+        session.open(window.id)
+
+        let agent = Process()
+        agent.executableURL = URL(filePath: helper)
+        agent.arguments = ["call", "Where?", "--window", window.app, "--no-open", "--json"]
+        agent.environment = env.filter { $0.key != "YONDA_HOME" }.merging(["HOME": try #require(env["YONDA_TEST_HOST_HOME"])]) { $1 }
+        let output = Pipe()
+        agent.standardOutput = output
+        try agent.run()
+        defer { if agent.isRunning { agent.terminate() } }
+
+        try await awaitEvent("a question about the displayed frame", session) { !calls.questions(for: session.first).isEmpty }
+        let asked = try #require(calls.questions(for: session.first).first)
+        let source = try #require(calls.source(for: asked, in: session.first))
+        let frame = try await FrozenWindow(asked: asked, title: source.title, image: source.take(), destination: session.host)
+        #expect(frame.size == CGSize(width: 1280, height: 960))
+        // The live picture can go away between pointing and sending.
+        session.first.closeWindow()
+        try await awaitEvent("the end of the picture", session) { session.first.video.layer?.contents == nil }
+        let mark = PictureMark(x: 123, y: 456, width: 1, height: 1)
+        try await calls.send(frame, mark: mark, saying: .said("就这里"))
+        try await awaitEvent("the calling program to read it", session) { !agent.isRunning }
+        let printed = try output.fileHandleForReading.readToEnd() ?? Data()
+        let heard = try #require(JSONSerialization.jsonObject(with: printed) as? [String: Any])
+        let given = try #require(heard["answer"] as? [String: Any])
+        #expect(given["words"] as? String == "就这里")
+        let picture = try #require(given["windowPicture"] as? [String: Any])
+        #expect(picture["mark"] as? [String: Int] == ["x": 123, "y": 456, "width": 1, "height": 1])
+        let file = URL(filePath: try #require(given["picture"] as? String))
+        #expect(try Data(contentsOf: file) == frame.png(mark: mark))
+    }
+
     @Test func filesOfOneNameAreCopiedWhole() async throws {
         let env = ProcessInfo.processInfo.environment
         let ssh = try #require(env["YONDA_TEST_SSH_CONFIG"])

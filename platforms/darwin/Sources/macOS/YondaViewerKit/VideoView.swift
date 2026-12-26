@@ -96,6 +96,14 @@ final class VideoView: NSView {
         if !hadEdge { needsLayout = true }
     }
 
+    /// Freeze the decoder's pixels at their own resolution, before the layer fits
+    /// them into this window. Neither the local desktop nor the toolbar is in it.
+    func still() -> CGImage? {
+        guard let picture else { return nil }
+        let frame = CIImage(cvPixelBuffer: picture)
+        return Self.edges.context.createCGImage(frame, from: frame.extent)
+    }
+
     override func layout() {
         super.layout()
         CATransaction.begin()

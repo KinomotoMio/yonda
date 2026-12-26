@@ -217,7 +217,7 @@ impl Calls {
 
     /// Keeps the person's answer. The first answer to a call that waits is the answer.
     pub fn answer(&self, number: u32, answer: &Answer, picture: Option<&[u8]>) -> Result<(), String> {
-        check(&self.waiting(number)?, answer)?;
+        check(&self.waiting(number)?, answer, picture)?;
         match self.store.answer(number, answer, picture) {
             Ok(true) => Ok(()),
             Ok(false) => Err(format!("call {number} has been answered")),
@@ -265,7 +265,18 @@ impl Calls {
 }
 
 /// Whether `answer` is one an agent can act on.
-fn check(call: &Call, answer: &Answer) -> Result<(), String> {
+fn check(call: &Call, answer: &Answer, picture: Option<&[u8]>) -> Result<(), String> {
+    if let Some(frame) = answer.window_picture {
+        if call.window.is_none() || picture.is_none_or(<[u8]>::is_empty) || frame.width == 0 || frame.height == 0 {
+            return Err("a window picture needs a window and an image".into());
+        }
+        if let Some(mark) = frame.mark {
+            let fits = |start: u32, length: u32, size: u32| length > 0 && start < size && length <= size - start;
+            if !fits(mark.x, mark.width, frame.width) || !fits(mark.y, mark.height, frame.height) {
+                return Err("the mark is outside the window picture".into());
+            }
+        }
+    }
     let said = answer.words.as_deref().is_some_and(|words| !words.trim().is_empty());
     let says_something =
         said || answer.pointed.is_some() || answer.chosen.is_some() || answer.cannot || !answer.replies.is_empty();
@@ -431,6 +442,7 @@ pub(crate) mod tests {
             missing: Vec::new(),
             seen: None,
             pointed: None,
+            window_picture: None,
             picture: None,
         }
     }
@@ -758,6 +770,69 @@ pub(crate) mod tests {
             ..about("5173", "It is served again.", None)
         });
         assert_eq!(state_of(&calls, page), CallState::Waiting);
+    }
+
+    #[test]
+    fn a_window_already_takes_a_picture_with_words_or_a_completed_action() {
+        let calls = calls();
+        let window = Ask {
+            window: Some("Player".into()),
+            ..need("Where?")
+        };
+        let number = calls.make(window.clone(), &[], 1).unwrap().number;
+        let picture = Some(&b"png"[..]);
+        assert!(calls.answer(number, &answer(Verdict::Said, None), picture).is_err());
+        assert!(calls.answer(number, &answer(Verdict::Good, None), picture).is_err());
+        calls
+            .answer(number, &answer(Verdict::Said, Some("Here")), picture)
+            .unwrap();
+        let hands = Ask {
+            wants: Wants::Hands,
+            ..window
+        };
+        let number = calls.make(hands, &[], 2).unwrap().number;
+        calls.answer(number, &answer(Verdict::Good, None), picture).unwrap();
+    }
+
+    #[test]
+    fn a_window_mark_is_in_pixels_of_the_picture_that_goes_with_it() {
+        use yonda_protocol::call::{PictureMark, WindowPicture};
+        let calls = calls();
+        let make = |window| {
+            calls
+                .make(
+                    Ask {
+                        window,
+                        ..need("Where?")
+                    },
+                    &[],
+                    1,
+                )
+                .unwrap()
+                .number
+        };
+        let mark = |x, y, width, height| Answer {
+            window_picture: Some(WindowPicture {
+                width: 1280,
+                height: 720,
+                mark: Some(PictureMark { x, y, width, height }),
+            }),
+            ..answer(Verdict::Said, Some("Here"))
+        };
+        let bytes = Some(&b"png"[..]);
+        let edge = mark(1279, 719, 1, 1);
+        assert!(calls.answer(make(None), &edge, bytes).is_err());
+        let number = make(Some("Player".into()));
+        assert!(calls.answer(number, &edge, None).is_err());
+        for bad in [
+            mark(0, 0, 0, 10),
+            mark(0, 0, 1, 721),
+            mark(1279, 0, 2, 1),
+            mark(10, 10, u32::MAX, 1),
+        ] {
+            assert!(calls.answer(number, &bad, bytes).is_err());
+        }
+        calls.answer(number, &edge, bytes).unwrap();
     }
 
     #[test]

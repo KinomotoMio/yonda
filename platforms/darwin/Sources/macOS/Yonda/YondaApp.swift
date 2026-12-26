@@ -28,6 +28,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         sharing.restore()
+        calls.localWindows = { name in
+            do {
+                return try await LocalWindow.matching(name).map { window in
+                    WindowSource(id: window.id, title: window.title) { try await window.capture() }
+                }
+            } catch {
+                guard !ScreenWindowProvider.canSeeTheScreen else { throw error }
+                throw YondaError.Failed(message: String(localized: "Allow Yonda to record the screen in Privacy & Security to share a window picture."))
+            }
+        }
         calls.follow(session)
         calls.start()
         condition = Condition(sharing: sharing, calls: calls, report: .opened(directory: nil))
@@ -63,7 +73,7 @@ struct YondaApp: App {
 
         PageWindow(shown: delegate.shown, main: windowID)
 
-        RemoteWindows(shown: delegate.shown, main: windowID)
+        RemoteWindows(shown: delegate.shown, main: windowID, calls: delegate.calls)
 
         CallWindow(calls: delegate.calls)
 

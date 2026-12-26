@@ -38,6 +38,9 @@ final class RemoteWindow {
     var opening: UInt32? { viewer.opening }
     var selection: UInt32? { viewerSelection(state: viewer) }
     private(set) var pictureSize: CGSize?
+    /// While a different window opens, the last frame may still be on screen.
+    /// Only a frame delivered after the acknowledgement is an answer about that window.
+    private var pictured: UInt32?
     /// The picture's upper edge, to go on behind what is above it.
     private(set) var pictureEdge: PictureEdge?
     /// How the stream is doing, as the host last reported it.
@@ -354,6 +357,7 @@ final class RemoteWindow {
     }
 
     func opened(window: UInt32, size: CGSize) {
+        pictured = nil
         viewer = nextViewerState(state: viewer, event: .opened(window: window))
         closedThere = nil
         if isLost {
@@ -419,7 +423,19 @@ final class RemoteWindow {
         if let now = windows.first(where: { $0.id == closedThere }), session.managing.act(on: now) == nil { closedThere = nil }
     }
 
+    func show(_ frame: CVPixelBuffer) {
+        video.show(frame)
+        if pictured != openWindow { pictured = openWindow }
+    }
+
+    var windowForReply: WindowInfo? {
+        guard phase == .connected, !isLeft, !isLost, !session.isLocked, opening == nil,
+            let shown = openWindowInfo, shown.kind == .window, pictured == shown.id else { return nil }
+        return shown
+    }
+
     private func clearPicture() {
+        pictured = nil
         pictureSize = nil
         pictureEdge = nil
         stats = nil

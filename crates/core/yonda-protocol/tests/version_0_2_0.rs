@@ -290,7 +290,19 @@ fn files_are_read_across_versions() {
     assert!(serde_json::from_str::<then::Call>(&encode(&kept(WITHOUT_A_PAGE).call)).is_err());
 
     let old: Answer = decode(r#"{"at":1,"verdict":"said","words":"slower"}"#).unwrap();
+    assert!(old.window_picture.is_none());
     assert_eq!((old.chosen, old.cannot, old.replies.len()), (None, false, 0));
+}
+
+#[test]
+fn the_window_mark_is_optional_and_the_picture_survives_without_it() {
+    let message = r#"{"at":2,"verdict":"said","words":"Here","windowPicture":{"width":960,"height":540,"mark":{"x":30,"y":11,"width":1,"height":1}},"picture":"picture.png"}"#;
+    let answer: Answer = decode(message).unwrap();
+    assert_eq!(answer.window_picture.unwrap().mark.unwrap().x, 30);
+    assert_eq!(encode(&answer), message);
+    let old: then::Answer = serde_json::from_str(message).unwrap();
+    assert_eq!(old.picture.as_deref(), Some("picture.png"));
+    assert_eq!(old.words.as_deref(), Some("Here"));
 }
 
 #[test]

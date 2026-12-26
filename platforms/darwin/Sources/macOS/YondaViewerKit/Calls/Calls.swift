@@ -168,6 +168,8 @@ public final class Calls {
     @ObservationIgnored let desk: any CallDeskProtocol
     @ObservationIgnored private var servers: HostServers?
     @ObservationIgnored private(set) weak var session: Session?
+    /// Only the full app composes local capture with the viewer.
+    @ObservationIgnored package var localWindows: (@MainActor (String) async throws -> [WindowSource])?
     @ObservationIgnored private var here: [Asked] = []
     @ObservationIgnored private var elsewhere: [Asked] = []
     @ObservationIgnored private var notices: (any CallNotices)?

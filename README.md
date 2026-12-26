@@ -267,7 +267,19 @@ window. Different agent sessions can ask about the same page in separate windows
 The agent can point too. The page then scrolls to what it means, with a line around it and what
 the agent says beside it. Of several places you go from one to the next and answer each; the
 agent gets one answer, when you send it. Versions of a page open together: switch between them
-where you are in the page, and choose one. If a call names an app, a button opens its window.
+where you are in the page, and choose one.
+
+For a native app the agent need only name it in the call, for example
+`yonda call "Where should the drums come in?" --window "Logic Pro"`.
+Open the app from the call and stop where you mean. In the full Mac app, choose **Point in
+Window** in the call or in the toolbar of the remote window. If several windows or questions
+match, pick one. Click the still picture to point or drag a box around a part of it. You can
+add a note, clear the mark or cancel. The app in the picture receives none of those clicks.
+
+Only sending shares the whole pictured window, including its title bar. The agent gets the
+marked PNG on the machine where it called, your words and the position in pixels from the
+top left. On this Mac, taking the picture needs Screen Recording permission. For a window
+of the other Mac, Yonda uses the picture already on screen. It never substitutes a display.
 
 - The agent needs `yonda` on its `PATH`. See [Terminal workflows](#terminal-workflows).
 - If no call reaches you, tell the agent to run `yonda doctor`.
@@ -301,7 +313,7 @@ Replace the placeholders before running these commands.
 
 | Command | Effect |
 |---|---|
-| `yonda call "<what it needs>" --task "<words>"` | For an agent: reach the person when only they can settle something, and wait for the answer. `--page` brings a page to try; `yonda call --help` has the rest. |
+| `yonda call "<what it needs>" --task "<words>"` | Reach the person and wait for the answer. `--page` brings a page to try. `--window` names an app whose window they can point in. `yonda call --help` has the rest. |
 | `yonda calls` | List the calls of the last week. Add a number to read one and its answer. |
 | `yonda hook` | For an agent's own hooks: tells it of calls, reminds it to make one while you are connected from another device, and notes for you that it stopped or waits. `yonda hook --help` says how to add it. |
 | `yonda doctor [<host>]` | Say what does not work on this Mac, or on the way to the host and there, and what to do about it. For programs there are `--json` and an [exit status](docs/platforms.md#installation-and-diagnostics). |

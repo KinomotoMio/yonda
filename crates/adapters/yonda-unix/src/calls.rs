@@ -216,6 +216,7 @@ mod tests {
             missing: Vec::new(),
             seen: None,
             pointed: None,
+            window_picture: None,
             picture: None,
         }
     }

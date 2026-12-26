@@ -92,6 +92,57 @@ import YondaSupport
 
     // MARK: Opening and closing
 
+    @Test func aWindowReplyBelongsToThePictureOnThisConnectionAndItsOwnQuestion() async throws {
+        let (_, listener) = try await connected()
+        let calls = Calls(desk: CallDesk.open(directory: nil))
+        calls.follow(session)
+        let remote = session.first!
+        func question(_ number: UInt32, about name: String) -> HostCall {
+            let call = Call(
+                number: number, at: UInt64(number), question: "Where?", wants: .answer,
+                page: nil, window: name, project: nil, servedFrom: nil, caller: nil)
+            return HostCall(call: call, state: .waiting, standing: .same, localPort: nil)
+        }
+        let pending = [question(1, about: editor.app), question(2, about: notes.app), question(3, about: "editor")]
+        session.servers.onCalls?(pending, false)
+        session.open(editor.id)
+        await show(editor.id, listener)
+        #expect(calls.questions(for: remote).isEmpty)
+        var pixels: CVPixelBuffer?
+        _ = CVPixelBufferCreate(nil, 64, 48, kCVPixelFormatType_32BGRA, nil, &pixels)
+        let picture = try #require(pixels)
+        remote.show(picture)
+        let offered = calls.questions(for: remote)
+        #expect(offered.map(\.call.number) == [1, 3])
+        let asked = try #require(offered.first)
+        let source = try #require(calls.source(for: asked, in: remote))
+        let frame = try await FrozenWindow(asked: asked, title: source.title, image: source.take(), destination: session.host)
+        #expect(calls.canAnswer(frame))
+        #expect(frame.size == CGSize(width: 64, height: 48))
+        session.locked(true)
+        #expect(calls.questions(for: remote).isEmpty)
+        session.locked(false)
+        session.open(notes.id)
+        #expect(calls.questions(for: remote).isEmpty)
+        await show(notes.id, listener)
+        #expect(remote.video.still() != nil, "the last picture is still visible")
+        #expect(calls.questions(for: remote).isEmpty, "it is not yet the new window")
+        remote.show(picture)
+        #expect(calls.questions(for: remote).map(\.call.number) == [2])
+        await #expect(throws: YondaError.self) { try await source.take() }
+        #expect(calls.canAnswer(frame), "the frozen picture still answers the old question")
+        session.open(display.id)
+        await show(display.id, listener)
+        remote.show(picture)
+        #expect(remote.windowForReply == nil)
+        session.servers.onCalls?(pending, true)
+        #expect(!calls.canAnswer(frame))
+        session.servers.onCalls?(pending, false)
+        #expect(calls.canAnswer(frame))
+        session.host = "another"
+        #expect(!calls.canAnswer(frame))
+    }
+
     @Test func eachHasItsOwnConnectionAndEndsWithoutTheOther() async throws {
         let (one, listener) = try await connected()
         session.open(4)

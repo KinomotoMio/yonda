@@ -19,6 +19,7 @@ other agents at work: --task tells them in a few words whose question it is.
   yonda call \"Does the sidebar close quickly enough now?\" --page 5173/settings
   yonda call \"Is this too crowded?\" --page 5173 --at \"#buy | It takes two lines now\"
   yonda call \"Which one?\" --version \"Narrow=5173\" --version \"Wide=5174\"
+  yonda call \"Where should the drums come in? Point to the spot.\" --window \"Logic Pro\"
   yonda call \"Plug in the phone and unlock it\" --do
   yonda call \"The import runs until noon; the page is slow meanwhile\" --tell
 
@@ -42,7 +43,8 @@ What it can bring along, in any combination that makes sense
   --version <name>=<page>
                         Versions to switch between in place and to choose from; two to four
   --do                  They are to do something, and answer that it is done or cannot be
-  --window <app>        The application whose window to open for it, like \"Simulator\"
+  --window <app>        An app to open, like \"Simulator\". They can point in a frozen window
+                        and send the marked picture with their answer
   --tell                Only tells them something. Nobody answers, and the command returns
 
 Waiting
@@ -209,6 +211,20 @@ fn outcome(state: CallState, kept: &Kept) -> String {
             "On: {} in a {}×{} viewport",
             seen.path, seen.width, seen.height
         ));
+    }
+    if let Some(frame) = answer.window_picture {
+        lines.push(format!("Window image: {}×{} px", frame.width, frame.height));
+        if let Some(mark) = frame.mark {
+            let (x, y) = (mark.x, mark.y);
+            lines.push(if (mark.width, mark.height) == (1, 1) {
+                format!("Point in image: ({x}, {y}) px from top left")
+            } else {
+                format!(
+                    "Area in image: {}×{} px at ({x}, {y}) from top left",
+                    mark.width, mark.height
+                )
+            });
+        }
     }
     if let Some(picture) = &answer.picture {
         lines.push(format!("Picture: {picture}"));
@@ -503,8 +519,38 @@ mod tests {
             missing: Vec::new(),
             seen: None,
             pointed: None,
+            window_picture: None,
             picture: None,
         }
+    }
+
+    #[test]
+    fn a_window_mark_is_relative_to_the_png_and_has_no_css_selector() {
+        use yonda_protocol::call::{PictureMark, WindowPicture};
+        let describe = |width, height| {
+            let mut said = answer(Verdict::Said, Some("Here"));
+            said.picture = Some("picture.png".to_string());
+            said.window_picture = Some(WindowPicture {
+                width: 960,
+                height: 540,
+                mark: Some(PictureMark {
+                    x: 42,
+                    y: 5,
+                    width,
+                    height,
+                }),
+            });
+            let mut request = kept(Some(said));
+            request.call.page = None;
+            request.call.window = Some("Player".to_string());
+            outcome(CallState::Answered, &request)
+        };
+        let point = describe(1, 1);
+        assert!(
+            point.contains("Window image: 960×540 px\nPoint in image: (42, 5) px from top left\nPicture: picture.png")
+        );
+        assert!(!point.contains("selector"));
+        assert!(describe(20, 10).contains("Area in image: 20×10 px at (42, 5) from top left"));
     }
 
     #[test]

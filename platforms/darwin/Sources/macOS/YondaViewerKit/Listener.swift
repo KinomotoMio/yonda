@@ -19,7 +19,7 @@ final class Listener: WindowObserver, @unchecked Sendable {
             self?.shown = true
             debugLog("first picture \(CVPixelBufferGetWidth(picture))x\(CVPixelBufferGetHeight(picture))")
         }
-        DispatchQueue.main.async { self?.window?.video.show(picture) }
+        DispatchQueue.main.async { self?.window?.show(picture) }
     }
 
     private let heard = OSAllocatedUnfairLock(initialState: (last: Date(), steady: false))
