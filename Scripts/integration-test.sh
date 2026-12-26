@@ -209,7 +209,7 @@ if [ "$(uname)" = Darwin ]; then
   held() { YONDA_HOME="$TMP/held" CODEX_THREAD_ID=it "$BIN" "$@"; }
   stops_with_a_call() { printf '{"hook_event_name":"Stop","session_id":"it","stop_hook_active":true,"cwd":"%s"}' "$PWD" | held hook; }
   # A notice of an earlier stop is not to stand while the hook waits for the call.
-  printf '{"hook_event_name":"PermissionRequest","session_id":"it","tool_name":"Bash"}' | env -u CLAUDE_CODE_SESSION_ID -u CLAUDE_CODE_SESSION_ATTENDED YONDA_HOME="$TMP/held" "$BIN" hook
+  printf '{"hook_event_name":"PermissionRequest","session_id":"it","tool_name":"Bash"}' | env -u CLAUDE_CODE_SESSION_ID -u CLAUDE_CODE_SESSION_ATTENDED CODEX_THREAD_ID=it YONDA_HOME="$TMP/held" "$BIN" hook
   [ -n "$(ls "$TMP/held/notices")" ] || die "the permission was not noted"
   held call "$PORT" "Quick enough?" --task "Make it quick" --no-wait --no-open > /dev/null || die "could not call"
   stops_with_a_call > "$TMP/held.out" &
@@ -226,6 +226,14 @@ if [ "$(uname)" = Darwin ]; then
   wait_until 5 test -e "$TMP/held/calls/2/waited" || die "the hook did not wait"
   kill "$HOOK_PID"; wait "$HOOK_PID" 2> /dev/null || true
   OUT="$(stops_with_a_call)"; [ -z "$OUT" ] || die "the agent was not let go: $OUT"
+
+  step "calls: two conversations can both get answers about the same page"
+  for who in first second; do
+    YONDA_HOME="$TMP/pair" CODEX_THREAD_ID="$who" "$BIN" call "$PORT" "Keep it?" --no-wait --no-open > /dev/null
+  done
+  for number in 2 1; do
+    echo '{"at":1,"verdict":"good"}' | YONDA_HOME="$TMP/pair" "$BIN" host answer "$number" > /dev/null || die "lost call $number"
+  done
 fi
 
 if [ "$(uname)" = Darwin ]; then
