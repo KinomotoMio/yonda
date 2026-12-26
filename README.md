@@ -1,12 +1,15 @@
 # Yonda
 
-**Step away. Stay in the loop.**
+**Point at what you mean. Your agent can point back.**
 
-Leave your terminal, coding agent and dev servers running on one Mac (the
-**host**). From another Mac (the **client**), use Yonda to try a live preview
-through a forwarded port on `localhost`, open the agent's window to give
-feedback, or drop a file into your remote workspace. Your development
-environment stays on the host.
+Your agent calls you over to the page it built. Try it, point at a photo
+and say “Keep this one.” The agent gets your words, a picture and the exact
+element you picked. It can mark a place on the live page for you, too.
+
+[Answer a call](#let-an-agent-call-you) on the same Mac or from another one.
+The **host** keeps your terminal, agent and dev servers running. From a second
+Mac (the **client**), open a window, try a forwarded port on `localhost` or
+drop a file into the project.
 
 [Vision](docs/vision.md) · [Build and install](#install) · [Connect](#connect) · [CLI](#terminal-workflows) · [Contribute](CONTRIBUTING.md) · [License](#license)
 
@@ -269,7 +272,11 @@ the agent says beside it. Of several places you go from one to the next and answ
 agent gets one answer, when you send it. Versions of a page open together: switch between them
 where you are in the page, and choose one.
 
-For a native app the agent need only name it in the call, for example
+**In the source build**, you can also point in a native app and the agent can
+point back on the picture. Build from this checkout for both Macs. The v0.3.0
+packages can open the requested app but lack the picture exchange.
+
+The agent need only name the app in the call, for example
 `yonda call "Where should the drums come in?" --window "Logic Pro"`.
 Open the app from the call and stop where you mean. In the full Mac app, choose **Point in
 Window** in the call or in the toolbar of the remote window. If several windows or questions

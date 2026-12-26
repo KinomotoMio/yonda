@@ -1,11 +1,16 @@
 # Yonda's vision
 
-*The story keeps writing itself. Come back for the next line.*
+**You and your agent should be able to say “here” as easily as two people
+sitting at the same screen.**
 
-You ask a coding agent to make a sidebar feel lighter and step away. By the
-time you pick up another Mac, the change is ready. You try the sidebar in
-your browser, open the agent's window and type, “Keep the way it opens.
-Make it close a little faster.”
+An agent calls you over to a tea shop it built. “Which photo should go first?”
+You point at one. “This one. Keep the crop.” The agent gets the picture,
+the element and your words, in the conversation that needed them.
+
+Now imagine arranging a song. You stop playback, draw a box around two beats
+and send the window picture. The agent points a beat earlier on that very
+frame. “What if the drums come in here?” You can still see what it means
+after moving the playhead or closing the project.
 
 The name Yonda plays on two Japanese expressions. *Yonda?* can mean
 “Did you call me?” and *yonda* can mean “I read it.” In this story, both
@@ -13,22 +18,25 @@ lines belong to you. You step away as the author of a request. When the
 work needs your judgment, you come back as the first reader of the result.
 Trying what the agent built tells you what to write next.
 
-You should not have to keep checking whether it is time to come back. The agent knows when
-it needs you: for a decision, for something only you know, for your hands, or to try what it
-made. **The agent calls, and answering the call puts you in front of what it is about.**
+You should not have to keep checking whether it is time to come back.
+**The agent calls, and answering the call puts you in front of what it is about.**
 
 ## The moment that matters
 
-A message saying “done” cannot tell you whether the sidebar feels right.
-Trying it takes a few seconds. Finding the right machine, build, browser
-tab and conversation can take much longer.
+Pointing takes a second. Finding the right window again, describing a spot
+in words and matching the answer to the right conversation can take much
+longer. Yonda should do that work for both sides.
 
-**Make it as easy to try the result as it was to ask for the change.**
-Keep the project, tools and running work where they are. Bring just enough
-of that work to the developer to make the next decision.
+**Asking about a place should cost the agent about as much as sending a
+message.** Give it the page and a selector, or a picture the person shared
+and a position. Yonda brings the two together. The agent decides what to
+ask, what the answer changes and whether another question would help.
 
 ## How we choose what to build
 
+- **Keep “here” unambiguous.** A live page should follow the element as it
+  moves. A comment about a particular moment should stay with the exact
+  frame. Let either person point, correct the other or just use words.
 - **Go straight to the result.** Start with the developer's existing SSH
   setup. For a web app, bring the live page into a local browser. For a
   native app, bring the relevant window. A server can have something worth
