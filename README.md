@@ -22,7 +22,7 @@ a component. The prebuilt packages need neither Rust nor Xcode.
 curl -fsSL https://yonda.dev/install | bash
 ```
 
-**The v0.4.0 packages are ad hoc signed and have no Apple notarization
+**The v0.5.0 packages are ad hoc signed and have no Apple notarization
 ticket.** macOS may block a download. You can [review the installer](https://yonda.dev/install),
 [download the ZIPs](https://yonda.dev/releases) or build from source below.
 The installer checks the archive against its embedded SHA-256 digest before
@@ -62,7 +62,7 @@ build the same release locally. To work from a checkout instead, copy the
 repository URL from **Code** on GitHub and replace `<repository-url>`.
 
 ```bash
-git clone --depth 1 --branch v0.4.0 <repository-url> yonda
+git clone --depth 1 --branch v0.5.0 <repository-url> yonda
 cd yonda
 ```
 
@@ -246,7 +246,7 @@ on the Mac running the agent, choose **Always** to get that behavior on a single
 
 **Follow me** sends alerts to the available Mac you most recently used to control this one,
 then to the most recently active viewer. They come here when no viewer is available. You can
-pick a specific connected Mac, this Mac, or all devices instead. Use matching versions of the
+pick a specific connected Mac, this Mac, or all devices instead. Use v0.5.0 or later of the
 full app and host command for single-device alerts. Older versions may notify independently.
 
 Beside calls, you are notified when an agent stops, with its last words, when Claude Code asks
