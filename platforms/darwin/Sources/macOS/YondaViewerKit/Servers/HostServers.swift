@@ -98,6 +98,13 @@ public final class HostServers {
         if andWait { work.sync { mirror.stop() } } else { work.async { mirror.stop() } }
     }
 
+    func picture(_ number: UInt32) async throws -> Data {
+        guard let mirror, state == .connected else {
+            throw YondaError.Failed(message: String(localized: "The other Mac cannot be reached right now."))
+        }
+        return try await Task.detached { try mirror.picture(number: number) }.value
+    }
+
     /// Hands an answer over to the host, for the agent that called.
     func answer(_ number: UInt32, with answer: Answer, picture: Data?) async throws {
         guard let mirror, state == .connected else {

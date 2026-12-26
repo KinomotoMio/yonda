@@ -33,6 +33,7 @@ struct FrozenWindow: Identifiable {
 
     func saying(words: String, mark: PictureMark?) -> Saying {
         if asked.call.wants == .hands { return .done(words) }
+        if asked.call.onPicture != nil && mark == nil { return .said(words) }
         if !words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return .said(words) }
         // The button itself is the answer, even to a host that predates window marks.
         return .said(mark == nil ? String(localized: "See the window picture.") : String(localized: "Right here"))
@@ -52,12 +53,12 @@ struct FrozenWindow: Identifiable {
     }
 
     /// Both the preview and the PNG use this path. A ring leaves a digit underneath readable.
-    func draw(_ mark: PictureMark, in context: CGContext) {
+    func draw(_ mark: PictureMark, in context: CGContext, fromAgent: Bool = false) {
         let weight = max(2, size.width / 480)
         let rect = CGRect(x: Int(mark.x), y: Int(mark.y), width: Int(mark.width), height: Int(mark.height))
         let path: CGPath
         if mark.width == 1, mark.height == 1 {
-            let radius = weight * 5
+            let radius = weight * (fromAgent ? 6.5 : 5)
             path = CGPath(ellipseIn: rect.insetBy(dx: -radius, dy: -radius), transform: nil)
         } else {
             let radius = min(weight * 2, min(rect.width, rect.height) / 2)
@@ -68,7 +69,7 @@ struct FrozenWindow: Identifiable {
         for (color, width) in [
             (CGColor(gray: 0, alpha: 0.5), weight * 2.5),
             (CGColor(gray: 1, alpha: 1), weight * 1.9),
-            (CGColor(red: 0.85, green: 0.25, blue: 0.06, alpha: 1), weight),
+            (fromAgent ? CGColor(red: 0, green: 0.43, blue: 1, alpha: 1) : CGColor(red: 0.85, green: 0.25, blue: 0.06, alpha: 1), weight),
         ] {
             context.addPath(path)
             context.setStrokeColor(color)
@@ -133,8 +134,12 @@ extension Calls {
 
     func canAnswer(_ frame: FrozenWindow) -> Bool {
         let asked = frame.asked
-        guard asked.call.window != nil, !asked.onlyTells, let now = all.first(where: { $0.id == asked.id }),
-            now.state == .waiting, now.call == asked.call, !now.isOutOfReach
+        if let reference = asked.call.onPicture {
+            guard frame.image.width == reference.width, frame.image.height == reference.height else { return false }
+        } else if asked.call.window == nil || asked.onlyTells {
+            return false
+        }
+        guard let now = all.first(where: { $0.id == asked.id }), now.state == .waiting, now.call == asked.call, !now.isOutOfReach
         else { return false }
         if asked.host == nil { return frame.destination == nil }
         guard let session else { return false }
@@ -142,13 +147,19 @@ extension Calls {
     }
 
     func send(_ frame: FrozenWindow, mark: PictureMark?, saying: Saying) async throws {
-        let picture = try await Task.detached(priority: .userInitiated) { try frame.png(mark: mark) }.value
+        // A follow-up adds words and coordinates. Its blue mark is only an overlay in this viewer.
+        let picture: Data?
+        if frame.asked.call.onPicture == nil {
+            picture = try await Task.detached(priority: .userInitiated) { try frame.png(mark: mark) }.value
+        } else {
+            picture = nil
+        }
         // Encoding can take long enough for a replacement, withdrawal, or change of host.
         guard canAnswer(frame) else {
             throw YondaError.Failed(message: String(localized: "This question is no longer available. The picture was not sent."))
         }
         var reply = saying.answer
-        reply.windowPicture = frame.description(mark: mark)
+        if picture != nil || mark != nil { reply.windowPicture = frame.description(mark: mark) }
         try await answer(frame.asked, with: reply, picture: picture)
         drafts[frame.asked.place] = nil
     }

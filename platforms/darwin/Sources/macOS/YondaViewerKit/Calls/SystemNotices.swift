@@ -64,6 +64,7 @@ final class SystemNotices: NSObject, CallNotices, NewsNotices, UNUserNotificatio
         content.threadIdentifier = "calls"
         content.categoryIdentifier = asked.id
         content.userInfo = ["call": Int(asked.call.number), "port": asked.port.map(Int.init) ?? 0, "host": asked.host ?? ""]
+        if asked.call.onPicture != nil { content.userInfo["picture"] = true }
         content.userInfo["agent"] = asked.place.agent
         content.userInfo["session"] = asked.place.session
         kinds[asked.id] = UNNotificationCategory(identifier: asked.id, actions: Self.actions(for: asked), intentIdentifiers: [])
@@ -91,6 +92,8 @@ final class SystemNotices: NSObject, CallNotices, NewsNotices, UNUserNotificatio
         }
         let write = field(.write, String(localized: "Answer…"), String(localized: "Say what you think"))
         let later = button(.later, String(localized: "Not Now"))
+        // “Here?” has no meaning without the mark. Open the picture before answering it.
+        if asked.call.onPicture != nil { return [later] }
         switch asked.call.wants {
         case .nothing:
             return [button(.noted, String(localized: "Got It")), write]
@@ -202,8 +205,10 @@ final class SystemNotices: NSObject, CallNotices, NewsNotices, UNUserNotificatio
             } else if let number = (info["call"] as? Int).flatMap(UInt32.init(exactly:)) {
                 let port = (info["port"] as? Int).flatMap(UInt16.init(exactly:)) ?? 0
                 let host = text("host")
-                self = .call("\(host ?? "")/\(number)", port == 0 ? CallPlace(host: host, number: number) : CallPlace(
-                    host: host, port: port, agent: text("agent"), session: text("session")))
+                let place = port == 0
+                    ? CallPlace(host: host, number: number, picture: info["picture"] as? Bool == true)
+                    : CallPlace(host: host, port: port, agent: text("agent"), session: text("session"))
+                self = .call("\(host ?? "")/\(number)", place)
             } else {
                 return nil
             }

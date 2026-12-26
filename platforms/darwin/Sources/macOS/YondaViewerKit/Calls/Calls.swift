@@ -11,6 +11,8 @@ struct CallPlace: Hashable, Codable, Sendable {
         case page(UInt16)
         /// The number of the call.
         case call(UInt32)
+        /// A shared still opens in the same sized window as a page, even from a notification.
+        case picture(UInt32)
     }
 
     /// The Mac it was made on, if that is another one.
@@ -23,7 +25,9 @@ struct CallPlace: Hashable, Codable, Sendable {
     init(host: String? = nil, port: UInt16, agent: String? = nil, session: String? = nil) {
         (self.host, about, self.agent, self.session) = (host, .page(port), agent, session)
     }
-    init(host: String? = nil, number: UInt32) { (self.host, about) = (host, .call(number)) }
+    init(host: String? = nil, number: UInt32, picture: Bool = false) {
+        (self.host, about) = (host, picture ? .picture(number) : .call(number))
+    }
 }
 
 /// A call as the person has it before them.
@@ -53,7 +57,7 @@ struct Asked: Equatable, Identifiable, Sendable {
     /// Nil for a call without a page.
     var port: UInt16? { call.page?.port }
     var place: CallPlace {
-        guard let port else { return CallPlace(host: host, number: call.number) }
+        guard let port else { return CallPlace(host: host, number: call.number, picture: call.onPicture != nil) }
         return CallPlace(host: host, port: port, agent: call.caller?.agent, session: call.caller?.session)
     }
     /// It only tells something. Nobody waits for an answer.
@@ -215,7 +219,7 @@ public final class Calls {
             let there = all.filter { $0.place == place }
             if let id = picked[place], let asked = there.first(where: { $0.id == id }), asked.state == .waiting { return asked }
             return there.last { $0.state == .waiting && !putOff.contains($0.id) } ?? there.last { $0.state == .waiting } ?? there.first
-        case .call(let number):
+        case .call(let number), .picture(let number):
             let there = all.filter { $0.host == place.host && $0.call.page == nil }
             var found = there.first { $0.call.number == number }
             while case .replaced(let by) = found?.state, let next = there.first(where: { $0.call.number == by }), by > found!.call.number {
@@ -342,6 +346,19 @@ public final class Calls {
             known.subtract(over)
             notices?.takeBack(Array(over))
         }
+    }
+
+    /// A call list carries a reference. Only opening its window fetches the bytes.
+    func picture(for asked: Asked) async throws -> Data {
+        let number = asked.call.number
+        if asked.host != nil {
+            guard let servers, session?.hostLabel == asked.host else {
+                throw YondaError.Failed(message: String(localized: "The other Mac cannot be reached right now."))
+            }
+            return try await servers.picture(number)
+        }
+        let desk = desk
+        return try await Task.detached { try desk.picture(number: number) }.value
     }
 
     func answer(_ asked: Asked, with answer: Answer, picture: Data?) async throws {

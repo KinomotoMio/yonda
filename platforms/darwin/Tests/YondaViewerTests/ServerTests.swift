@@ -10,6 +10,12 @@ final class TestMirrors: Sendable {
     final class Mirror: ServerMirrorProtocol, @unchecked Sendable {
         let stopped = Mutex(false)
         let answers = Mutex<[(number: UInt32, answer: Answer, picture: Data?)]>([])
+        let pictures = Mutex<[UInt32: Data]>([:])
+        func picture(number: UInt32) throws -> Data {
+            guard let png = pictures.withLock({ $0[number] }) else { throw CocoaError(.fileNoSuchFile) }
+            return png
+        }
+
         func answer(number: UInt32, answer: Answer, picture: Data?) { answers.withLock { $0.append((number, answer, picture)) } }
         func putOff(number: UInt32, seconds: UInt64?) throws { throw YondaError.Failed(message: "unknown command") }
         func stopServer(port: UInt16, pid: Int32, started: UInt64, forced: Bool) throws -> Stopped { throw YondaError.Failed(message: "unknown command") }

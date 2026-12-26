@@ -121,6 +121,20 @@ struct WindowPictureTests {
         #expect(hit(30, picture.maxY - 22) === marker)
     }
 
+    @Test func aSharedFrameMustBeACompletePngMatchingBothTheSizeAndTheMark() throws {
+        let data = try frozen().png(mark: nil)
+        var ref = PictureReference(
+            source: 1, sourceAt: 1, app: "Player", width: 240, height: 120, mark: PictureMark(x: 239, y: 119, width: 1, height: 1))
+        let image = try FrozenWindow.original(data, for: ref)
+        #expect(image.width == 240 && image.height == 120)
+        #expect(throws: CocoaError.self) { try FrozenWindow.original(data.prefix(24), for: ref) }
+        ref.width = 241
+        #expect(throws: CocoaError.self) { try FrozenWindow.original(data, for: ref) }
+        ref.width = 240
+        ref.mark.width = UInt32.max
+        #expect(throws: CocoaError.self) { try FrozenWindow.original(data, for: ref) }
+    }
+
     @Test func thePngContainsTheMarkWithoutCoveringTheTargetOrFlippingThePicture() throws {
         let frame = try frozen()
         func png(_ mark: PictureMark?) throws -> NSBitmapImageRep {

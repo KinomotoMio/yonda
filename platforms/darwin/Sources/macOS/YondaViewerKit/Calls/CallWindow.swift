@@ -5,7 +5,8 @@ import YondaSupport
 
 /// A window for each page the person was called to: the page, running, and under it the
 /// question and their answer. When the agent asks again about the same page, the question
-/// changes in the window that is already open. A call without a page has a small window.
+/// changes in the window that is already open. Shared stills get the same room as a
+/// page. A question without either has a small window.
 public struct CallWindow: Scene {
     private static let (page, ask) = ("call", "ask")
     static let preview = "window-reply"
@@ -17,7 +18,13 @@ public struct CallWindow: Scene {
 
     public var body: some Scene {
         WindowGroup("Call", id: Self.page, for: CallPlace.self) { $place in
-            if let place { CallView(place: place, calls: calls) }
+            if let place {
+                if case .picture = place.about {
+                    PictureCallView(place: place, calls: calls)
+                } else {
+                    CallView(place: place, calls: calls)
+                }
+            }
         }
         // The page has the top too, with its own bar on it.
         .windowStyle(.hiddenTitleBar)
@@ -51,7 +58,7 @@ public struct CallWindow: Scene {
     }
 
     static func id(for place: CallPlace) -> String {
-        if case .page = place.about { page } else { ask }
+        if case .call = place.about { ask } else { page }
     }
 }
 

@@ -297,6 +297,49 @@ struct CallTests {
         #expect(throws: (any Error).self) { try state.read("answer.json", of: 2) }
     }
 
+    @Test func theAgentCanPointBackWithoutCapturingAnotherWindow() async throws {
+        let calls = calls
+        calls.localWindows = { _ in
+            Issue.record("a question about a shared picture should not request screen access")
+            return []
+        }
+        let at = UInt64(Date().timeIntervalSince1970)
+        try state.write(#"{"number":1,"at":\#(at),"question":"Where?","window":"Player"}"#, as: "call.json", of: 1)
+        await calls.look()
+        let first = try #require(calls.waiting.first)
+        let original = try FrozenWindow(asked: first, title: "Take", image: windowTestImage(), destination: nil)
+        try await calls.send(original, mark: PictureMark(x: 75, y: 54, width: 1, height: 1), saying: .said("Here"))
+        let png = try state.read("picture.png", of: 1)
+        let reference = #","onPicture":{"source":1,"sourceAt":\#(at),"app":"Player","width":240,"height":120,"mark":{"x":55,"y":54,"width":1,"height":1}}"#
+        try state.ask(2, reference)
+        await calls.look()
+        let asked = try #require(calls.waiting.first)
+        #expect(asked.place.about == .picture(2))
+        #expect(CallWindow.id(for: asked.place) == CallWindow.id(for: CallPlace(port: 5173)))
+        #expect(try await calls.sources(for: asked).isEmpty)
+        let again = try await calls.sharedFrame(for: asked)
+        #expect(again.size == original.size && again.title == "Player")
+        #expect(again.asked.call.onPicture?.mark.x == 55)
+        #expect(again.saying(words: " ", mark: nil).words == nil, "empty input has no verdict")
+        let mark = PictureMark(x: 65, y: 54, width: 4, height: 4)
+        try await calls.send(again, mark: mark, saying: again.saying(words: "", mark: mark))
+        #expect(!calls.canAnswer(again))
+        let reply = try #require(JSONSerialization.jsonObject(with: state.read("answer.json", of: 2)) as? NSDictionary)
+        let correction = try #require(reply["windowPicture"] as? NSDictionary)
+        #expect(correction["mark"] as? [String: Int] == ["x": 65, "y": 54, "width": 4, "height": 4])
+        #expect(reply["picture"] == nil)
+        #expect(throws: (any Error).self) { try state.read("picture.png", of: 2) }
+
+        try state.ask(3, reference)
+        await calls.look()
+        let next = try await calls.sharedFrame(for: #require(calls.waiting.first))
+        try await calls.send(next, mark: nil, saying: .said("Yes"))
+        let plain = try #require(JSONSerialization.jsonObject(with: state.read("answer.json", of: 3)) as? NSDictionary)
+        #expect(plain["words"] as? String == "Yes" && plain["windowPicture"] == nil && plain["picture"] == nil)
+        #expect(throws: (any Error).self) { try state.read("picture.png", of: 3) }
+        #expect(try state.read("picture.png", of: 1) == png)
+    }
+
     @Test func aPictureDoesNotFollowAReplacementAndCanOnlyAnswerAWindowQuestion() async throws {
         let calls = calls
         try state.ask(1, #","window":"Player","wants":"hands""#)
@@ -420,6 +463,23 @@ struct SystemNoticesTests {
         #expect(try await outcome(4, through: center) == .notAllowed)
         #expect(center.taken == ["/1", "/3"])
         #expect(try await outcome(5, through: nil) == .notAllowed)
+    }
+
+    @Test func aPictureNotificationOpensTheMarkEvenBeforeTheQuestionHasArrived() async throws {
+        let state = State()
+        let desk = Calls(desk: CallDesk.open(directory: state.directory.path))
+        try state.ask(2, #","options":["Yes","No"],"onPicture":{"source":1,"sourceAt":1,"app":"Player","width":10,"height":10,"mark":{"x":0,"y":0,"width":1,"height":1}}"#)
+        await desk.look()
+        let asked = try #require(desk.waiting.first)
+        let system = SystemNotices(calls: calls, center: center)
+        system.announce(asked)
+        for _ in 0..<200 where center.contents.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        let info = try #require(center.contents.first?.userInfo)
+        #expect(center.kinds.first?.actions.map(\.identifier) == ["later"])
+        #expect(info["picture"] as? Bool == true && info["source"] == nil)
+        await system.followed(try #require(SystemNotices.About(info)), by: UNNotificationDefaultActionIdentifier, typed: nil)
+        #expect(calls.takeWanted() == asked.place)
+        #expect(calls.all.isEmpty)
     }
 
     @Test func aCallIsAnsweredInItsNotificationAsFarAsNoPageIsNeeded() async throws {

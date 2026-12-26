@@ -31,6 +31,11 @@
 "That window is no longer available." = "这个窗口已不可用。";
 "This question is no longer available. The picture was not sent." = "这个问题已不可用，截图没有送出。";
 "Window picture" = "窗口截图";
+"Shared picture" = "之前分享的截图";
+"Could not open this picture." = "暂时无法打开这张截图。";
+"This question is no longer available." = "这个问题已结束。";
+"Blue mark" = "蓝色标记";
+"Reply or point somewhere else" = "回复，或直接指出另一个位置";
 "Click to point or drag to outline an area." = "点一下标出位置，或拖动框选区域。";
 "Clear Mark" = "清除标记";
 "Add a note" = "补充说明（可选）";

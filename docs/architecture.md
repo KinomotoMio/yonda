@@ -770,6 +770,12 @@ over the still. A correction uses `windowPicture` with the original dimensions a
 without another image. Text alone needs neither. An older viewer can read the question but
 will miss the mark, so use a viewer that understands `onPicture` on the answering Mac.
 
+On macOS, a notification about a picture opens the [picture window](../platforms/darwin/Sources/macOS/YondaViewerKit/Calls/PictureCallView.swift)
+before offering a reply. The viewer checks the destination again after loading and
+checks the PNG dimensions before decoding (up to 64 megapixels, counted in powers of two).
+The agent's blue ring and the person's new orange mark stay in the viewer. Opening the
+picture requires neither the original application nor capture permission.
+
 The person may be at another machine. While it is connected, the `yonda host watch` that
 tells it of the ports here tells it of the calls too: those that wait, the latest for
 each conversation and port, and the latest few without a page. A page somebody is called to is offered whatever the mirroring policy makes of

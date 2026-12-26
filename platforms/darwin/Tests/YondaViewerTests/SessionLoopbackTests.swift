@@ -222,7 +222,34 @@ struct SessionLoopbackTests {
         let picture = try #require(given["windowPicture"] as? [String: Any])
         #expect(picture["mark"] as? [String: Int] == ["x": 123, "y": 456, "width": 1, "height": 1])
         let file = URL(filePath: try #require(given["picture"] as? String))
-        #expect(try Data(contentsOf: file) == frame.png(mark: mark))
+        let original = try Data(contentsOf: file)
+        #expect(try original == frame.png(mark: mark))
+
+        // The live window is gone. Only the waiting follow-up number crosses SSH to
+        // fetch its exact still. A correction comes back with no second attachment.
+        let follow = Process()
+        follow.executableURL = URL(filePath: helper)
+        follow.arguments = ["call", "Earlier?", "--on", "\(asked.call.number)", "--at", "73,456", "--no-open", "--json"]
+        follow.environment = agent.environment
+        let reply = Pipe()
+        follow.standardOutput = reply
+        try follow.run()
+        defer { if follow.isRunning { follow.terminate() } }
+        try await awaitEvent("the agent pointing back", session) { calls.waiting.contains { $0.call.onPicture?.source == asked.call.number } }
+        let again = try #require(calls.waiting.first { $0.call.onPicture?.source == asked.call.number })
+        #expect(again.call.onPicture?.mark == PictureMark(x: 73, y: 456, width: 1, height: 1))
+        #expect(try await calls.picture(for: again) == original)
+        let shared = try await calls.sharedFrame(for: again)
+        #expect(shared.size == frame.size && shared.destination == session.host)
+        try await calls.send(shared, mark: PictureMark(x: 98, y: 456, width: 1, height: 1), saying: .said("再往后一点"))
+        try await awaitEvent("the correction to reach the agent", session) { !follow.isRunning }
+        let data = try reply.fileHandleForReading.readToEnd() ?? Data()
+        let result = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let correction = try #require(result["answer"] as? [String: Any])
+        #expect(correction["words"] as? String == "再往后一点" && correction["picture"] == nil)
+        let whereNow = try #require(correction["windowPicture"] as? [String: Any])
+        #expect(whereNow["mark"] as? [String: Int] == ["x": 98, "y": 456, "width": 1, "height": 1])
+        #expect(try Data(contentsOf: file) == original)
     }
 
     @Test func filesOfOneNameAreCopiedWhole() async throws {

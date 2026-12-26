@@ -47,6 +47,8 @@ struct WindowReplyView: View {
     }
 
     private var asked: Asked { frame.asked }
+    private var pointingBack: Bool { asked.call.onPicture != nil }
+    private var hasWords: Bool { !words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -66,7 +68,8 @@ struct WindowReplyView: View {
         .navigationTitle(frame.title)
         .modifier(
             PageBar(
-                title: frame.title, subtitle: String(localized: "Window picture"), isDarkAbove: top?.isDark,
+                title: frame.title, subtitle: pointingBack ? String(localized: "Shared picture") : String(localized: "Window picture"),
+                isDarkAbove: top?.isDark,
                 uses: mark == nil ? 0 : 1, stays: false
             ) { } actions: { })
         .background {
@@ -74,6 +77,9 @@ struct WindowReplyView: View {
         }
         .disabled(sending)
         .interactiveDismissDisabled(sending)
+        .onChange(of: words) {
+            if pointingBack { calls.drafts[asked.place] = words }
+        }
     }
 
     private var canvas: some View {
@@ -95,6 +101,9 @@ struct WindowReplyView: View {
         GlassEffectContainer(spacing: 10) {
             VStack(alignment: .leading, spacing: 10) {
                 QuestionBubble(asked: asked, glass: glass) {
+                    if pointingBack, let about = asked.call.about {
+                        Text(about).font(.callout)
+                    }
                     status.font(.callout).foregroundStyle(.secondary)
                 }
                 .lineLimit(3)
@@ -102,7 +111,7 @@ struct WindowReplyView: View {
                 actions
                 HStack(alignment: .bottom, spacing: 10) {
                     AnswerField(
-                        words: $words, writing: $writing, prompt: mark == nil ? "Click to point or drag to outline an area." : "Add a note",
+                        words: $words, writing: $writing, prompt: prompt,
                         hasPoint: mark != nil, glass: glass
                     ) {
                         if mark != nil {
@@ -113,11 +122,14 @@ struct WindowReplyView: View {
                     }
                     if sending {
                         ProgressView().controlSize(.small).frame(width: AnswerParts.height, height: AnswerParts.height)
+                    } else if asked.onlyTells {
+                        ChoiceButton(title: Text("Got It"), symbol: "checkmark", id: "noted", glass: glass) { send(.done(words)) }
+                            .disabled(!calls.canAnswer(frame))
                     } else if asked.call.wants != .hands {
                         SendButton(title: action, glass: glass) { send(frame.saying(words: words, mark: mark)) }
                             .help(action)
                             .keyboardShortcut(.return, modifiers: .command)
-                            .disabled(!calls.canAnswer(frame))
+                            .disabled(!calls.canAnswer(frame) || (pointingBack && mark == nil && !hasWords))
                     }
                 }
             }
@@ -134,7 +146,11 @@ struct WindowReplyView: View {
         } else if calls.all.first(where: { $0.id == asked.id })?.isOutOfReach == true {
             Text("The other Mac cannot be reached right now.")
         } else if !calls.canAnswer(frame) {
-            Text("This question is no longer available. The picture was not sent.")
+            if pointingBack {
+                Text("This question is no longer available.")
+            } else {
+                Text("This question is no longer available. The picture was not sent.")
+            }
         }
     }
 
@@ -143,9 +159,13 @@ struct WindowReplyView: View {
             HStack(spacing: 10) {
                 if asked.call.wants == .hands {
                     // A picture alone must not make an unlabelled arrow mean "done".
-                    ChoiceButton(title: Text("Done and Send Picture"), symbol: "checkmark", id: "done", glass: glass) { send(.done(words)) }
+                    ChoiceButton(
+                        title: pointingBack ? Text("Done") : Text("Done and Send Picture"), symbol: "checkmark", id: "done", glass: glass
+                    ) { send(.done(words)) }
                         .keyboardShortcut(.return, modifiers: .command)
-                    ChoiceButton(title: Text("Cannot Do It, Send Picture"), id: "cannot", glass: glass) { send(.cannot(words)) }
+                    ChoiceButton(
+                        title: pointingBack ? Text("Cannot Be Done") : Text("Cannot Do It, Send Picture"), id: "cannot", glass: glass
+                    ) { send(.cannot(words)) }
                 }
                 if !asked.call.options.isEmpty {
                     Menu("Send with Choice") {
@@ -162,8 +182,14 @@ struct WindowReplyView: View {
         }
     }
 
+    private var prompt: LocalizedStringKey {
+        if mark != nil { return "Add a note" }
+        return pointingBack ? "Reply or point somewhere else" : "Click to point or drag to outline an area."
+    }
+
     private var action: LocalizedStringKey {
-        mark != nil && words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Right here" : "Send Picture"
+        if mark != nil && !hasWords { return "Right here" }
+        return pointingBack ? "Send" : "Send Picture"
     }
 
     private func send(_ saying: Saying) {
@@ -219,10 +245,13 @@ struct WindowMarker: NSViewRepresentable {
         }
 
         override func draw(_ dirtyRect: NSRect) {
-            guard let content, let mark = content.mark, let context = NSGraphicsContext.current?.cgContext else { return }
+            guard let content, let context = NSGraphicsContext.current?.cgContext else { return }
             let size = content.still.size
             context.scaleBy(x: bounds.width / size.width, y: bounds.height / size.height)
-            content.still.draw(mark, in: context)
+            if let reference = content.still.asked.call.onPicture {
+                content.still.draw(reference.mark, in: context, fromAgent: true)
+            }
+            if let mark = content.mark { content.still.draw(mark, in: context) }
         }
     }
 }

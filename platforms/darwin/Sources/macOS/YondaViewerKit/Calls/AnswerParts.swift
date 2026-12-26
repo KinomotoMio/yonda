@@ -15,12 +15,18 @@ struct QuestionBubble<Details: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            if let caller = asked.caller {
-                Text(caller)
-                    .font(.callout)
-                    .foregroundStyle(.primary.opacity(0.75))
-                    .lineLimit(1)
-                    .padding(.bottom, -3)
+            if asked.caller != nil || asked.call.onPicture != nil {
+                HStack(spacing: 5) {
+                    if asked.call.onPicture != nil {
+                        Image(systemName: "circle").fontWeight(.bold).foregroundStyle(.blue)
+                            .accessibilityLabel("Blue mark")
+                    }
+                    Text(asked.caller ?? asked.agent)
+                }
+                .font(.callout)
+                .foregroundStyle(.primary.opacity(0.75))
+                .lineLimit(1)
+                .padding(.bottom, -3)
             }
             Text(asked.call.question)
                 .font(.title3.weight(.semibold))
