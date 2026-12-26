@@ -22,7 +22,7 @@ a component. The prebuilt packages need neither Rust nor Xcode.
 curl -fsSL https://yonda.dev/install | bash
 ```
 
-**The v0.3.0 packages are ad hoc signed and have no Apple notarization
+**The v0.4.0 packages are ad hoc signed and have no Apple notarization
 ticket.** macOS may block a download. You can [review the installer](https://yonda.dev/install),
 [download the ZIPs](https://yonda.dev/releases) or build from source below.
 The installer checks the archive against its embedded SHA-256 digest before
@@ -62,7 +62,7 @@ build the same release locally. To work from a checkout instead, copy the
 repository URL from **Code** on GitHub and replace `<repository-url>`.
 
 ```bash
-git clone --depth 1 --branch v0.3.0 <repository-url> yonda
+git clone --depth 1 --branch v0.4.0 <repository-url> yonda
 cd yonda
 ```
 
@@ -272,9 +272,10 @@ the agent says beside it. Of several places you go from one to the next and answ
 agent gets one answer, when you send it. Versions of a page open together: switch between them
 where you are in the page, and choose one.
 
-**In the source build**, you can also point in a native app and the agent can
-point back on the picture. Build from this checkout for both Macs. The v0.3.0
-packages can open the requested app but lack the picture exchange.
+**In a native Mac app**, you can point at a detail in a window and the agent
+can point back on the same picture. For calls between Macs, upgrade both
+to v0.4.0 or later. Earlier versions can open the app but cannot exchange
+pictures.
 
 The agent need only name the app in the call, for example
 `yonda call "Where should the drums come in?" --window "Logic Pro"`.
